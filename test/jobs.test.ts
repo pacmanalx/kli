@@ -6,7 +6,7 @@ import { cutMiddle, duration, Job, plainText } from "../src/core/jobs.ts";
 import { Router } from "../src/core/router.ts";
 import { Session } from "../src/core/session.ts";
 import { Workspace } from "../src/core/tools.ts";
-import { Trace } from "../src/core/trace.ts";
+import { readTrace, Trace } from "../src/core/trace.ts";
 import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
 import type { Config } from "../src/core/types.ts";
 
@@ -59,7 +59,8 @@ test("in the background: an id at once, BashOutput gives what is new, KillBash s
   await Bun.sleep(300);
   const first = await ws.run(call("BashOutput", { bash_id: "b1" }));
   expect(first.output).toMatch(/^b1: running for [\d.]+s\nready$/);
-  expect((await ws.run(call("BashOutput", { bash_id: "b1" }))).output).toEndWith("(nothing new)");
+  // nothing new while it runs: no need to wait for it, Kli says when it ends (local models read it again and again)
+  expect((await ws.run(call("BashOutput", { bash_id: "b1" }))).output).toEndWith("(nothing new; it is still running. No need to wait for it here: end your turn, and Kli tells you when it ends.)");
   expect((await ws.run(call("BashOutput", { bash_id: "b9" }))).output).toBe("There is no background command b9. There are: b1.");
   const stop = await ws.run(call("KillBash", { bash_id: "b1" }));
   expect(stop.output).toMatch(/^Stopped b1 \(echo ready; .*\): stopped after/);
@@ -113,4 +114,42 @@ test("a job keeps the end of a very long output, and says what was dropped", asy
   const job = new Job("head -c 2100000 /dev/zero | tr '\\0' x", base);
   await job.done;
   expect(job.unread()).toMatch(/^… \(100000 characters were dropped\)\nx+$/);
+});
+
+/** A session over a model that answers "ok" and keeps what it was sent. */
+function talking(ws: Workspace) {
+  const seen: ChatRequest[] = [];
+  const config: Config = { locations: { mac: { type: "machine", providers: { o: { type: "server", port: 1, model: "m" } } } }, model: "mac/o/m" };
+  const router = new Router(config, (name, cfg): Provider => ({ name, model: cfg.model, chat: async (r) => (seen.push({ ...r, messages: [...r.messages] }), { text: "ok" }) }));
+  const dir = join(base, `t${n++}`);
+  const session = new Session(router, new Trace(dir, { user: "t", surface: "test" }), undefined, ws);
+  return { seen, session, dir };
+}
+
+test("a background command that ended wakes the model: a prompt of what it printed alone, as Claude Code does", async () => {
+  const { ws } = workspace();
+  const { seen, session } = talking(ws);
+  await ws.run(call("Bash", { command: "sleep 0.1; echo pronto", run_in_background: true }));
+  expect(ws.untold).toBe(false); // still running
+  await ws.jobs.get("b1")!.done;
+  expect(ws.untold).toBe(true);
+  await session.send("");
+  expect(seen[0]!.messages.at(-1)!.content).toMatch(/^<note from="kli">\nThe background command b1 \(sleep 0\.1; echo pronto\) exited with code 0 after [\d.]+s\. What it printed:\npronto\n<\/note>$/);
+  expect(ws.untold).toBe(false);
+  // told once: BashOutput has nothing new, and an empty prompt has nothing to send
+  expect((await ws.run(call("BashOutput", { bash_id: "b1" }))).output).toEndWith("(nothing new)");
+  await expect(session.send("")).rejects.toThrow("nothing to send");
+});
+
+test("what a CLI said after its answer goes to the trace and, with the next prompt, to the model", async () => {
+  const { ws } = workspace();
+  const { seen, session, dir } = talking(ws);
+  session.later("mac/kimi", { text: "São 17:23.", tools: [{ phase: "end", id: "c2", name: "Bash", label: "Bash(date)", ok: true, summary: "1 line", output: "17:23:03" }] });
+  await session.send("e aí?");
+  expect(seen[0]!.messages.at(-1)!.content).toBe(
+    '<note from="kli">\nAfter its answer, mac/kimi went on with work it had left running (a background command or a schedule of its own). It used Bash(date). It said:\nSão 17:23.\n</note>\n\ne aí?',
+  );
+  const events = readTrace(dir, session.id).map(({ type, ...e }) => ({ type, ...e }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "tool", name: "Bash", detail: "Bash(date)", ok: true, summary: "1 line" }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "later", provider: "mac/kimi", content: "São 17:23." }));
 });

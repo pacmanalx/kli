@@ -33,6 +33,8 @@ export interface ChatOptions {
   tools?: ToolSpec[];
   /** Where the person works and in which mode (a CLI agent works there). */
   workspace?: ChatRequest["workspace"];
+  /** A CLI that stays after its answer goes on in the background here (only where someone has the prompt). */
+  onLater?: ChatRequest["onLater"];
   /** A tool a CLI agent used. */
   onAgentTool?: ChatRequest["onAgentTool"];
 }

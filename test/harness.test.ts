@@ -3,8 +3,9 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_PRESETS } from "../src/core/presets.ts";
-import { agentTool, HarnessProvider, harnessPrompt, lastMessage } from "../src/core/providers/harness.ts";
-import type { AgentToolEvent } from "../src/core/providers/provider.ts";
+import { agentTool, CliJob, HarnessProvider, harnessPrompt, LATER, lastMessage } from "../src/core/providers/harness.ts";
+import type { AgentToolEvent, LaterTurn } from "../src/core/providers/provider.ts";
+import { Workspace } from "../src/core/tools.ts";
 import type { HarnessProviderConfig } from "../src/core/types.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-harness.ts");
@@ -187,3 +188,59 @@ test("Esc stops a CLI with what it started: a command of its own does not keep t
   await expect(slow.chat({ messages: ask, signal: esc.signal })).rejects.toThrow("interrupted");
   expect(performance.now() - started).toBeLessThan(5000);
 });
+
+/** With the wait after a turn shortened: the fake CLIs take 0.8 s to go on. */
+async function quick<T>(run: () => Promise<T>): Promise<T> {
+  LATER.afterMs = 200;
+  try {
+    return await run();
+  } finally {
+    LATER.afterMs = 3000;
+  }
+}
+const here = { root: process.cwd(), mode: "default" as const };
+
+test("a CLI that stays after its answer: the answer comes back now, and its later turn goes to its job", () =>
+  quick(async () => {
+    let job: CliJob | undefined;
+    const turns: LaterTurn[] = [];
+    const started = performance.now();
+    const r = await harness("claude-later", { format: "claude" }).chat({ messages: ask, workspace: here, onLater: (j) => ((job = j as CliJob), (j.onTurn = (t) => turns.push(t))) });
+    expect(r.text).toBe("Rodando em segundo plano.");
+    expect(performance.now() - started).toBeLessThan(750); // not the 0.8 s it takes to go on
+    expect(job!.running).toBe(true);
+    await job!.done;
+    expect(turns).toEqual([{ text: "Terminou: 17:23", tools: [expect.objectContaining({ phase: "end", label: "Read(saida.txt)", ok: true, summary: "1 line" })] }]);
+    expect(job!.status()).toMatch(/^exited with code 0 after/);
+    expect(job!.output()).toBe("Terminou: 17:23");
+    // no one holds the prompt (kli -p, a stack's node): the answer waits for it to leave, with both turns
+    const whole = await harness("claude-later", { format: "claude" }).chat({ messages: ask });
+    expect(whole).toMatchObject({ text: "Rodando em segundo plano.Terminou: 17:23", final: "Terminou: 17:23" });
+  }));
+
+test("Kimi with a schedule of its own: the answer comes back, the schedule's turn later; one that is leaving is waited for", () =>
+  quick(async () => {
+    let job: CliJob | undefined;
+    const turns: LaterTurn[] = [];
+    const r = await harness("kimi-later", { format: "kimi" }).chat({ messages: ask, workspace: here, onLater: (j) => ((job = j as CliJob), (j.onTurn = (t) => turns.push(t))) });
+    expect(r).toMatchObject({ text: "Vou agendar.Agendado para 17:23.", final: "Agendado para 17:23." });
+    await job!.done;
+    expect(turns).toEqual([{ text: "São 17:23.", tools: [expect.objectContaining({ label: "Bash(date)", summary: "1 line" })] }]);
+    // the resume hint says it is leaving: nothing goes to the background, however slow it is to go
+    let handed = false;
+    const slow = await harness("kimi-slow-exit", { format: "kimi" }).chat({ messages: ask, onLater: () => (handed = true) });
+    expect(slow.text).toBe("Pronto.");
+    expect(handed).toBe(false);
+  }));
+
+test("a CLI that stays is stopped with the workspace's other background work (/jobs stop, Kli leaving)", () =>
+  quick(async () => {
+    const ws = new Workspace(process.cwd());
+    let job: CliJob | undefined;
+    const r = await harness("claude-stays", { format: "claude" }).chat({ messages: ask, onLater: (j) => (ws.adoptAgent(j), (job = j as CliJob)) });
+    expect(r.text).toBe("Fica rodando.");
+    expect(job!.id).toBe("a1");
+    expect(ws.agents.get("a1")!.running).toBe(true);
+    await ws.close();
+    expect(job!.status()).toMatch(/^stopped after/);
+  }));

@@ -17,8 +17,8 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   OpenAI-compatible API (OpenAI, OpenRouter, Gemini, Groq, DeepSeek…). A model is named `location/provider/model`:
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
 - **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts,
-  Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command, `AGENTS.md`, `CLAUDE.md` and
-  `CLAUDE.local.md`.
+  Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it
+  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`.
 - **Fallback, traces and stats.** When a model fails before answering, the next one in `fallback` takes over. Every
   step goes to a JSONL trace, and `kli stats` draws outcomes, latency and tokens per model.
 - **Model stacks.** The same request to two or more models side by side, an aggregator that joins their answers, a

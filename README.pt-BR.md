@@ -17,8 +17,9 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   compatível com a OpenAI (OpenAI, OpenRouter, Gemini, Groq, DeepSeek…). Um modelo se chama `local/provedor/modelo`:
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
 - **Um harness que funciona como o Claude Code.** Read, Glob, Grep, Write, Edit e Bash com pedido de permissão,
-  Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano,
-  `AGENTS.md`, `CLAUDE.md` e `CLAUDE.local.md`.
+  Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano
+  (o modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
+  `CLAUDE.local.md`.
 - **Reserva, rastro e estatísticas.** Quando um modelo falha antes de responder, o próximo do `fallback` assume. Cada
   passo vai para um rastro em JSONL, e o `kli stats` desenha desfechos, latência e tokens por modelo.
 - **Model stacks.** O mesmo pedido a dois ou mais modelos lado a lado, um agregador que junta as respostas, um

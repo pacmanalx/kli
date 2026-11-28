@@ -22,6 +22,33 @@ export interface ChatRequest {
   workspace?: { root: string; mode: "default" | "acceptEdits" | "plan" };
   /** A tool a CLI agent used, as it happened. */
   onAgentTool?: (event: AgentToolEvent) => void;
+  /**
+   * Someone has the prompt (the full screen): a CLI that ends its turn but stays (a command it left in the
+   * background, a schedule of its own) answers now, and the rest of it comes here. Without it (kli -p, a stack's
+   * node), the answer waits until the CLI leaves.
+   */
+  onLater?: (job: CliJobLike) => void;
+}
+
+/** What a CLI said in a turn of its own, after its answer came back: work it left running ended, a schedule fired. */
+export interface LaterTurn {
+  text: string;
+  /** Its tools in that turn, ended. */
+  tools: AgentToolEvent[];
+  error?: string;
+}
+
+/** A CLI that went on after its answer (providers/harness.ts: CliJob). */
+export interface CliJobLike {
+  id: string;
+  readonly provider: string;
+  readonly command: string;
+  readonly running: boolean;
+  onTurn?: (turn: LaterTurn) => void;
+  onEnd?: (job: CliJobLike) => void;
+  output(): string;
+  status(now?: number): string;
+  stop(): Promise<void>;
 }
 
 /** A tool used inside a CLI agent (Claude Code, Antigravity…): Kli shows it; the CLI ran it. */
