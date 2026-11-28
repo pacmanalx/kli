@@ -77,9 +77,14 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 
 - **PR para o `main`:** o que muda, como foi testado e o que **não** foi. Termina com a linha do Claude Code. O
   workflow `test` precisa passar.
-- **Release:** a versão sobe no `package.json` dentro de um PR. Depois do merge, uma tag `v<versão>` no `main` dispara
+- **Uma versão por entrega:** cada feature ou correção que chega ao `main` sai numa versão própria, no mesmo PR.
+  Feature sobe o segundo número (`0.2.0` → `0.3.0`); correção, o terceiro (`0.3.0` → `0.3.1`). Mudança só de docs,
+  skills ou testes não muda de versão. A `landing/index.html` mostra a versão em dois lugares: suba junto. Até 28/11/2026 as versões ficaram para trás: a `0.2.0` reuniu as cinco
+  features de 23/11.
+- **Release:** a versão sobe no `package.json` dentro do PR. Depois do merge, uma tag `v<versão>` no `main` dispara
   o workflow `release`, que confere a tag contra o `package.json`, roda os testes, compila os quatro binários
-  (`bun run release`, num Mac, para os do macOS saírem assinados) e publica o release com o `SHA256SUMS`.
+  (`bun run release`, num Mac, para os do macOS saírem assinados) e publica o release com o `SHA256SUMS`. Confira
+  com `gh release view v<versão>` e o `curl` do README.
 - **O que relatar ao fechar:** branch, commit e PR, com o hash; o que mudou e para quem; o que foi testado e como, e
   o que não foi; se o binário foi recompilado e se é preciso reabrir o `kli`; o que ficou pendente (uma decisão, um
   comando com `!`, uma chave).
