@@ -9,6 +9,13 @@ import type { HarnessProviderConfig } from "./types.ts";
 const AGY_ASKS_NOTHING = ["--settings", JSON.stringify({ permissions: { deny: ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"] } })];
 
 /**
+ * Claude Code with -p leaves right after its answer when all it has left is a schedule (CronCreate): the schedule is
+ * lost, and the person was told it was made. Without these tools it runs a command in the background instead
+ * (sleep 60 && date), waits for it, and takes a turn when it ends, which Kli shows (28/11/2026).
+ */
+const CLAUDE_NO_SCHEDULE = ["--disallowedTools", "CronCreate,CronDelete,CronList"];
+
+/**
  * How Kli runs the CLIs it knows, without interaction, with the model in the arguments ("{model}"; with no model, the
  * flag before it is left out and the CLI uses its own default). "{mode}" takes the arguments of the way it runs: as an
  * agent, in the person's folder with its own tools and permissions (whoever installed the CLI and chose it gave it
@@ -23,7 +30,11 @@ export const CLI_PRESETS: Record<
     args: ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence", "{mode}", "--model", "{model}"],
     format: "claude",
     // isolated: no tools, no MCP servers, none of the person's settings or hooks
-    modes: { isolated: ["--tools", "", "--strict-mcp-config", "--setting-sources", "project"], plan: ["--permission-mode", "plan"], agent: ["--dangerously-skip-permissions"] },
+    modes: {
+      isolated: ["--tools", "", "--strict-mcp-config", "--setting-sources", "project"],
+      plan: ["--permission-mode", "plan", ...CLAUDE_NO_SCHEDULE],
+      agent: ["--dangerously-skip-permissions", ...CLAUDE_NO_SCHEDULE],
+    },
   },
   agy: {
     label: "Antigravity",

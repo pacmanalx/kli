@@ -2,14 +2,22 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { KLI_DIR } from "../config.ts";
+import { duration } from "../jobs.ts";
 import { shellQuote, sshWhy } from "../tunnels.ts";
 import { ProviderError, type HarnessProviderConfig, type Message } from "../types.ts";
-import type { ChatRequest, ChatResponse, Provider } from "./provider.ts";
+import type { AgentToolEvent, ChatRequest, ChatResponse, CliJobLike, LaterTurn, Provider } from "./provider.ts";
 
 type Result = Omit<ChatResponse, "text"> & { text?: string; error?: string };
 /** A step of a CLI agent's own tools, as its stream tells it (an end may carry only the id). */
 type ToolStep = { phase: "start" | "end"; id: string; name?: string; input?: Record<string, unknown>; output?: string; ok?: boolean; exit?: number; refused?: boolean };
-type Reading = { delta?: string; result?: Result; tools?: ToolStep[] };
+/** `end`: the CLI's turn is over (its process may go on); `exiting`: it is about to leave. */
+type Reading = { delta?: string; result?: Result; tools?: ToolStep[]; end?: boolean; exiting?: boolean };
+
+/**
+ * How long a CLI may take to leave after its turn ended before its answer comes back without it. Claude Code leaves
+ * 0.5 to 0.8 s after its result, Kimi 2.1 s after its last message (measured on 28/11/2026). Tests shorten it.
+ */
+export const LATER = { afterMs: 3000 };
 
 const text = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : "";
@@ -35,10 +43,12 @@ const READERS: Record<"claude" | "antigravity" | "opencode" | "kimi", (event: an
       const tools = e.message.content.filter((c: any) => c.type === "tool_result").map((c: any): ToolStep => ({ phase: "end", id: c.tool_use_id, output: text(c.content), ok: !c.is_error }));
       return tools.length ? { tools } : undefined;
     }
+    // one result per turn: with a command left in the background, a second turn follows when it ends
     if (e.type === "result") {
       const u = e.usage ?? {};
       const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
       return {
+        end: true,
         result: {
           text: typeof e.result === "string" ? e.result : undefined,
           inputTokens: e.usage ? input : undefined,
@@ -72,6 +82,7 @@ const READERS: Record<"claude" | "antigravity" | "opencode" | "kimi", (event: an
       // with -p, a permission no one gave ends the run there, as a success: what it said is only what it would do
       const denied: string[] = (r.denied_actions ?? []).map((a: any) => String(a?.display_name ?? a?.action ?? "an action"));
       return {
+        end: true,
         result: {
           text: r.response,
           inputTokens: u.input_tokens,
@@ -110,7 +121,10 @@ const READERS: Record<"claude" | "antigravity" | "opencode" | "kimi", (event: an
         tools: e.tool_calls.map((c: any): ToolStep => ({ phase: "start", id: c.id, name: c.function?.name, input: parseJson(c.function?.arguments) })),
       };
     if (e.role === "tool" && e.tool_call_id) return { tools: [{ phase: "end", id: e.tool_call_id, output: text(e.content) }] };
-    if (e.role === "assistant" && typeof e.content === "string" && e.content) return { delta: e.content };
+    // a message without tool calls ends its turn; it may go on later (a schedule of its own: CronCreate)
+    if (e.role === "assistant") return { ...(typeof e.content === "string" && e.content && { delta: e.content }), end: true };
+    // the resume hint is its last line: it is leaving
+    if (e.role === "meta" && e.type === "session.resume_hint") return { exiting: true };
     if (e.type === "error" || e.role === "error") return { result: { error: e.message ?? e.content ?? JSON.stringify(e) } };
   },
 };
@@ -202,6 +216,161 @@ export function agentTool(step: ToolStep, root?: string): { name: string; label:
   return { name, label, summary };
 }
 
+/** One turn of a CLI, as its stream tells it: the text, its tool steps as Kli shows them, and its result. */
+class Turn {
+  text = "";
+  result?: Result;
+  /** It said its turn is over. */
+  ended = false;
+  /** Where the text stood at each tool step: what it says after the last one is its last message. */
+  readonly cuts: number[] = [];
+  /** Trailing line breaks wait until more text comes, so the answer never ends in blank lines. */
+  private held = "";
+  private readonly started = new Map<string, ToolStep>();
+
+  constructor(
+    private readonly root: string | undefined,
+    private readonly onDelta?: (text: string) => void,
+    private readonly onTool?: (event: AgentToolEvent) => void,
+  ) {}
+
+  emit(delta: string): void {
+    const body = delta.replace(/\n+$/, "");
+    const tail = delta.slice(body.length);
+    if (body) {
+      this.text += this.held + body;
+      this.onDelta?.(this.held + body);
+      this.held = "";
+    }
+    this.held += tail;
+  }
+
+  read(reading: Reading): void {
+    if (reading.delta) this.emit(reading.delta);
+    if (reading.result) this.result = reading.result;
+    for (const step of reading.tools ?? []) {
+      if (this.cuts.at(-1) !== this.text.length) this.cuts.push(this.text.length);
+      // an end may come with only the id: name and input from its start
+      const begun = this.started.get(step.id);
+      const full = { ...begun, ...step, name: step.name ?? begun?.name, input: step.input ?? begun?.input };
+      if (step.phase === "start") this.started.set(step.id, full);
+      const shown = agentTool(full, this.root);
+      this.onTool?.({ phase: step.phase, id: step.id, name: shown.name, label: shown.label, ...(step.phase === "end" && { ok: full.ok ?? true, summary: shown.summary, output: full.output, ...(full.refused && { refused: true }) }) });
+    }
+    if (reading.end) this.ended = true;
+  }
+
+  /** No partial messages: the whole answer arrives in the result, at the end. */
+  finish(): void {
+    if (!this.text && this.result?.text) this.emit(this.result.text);
+  }
+}
+
+/** CLIs that went on after their answer, stopped if Kli exits without stopping them. */
+const goingOn = new Set<CliJob>();
+process.on("exit", () => {
+  for (const job of goingOn) job.kill("SIGKILL");
+});
+
+/**
+ * A CLI that answered but did not leave: it left a command in the background (Claude Code waits for it and then
+ * takes a turn of its own) or scheduled one (Kimi's CronCreate). Its answer came back and the person has the prompt;
+ * each turn it takes later comes here, until it leaves or is stopped (/jobs stop, Kli leaving).
+ */
+export class CliJob implements CliJobLike {
+  /** a1, a2…: given by the workspace that keeps it. */
+  id = "";
+  readonly started = Date.now();
+  /** Exit code once it left (null when a signal stopped it). */
+  code?: number | null;
+  ended?: number;
+  readonly done: Promise<void>;
+  /** Each turn it takes on its own. */
+  onTurn?: (turn: LaterTurn) => void;
+  /** When it leaves, by itself or stopped. */
+  onEnd?: (job: CliJobLike) => void;
+  /** All it said later, for /jobs. */
+  private said = "";
+  private turn!: Turn;
+  private tools: AgentToolEvent[] = [];
+  private stopped = false;
+
+  constructor(
+    /** Its name in Kli (mac/kimi). */
+    readonly provider: string,
+    /** The command it runs (kimi). */
+    readonly command: string,
+    private readonly root: string | undefined,
+    private readonly signal: (signal: NodeJS.Signals) => void,
+    exited: Promise<number>,
+    /** A signal stopped it (Esc never reaches it: its answer already came back). */
+    private readonly signalled: () => boolean,
+  ) {
+    this.fresh();
+    goingOn.add(this);
+    this.done = exited.then((code) => {
+      if (this.turn.text || this.tools.length) this.flush(); // a turn cut short when it left
+      this.code = this.signalled() || this.stopped ? null : code;
+      this.ended = Date.now();
+      goingOn.delete(this);
+      this.onEnd?.(this);
+    });
+  }
+
+  private fresh(): void {
+    this.tools = [];
+    this.turn = new Turn(this.root, undefined, (e) => {
+      if (e.phase === "end") this.tools.push(e);
+    });
+  }
+
+  /** A line of its stream, after its answer came back. */
+  read(reading: Reading): void {
+    this.turn.read(reading);
+    if (this.turn.ended) this.flush();
+  }
+
+  private flush(): void {
+    this.turn.finish();
+    const text = this.turn.text.trim();
+    const error = this.turn.result?.error;
+    if (text || this.tools.length || error) {
+      if (text) this.said += (this.said ? "\n\n" : "") + text;
+      this.onTurn?.({ text, tools: this.tools, ...(error && { error }) });
+    }
+    this.fresh();
+  }
+
+  get running(): boolean {
+    return this.ended === undefined;
+  }
+
+  /** What it said after its answer, for /jobs. */
+  output(): string {
+    return this.said;
+  }
+
+  /** "running for 1m 12s", "exited with code 0 after 4.2s", "stopped after 3s". */
+  status(now = Date.now()): string {
+    if (this.running) return `running for ${duration(now - this.started)}`;
+    const took = duration(this.ended! - this.started);
+    return this.code === null ? `stopped after ${took}` : `exited with code ${this.code} after ${took}`;
+  }
+
+  /** Stops it and what it started: TERM, then KILL if it is still there after 2 s. */
+  stop(): Promise<void> {
+    if (!this.running) return this.done;
+    this.stopped = true;
+    this.kill("SIGTERM");
+    const force = setTimeout(() => this.kill("SIGKILL"), 2000);
+    return this.done.finally(() => clearTimeout(force));
+  }
+
+  kill(signal: NodeJS.Signals): void {
+    this.signal(signal);
+  }
+}
+
 /** Runs another agent harness non-interactively (here or on another machine, over ssh) and streams its answer back. */
 export class HarnessProvider implements Provider {
   constructor(
@@ -239,7 +408,7 @@ export class HarnessProvider implements Provider {
     return { mode: "agent", args: modes?.agent ?? [], root: workspace.root };
   }
 
-  async chat({ messages, signal, onDelta, workspace, onAgentTool }: ChatRequest): Promise<ChatResponse> {
+  async chat({ messages, signal, onDelta, workspace, onAgentTool, onLater }: ChatRequest): Promise<ChatResponse> {
     const executable = this.executable;
     if (!executable) throw new ProviderError(this.name, `command not found: ${this.config.ssh ? this.config.ssh[0] : this.config.command}`);
     const prompt = harnessPrompt(messages);
@@ -280,30 +449,19 @@ export class HarnessProvider implements Provider {
     if (signal?.aborted) kill();
     const stderr = new Response(proc.stderr).text();
 
-    let text = "";
-    let held = ""; // trailing line breaks wait until more text comes, so the answer never ends in blank lines
-    let result: Result | undefined;
-    const emit = (delta: string) => {
-      const body = delta.replace(/\n+$/, "");
-      const tail = delta.slice(body.length);
-      if (body) {
-        text += held + body;
-        onDelta?.(held + body);
-        held = "";
-      }
-      held += tail;
-    };
     const reader = this.config.format && this.config.format !== "text" ? READERS[this.config.format] : undefined;
-    const started = new Map<string, ToolStep>();
-    // where the text stood at each of its tool steps: what it says after the last one is its last message
-    const cuts: number[] = [];
-    try {
+    const turn = new Turn(run.root, onDelta, onAgentTool);
+    // once its answer came back without it, what it says goes to its job
+    let job: CliJob | undefined;
+    let exiting = false;
+    let turnEnded: (() => void) | undefined;
+    const pump = (async () => {
       const decoder = new TextDecoder();
       let rest = "";
       for await (const chunk of proc.stdout) {
         const piece = decoder.decode(chunk, { stream: true });
         if (!reader) {
-          emit(piece);
+          turn.emit(piece);
           continue;
         }
         rest += piece;
@@ -318,24 +476,55 @@ export class HarnessProvider implements Provider {
           } catch {
             continue; // a line that is not JSON (a log, a warning) is not part of the answer
           }
-          if (reading?.delta) emit(reading.delta);
-          if (reading?.result) result = reading.result;
-          for (const step of reading?.tools ?? []) {
-            if (cuts.at(-1) !== text.length) cuts.push(text.length);
-            // an end may come with only the id: name and input from its start
-            const begun = started.get(step.id);
-            const full = { ...begun, ...step, name: step.name ?? begun?.name, input: step.input ?? begun?.input };
-            if (step.phase === "start") started.set(step.id, full);
-            const shown = agentTool(full, run.root);
-            onAgentTool?.({ phase: step.phase, id: step.id, name: shown.name, label: shown.label, ...(step.phase === "end" && { ok: full.ok ?? true, summary: shown.summary, output: full.output, ...(full.refused && { refused: true }) }) });
+          if (!reading) continue;
+          if (reading.exiting) exiting = true;
+          if (job) job.read(reading);
+          else {
+            turn.read(reading);
+            if (reading.end) turnEnded?.();
           }
         }
       }
-      if (!reader) emit(decoder.decode());
+      if (!reader) turn.emit(decoder.decode());
+    })();
+    const exited = proc.exited;
+
+    // A CLI may end its turn and stay: a command it left in the background, a schedule of its own. Waiting for it
+    // to leave held the prompt for as long (41 min on 23/11/2026, Kimi with a CronCreate). Where someone has the
+    // prompt (onLater), its answer comes back now, and what it does later goes to its job.
+    const handed =
+      onLater && reader
+        ? await new Promise<boolean>((resolve) => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            void exited.then(() => {
+              clearTimeout(timer);
+              resolve(false);
+            });
+            turnEnded = () => {
+              clearTimeout(timer);
+              timer = setTimeout(() => {
+                if (exiting || proc.exitCode !== null || signal?.aborted || turn.result?.error) return resolve(false);
+                job = new CliJob(this.name, this.config.command, run.root, group, exited, () => proc.signalCode !== null);
+                onLater(job);
+                resolve(true);
+              }, LATER.afterMs);
+            };
+            if (turn.ended) turnEnded();
+          })
+        : false;
+    if (handed) {
+      signal?.removeEventListener("abort", kill);
+      pump.catch(() => {});
+      return this.answer(turn);
+    }
+
+    try {
+      await pump;
     } finally {
       signal?.removeEventListener("abort", kill);
     }
-    const code = await proc.exited;
+    const code = await exited;
+    const { text, result } = turn;
     if (signal?.aborted) throw new ProviderError(this.name, "interrupted", text.length > 0);
     if (result?.error) throw new ProviderError(this.name, result.error, text.length > 0);
     if (code !== 0) {
@@ -344,8 +533,13 @@ export class HarnessProvider implements Provider {
       const detail = this.config.ssh && code === 255 ? sshWhy(this.config.ssh, said) : said.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
       throw new ProviderError(this.name, `${this.config.command} exited with code ${code}${detail ? `: ${detail}` : ""}`, text.length > 0);
     }
-    if (!text && result?.text) emit(result.text); // no partial messages: the whole answer arrives at the end
-    const final = lastMessage(text, cuts);
+    return this.answer(turn);
+  }
+
+  private answer(turn: Turn): ChatResponse {
+    turn.finish();
+    const { text, result } = turn;
+    const final = lastMessage(text, turn.cuts);
     return { text, inputTokens: result?.inputTokens, outputTokens: result?.outputTokens, costUsd: result?.costUsd, ...(result?.thinkingTokens && { thinkingTokens: result.thinkingTokens }), ...(final && { final }) };
   }
 }

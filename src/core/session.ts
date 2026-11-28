@@ -1,5 +1,5 @@
 import { instructionsPrompt } from "./instructions.ts";
-import type { AgentToolEvent } from "./providers/provider.ts";
+import type { AgentToolEvent, LaterTurn } from "./providers/provider.ts";
 import type { ChatOptions, RoutedResponse, Router } from "./router.ts";
 import type { ToolResult, Workspace } from "./tools.ts";
 import type { TraceSink } from "./trace.ts";
@@ -90,6 +90,17 @@ export class Session {
     this.notes.push(text);
   }
 
+  /**
+   * A CLI that stayed after its answer took a turn of its own: it goes to the trace like its answers do, and the
+   * model hears it with the next prompt (the next run of a CLI starts from the conversation, not from that process).
+   */
+  later(provider: string, turn: LaterTurn): void {
+    for (const t of turn.tools) this.trace.record({ type: "tool", name: t.name, detail: t.label, ok: t.ok ?? true, ms: 0, summary: t.summary ?? "", ...(t.output && { content: t.output.slice(0, 2000) }) });
+    this.trace.record({ type: "later", provider, content: turn.text, ...(turn.error && { error: turn.error }) });
+    const did = turn.tools.length ? ` It used ${turn.tools.map((t) => t.label).join(", ")}.` : "";
+    this.note(`After its answer, ${provider} went on with work it had left running (a background command or a schedule of its own).${did} It said:\n${turn.text || turn.error || "(nothing)"}`);
+  }
+
   /** Puts `text` in place of the last answer (a stack chose another one): the next prompt goes on from it. */
   rewriteLastAnswer(text: string): void {
     for (let i = this.messages.length - 1; i >= 0; i--)
@@ -99,14 +110,20 @@ export class Session {
       }
   }
 
+  /**
+   * The person's words go to the model. Without words, only what happened goes: a background command ended while
+   * no one was talking, and the model is woken to say what came of it (as Claude Code does).
+   */
   async send(text: string, options: SendOptions = {}): Promise<RoutedResponse & { steps: number }> {
     const { onTool, ...chat } = options;
     const start = this.messages.length;
     // what happened since the last prompt (a command the person ran, a background command that ended) goes first
     const notes = [...this.notes.splice(0), ...(this.workspace?.endedNotes() ?? [])];
-    const content = notes.length ? `${notes.map((n) => `<note from="kli">\n${n}\n</note>`).join("\n")}\n\n${text}` : text;
+    const told = notes.map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
+    const content = !notes.length ? text : text ? `${told}\n\n${text}` : told;
+    if (!content) throw new Error("nothing to send");
     this.messages.push({ role: "user", content });
-    this.trace.record({ type: "prompt", content: text });
+    this.trace.record({ type: "prompt", content: text || content });
     const started = performance.now();
     const totals = { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0, counted: false, cost: false };
     const notices: string[] = [];

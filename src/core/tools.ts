@@ -5,7 +5,7 @@ import { diffCount, lineDiff, type DiffLine } from "./diff.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
-import type { ToolSpec } from "./providers/provider.ts";
+import type { CliJobLike, ToolSpec } from "./providers/provider.ts";
 import type { ToolCall } from "./types.ts";
 
 /**
@@ -94,11 +94,11 @@ export const TOOL_SPECS: ToolSpec[] = [
   ),
   spec(
     "Bash",
-    "Runs a shell command in the working directory and returns its output (stdout and stderr together) and exit code. Use it to run code, tests, builds and deploys, not to read or write files (use the other tools). Commands that only read inside the folder (ls, cat, git status, git log…) run at once; the others ask the person first. It has no terminal: nothing can be typed into it, so use non-interactive flags (--yes); what needs a password or a login, ask the person to run with ! in Kli. For what keeps running (a dev server, a watcher, a long deploy) set run_in_background and follow it with BashOutput.",
+    "Runs a shell command in the working directory and returns its output (stdout and stderr together) and exit code. Use it to run code, tests, builds and deploys, not to read or write files (use the other tools). Commands that only read inside the folder (ls, cat, git status, git log…) run at once; the others ask the person first. It has no terminal: nothing can be typed into it, so use non-interactive flags (--yes); what needs a password or a login, ask the person to run with ! in Kli. For what keeps running (a dev server, a watcher, a long deploy) set run_in_background and read what it printed with BashOutput. When a background command ends, Kli tells you, even if the person said nothing since: to look at something later or to be told when a long command ends (check the pull request again in 30 minutes), run it in the background (sleep 1800 && gh pr checks 12) and end your turn, instead of waiting with sleep or reading BashOutput again and again.",
     {
       command: string("The command"),
       timeout: integer("Milliseconds before it is stopped (default 120000, at most 600000); not for background commands"),
-      run_in_background: { type: "boolean", description: "Start it and return at once with its id (b1); read its output with BashOutput, stop it with KillBash" },
+      run_in_background: { type: "boolean", description: "Start it and return at once with its id (b1); you are told when it ends; read its output with BashOutput, stop it with KillBash" },
     },
     ["command"],
   ),
@@ -159,6 +159,9 @@ export class Workspace {
   /** Called when a background command ends. */
   onJobEnd?: (job: Job) => void;
   private nextJob = 1;
+  /** CLIs that went on after their answer (a command they left running, a schedule of their own), by id: a1, a2… */
+  readonly agents = new Map<string, CliJobLike>();
+  private nextAgent = 1;
   /** The command a Bash call is waiting for, and how to let the call go on while it keeps running. */
   private foreground?: { job: Job; release: () => void };
 
@@ -480,7 +483,9 @@ export class Workspace {
     const fresh = job.unread().trimEnd();
     if (!job.running) job.told = true;
     const n = fresh ? fresh.split("\n").length : 0;
-    return { ok: true, output: `${job.id}: ${job.status()}\n${cutMiddle(fresh, MAX_OUTPUT) || "(nothing new)"}`, summary: `${job.running ? "running" : job.code === 0 ? "done" : job.code === null ? "stopped" : `exit ${job.code}`} · ${n} new line${n === 1 ? "" : "s"}` };
+    // local models read it again and again until it ends (devstral 16 times, 28/11/2026): ending the turn is waiting
+    const idle = job.running ? "(nothing new; it is still running. No need to wait for it here: end your turn, and Kli tells you when it ends.)" : "(nothing new)";
+    return { ok: true, output: `${job.id}: ${job.status()}\n${cutMiddle(fresh, MAX_OUTPUT) || idle}`, summary: `${job.running ? "running" : job.code === 0 ? "done" : job.code === null ? "stopped" : `exit ${job.code}`} · ${n} new line${n === 1 ? "" : "s"}` };
   }
 
   private async killBash(i: Record<string, unknown>): Promise<ToolResult> {
@@ -492,19 +497,34 @@ export class Workspace {
     return { ok: true, output: `Stopped ${job.id} (${job.command}): ${job.status()}`, summary: `stopped ${job.id}` };
   }
 
-  /** Background commands that ended without the model knowing: told in the next prompt. */
+  /**
+   * Background commands that ended without the model knowing, with what they printed since it last read: told in the
+   * next prompt, or at once when no one is talking (the full screen wakes the model, as Claude Code does).
+   */
   endedNotes(): string[] {
     const notes: string[] = [];
     for (const job of this.jobs.values()) {
       if (job.running || job.told) continue;
       job.told = true;
-      notes.push(`The background command ${job.id} (${job.command}) ${job.status()}. BashOutput ${job.id} shows what it printed.`);
+      const printed = job.unread().trimEnd();
+      notes.push(`The background command ${job.id} (${job.command}) ${job.status()}. What it printed${printed ? `:\n${cutMiddle(printed, MAX_OUTPUT)}` : ": nothing new."}`);
     }
     return notes;
   }
 
-  /** Stops every command still running (Kli is leaving). */
+  /** A background command ended and the model does not know yet. */
+  get untold(): boolean {
+    return [...this.jobs.values()].some((j) => !j.running && !j.told);
+  }
+
+  /** Keeps a CLI that went on after its answer, to be listed and stopped with the commands (/jobs). */
+  adoptAgent(job: CliJobLike): void {
+    job.id = `a${this.nextAgent++}`;
+    this.agents.set(job.id, job);
+  }
+
+  /** Stops every command and CLI still running (Kli is leaving). */
   async close(): Promise<void> {
-    await Promise.all([...this.jobs.values(), ...(this.foreground ? [this.foreground.job] : [])].map((j) => j.stop()));
+    await Promise.all([...this.jobs.values(), ...(this.foreground ? [this.foreground.job] : []), ...this.agents.values()].map((j) => j.stop()));
   }
 }

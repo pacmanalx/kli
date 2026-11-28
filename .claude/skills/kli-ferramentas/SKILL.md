@@ -79,7 +79,14 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Segundo plano:**
   - `run_in_background` devolve um id (`b1`), e Ctrl+B manda para lá o comando que está rodando;
   - `/jobs` lista e `/jobs stop` para;
-  - quando um termina, o modelo fica sabendo por `<note from="kli">` na mensagem seguinte;
+  - quando um termina, o modelo fica sabendo por `<note from="kli">`, com o que o comando imprimiu;
+  - **na tela cheia, o fim acorda o modelo** (como no Claude Code, 28/11/2026): sem resposta, `!comando` nem seletor
+    na tela, o Kli manda uma mensagem só com o aviso (`Session.send("")`) e o modelo diz o que deu; havendo uma
+    resposta, o aviso espera ela acabar (`maybeWake` no fim de cada turno). Nunca prenda o prompt esperando: "avise
+    daqui a 30 minutos" é `sleep 1800 && …` em segundo plano, e a descrição do Bash ensina isso ao modelo;
+  - o `BashOutput` sem nada novo, com o comando rodando, diz que não é preciso esperar ali: os modelos locais liam
+    de novo e de novo até o fim (devstral 16 vezes; com a frase, 1). Mudou essa frase ou a do Bash? Meça de novo com
+    um modelo local na tela cheia;
   - tudo para no `/exit`, no fim do `kli -p` e na saída do processo.
 - **Sem terminal:** o Bash do modelo não recebe teclas. Senha, `sudo` e login só funcionam pelo **`!comando`**: a
   pessoa roda o comando ela mesma, com o terminal entregue a ele, e o `script` grava a tela para a próxima mensagem.
@@ -100,7 +107,7 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 
 | CLI | Modo normal e accept edits | Modo plan |
 |---|---|---|
-| Claude Code | `--dangerously-skip-permissions` | `--permission-mode plan` |
+| Claude Code | `--dangerously-skip-permissions`, sem `CronCreate` | `--permission-mode plan`, sem `CronCreate` |
 | Antigravity | `--dangerously-skip-permissions` | `--mode plan`, com `deny` de comando, MCP e URL |
 | OpenCode | `--auto` | `--agent plan` |
 | Kimi Code | `-p` já age sozinho (recusa `--auto` e `--yolo` com `-p`) | não há plan com `-p`: roda isolado |
@@ -118,6 +125,16 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   leem, por exemplo) é afrouxar: só com o Alexandre, e a regra do `agy` é por prefixo (`git log --output=` grava).
 - **`PWD`:** o CLI recebe o `PWD` da pasta em que roda, porque o OpenCode segue o `PWD` e não a pasta do processo.
   Sem isso, ele trabalhava onde o terminal estava (31/10/2026).
+- **CLI que fica depois da resposta** (28/11/2026): o Claude Code espera o comando que deixou em segundo plano e
+  responde de novo no mesmo processo; o Kimi espera o próprio `CronCreate`. Esperar o processo prendia o prompt (41
+  min com o Kimi em 23/11). O leitor marca o fim da resposta (`end`: o `result` do Claude Code e do Antigravity, a
+  mensagem sem ferramentas do Kimi) e a saída (`exiting`: o `session.resume_hint` do Kimi). Com `onLater` (só a tela
+  cheia), se o CLI não sai em `LATER.afterMs` (3 s), a resposta volta e o processo vira um `CliJob` (`a1`) no `/jobs`;
+  cada resposta dele depois aparece quando a tela está livre, vai ao rastro (`later`) e ao modelo como nota. Sem
+  `onLater` (`kli -p`, nó de stack), espera-se o CLI sair, como antes. O OpenCode não marca o fim: sempre espera.
+- **Claude Code sem `CronCreate`:** com `-p` ele sai logo depois da resposta quando só sobrou um agendamento, que se
+  perde. Como agente e no plan, vai com `--disallowedTools CronCreate,CronDelete,CronList`, e então usa um comando em
+  segundo plano, que ele espera (medido em 28/11/2026).
 - **Grupo de processos próprio** (`detached`, como os comandos do Bash): no Esc, o Kli para o grupo todo (TERM, e
   KILL depois de 2 s). Parando só o CLI, um comando que ele iniciou segurava a saída aberta, e a resposta esperava
   esse comando acabar (02/11/2026: o CLI parou aos 4 s e o nó só terminou aos 30 s).

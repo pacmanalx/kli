@@ -258,8 +258,20 @@ grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli
 - **Segundo plano:** para o que não termina (servidor de desenvolvimento, watcher, deploy longo), o modelo usa
   `run_in_background` e recebe um id (`b1`); lê o que é novo com **BashOutput** e para com **KillBash**. **Ctrl+B**
   manda para lá o comando que está rodando, e o modelo segue. `/jobs` lista o que roda, com as últimas linhas, e
-  `/jobs stop b1` (ou `all`) para. Quando um termina, a tela avisa e o modelo fica sabendo na mensagem seguinte. Tudo
-  para quando o Kli sai.
+  `/jobs stop b1` (ou `all`) para. Tudo para quando o Kli sai.
+- **Quando um comando em segundo plano termina, o modelo é acordado**, como no Claude Code: a tela avisa e, se
+  ninguém está conversando (nenhuma resposta, nenhum `!comando`, nenhum seletor aberto), o Kli manda ao modelo uma
+  mensagem só com o aviso e o que o comando imprimiu, e o modelo diz o que deu. Se havia uma resposta no meio, o
+  aviso espera ela acabar. É assim que "verifique daqui a 30 minutos e me avise" funciona sem prender o prompt: o
+  modelo roda `sleep 1800 && gh pr checks 12` em segundo plano e termina a resposta (a descrição do Bash ensina
+  isso); o prompt fica livre e, quando o comando termina, o modelo volta com o resultado. Antes (até 28/11/2026), o
+  modelo só ficava sabendo na mensagem seguinte da pessoa. No `kli -p` nada muda: o que ficou em segundo plano para
+  quando a resposta acaba.
+- **Modelos locais esperam lendo o BashOutput.** Pedido "rode em segundo plano e me diga quando terminar", o devstral
+  leu o `BashOutput` 16 vezes até o comando acabar (25 mil tokens, o prompt preso o tempo todo). Agora, com nada novo
+  e o comando ainda rodando, o `BashOutput` diz que não é preciso esperar ali: termine a resposta, o Kli avisa. Com
+  isso o devstral terminou a resposta em 10,7 s (3 passos, 4 mil tokens) e, acordado aos 40 s, deu a hora. O lfm3
+  (1,7B) ainda insiste; o qwen3:14b nesta máquina pensa por mais tempo que o comando dura (28/11/2026).
 - **Sem terminal:** o Bash do modelo não recebe teclas, então o que pede senha, `sudo` ou login falha (o modelo é
   orientado a usar opções não interativas, como `--yes`).
 - **`!comando`:** a pessoa roda o comando ela mesma. O Kli sai da tela cheia, entrega o terminal ao comando (senha,
@@ -286,10 +298,28 @@ rastro. Como roda cada um:
 
 | CLI | Agente (modo normal e accept edits) | Modo plan |
 |---|---|---|
-| Claude Code | `--dangerously-skip-permissions` | `--permission-mode plan` |
+| Claude Code | `--dangerously-skip-permissions`, sem `CronCreate` | `--permission-mode plan`, sem `CronCreate` |
 | Antigravity | `--dangerously-skip-permissions` | `--mode plan`, sem comandos, MCP nem URL |
 | OpenCode | `--auto` | `--agent plan` |
 | Kimi Code | `-p` já age sozinho (não aceita `--auto` nem `--yolo` junto) | não tem plan com `-p`: roda isolado, longe da pasta |
+
+**Um CLI que fica depois da resposta vai para o segundo plano.** Um CLI pode terminar a resposta e continuar vivo:
+o Claude Code espera o comando que deixou em segundo plano e, quando ele termina, responde de novo no mesmo processo;
+o Kimi espera o agendamento que criou (`CronCreate`). O Kli esperava o processo sair, e o prompt ficava preso todo
+esse tempo (23/11/2026: "verifique a cada 30 minutos e me informe aqui", com o Kimi, prendeu o prompt por 41 minutos,
+até o Esc). Agora, na tela cheia, quando o CLI diz que a resposta acabou (o `result` do Claude Code e do Antigravity;
+a mensagem sem ferramentas do Kimi) e não sai em 3 s, a resposta vem e o prompt volta; o processo segue em segundo
+plano como `a1` (`mac/kimi goes on in the background as a1`), aparece no `/jobs` e para com `/jobs stop a1`. Cada
+resposta que ele der depois aparece na conversa quando a tela está livre (`mac/kimi went on in the background (a1)`,
+os passos e o texto), vai para o rastro (evento `later`) e chega ao modelo com a mensagem seguinte. Os 3 s vêm das
+medidas: o Claude Code sai 0,5 a 0,8 s depois do `result`; o Kimi, 2,1 s depois da última mensagem, mas avisa que
+está saindo (`session.resume_hint`), e então o Kli espera. No `kli -p` e num nó de stack, não há prompt a devolver: o
+Kli espera o CLI sair, como antes. O OpenCode não diz quando a resposta acaba: segue esperando o processo.
+
+**O Claude Code sem agendamento.** Com `-p`, o Claude Code sai logo depois da resposta quando o que sobrou é só um
+agendamento (`CronCreate`): o agendamento se perde, e a pessoa ouviu que ele foi feito (medido em 28/11/2026). Por
+isso, como agente e no plan, o Kli passa `--disallowedTools CronCreate,CronDelete,CronList`; sem elas, o Claude Code
+roda um comando em segundo plano (`sleep 60 && date`), espera, e responde quando ele termina, o que o Kli mostra.
 
 Sem pasta (o `kli check`) ou noutra máquina (onde a pasta não existe), o CLI roda isolado na pasta neutra
 `~/.kli/harness`: Claude Code sem ferramentas, sem MCP e sem os hooks; Antigravity em `plan` e `sandbox`, sem

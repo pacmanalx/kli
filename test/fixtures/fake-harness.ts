@@ -2,6 +2,8 @@
 const [mode, arg] = process.argv.slice(2);
 const prompt = arg ?? (await Bun.stdin.text());
 const out = (o: object) => process.stdout.write(JSON.stringify(o) + "\n");
+/** How long the fake CLIs that stay take to go on (a screen test makes it longer than Kli's wait). */
+const LATER_MS = Number(process.env.FAKE_LATER_MS ?? 800);
 switch (mode) {
   case "claude":
     out({ type: "system", subtype: "init", tools: [] });
@@ -119,6 +121,38 @@ switch (mode) {
     out({ type: "tool_use", part: { id: "c1", type: "tool", tool: "read", state: { status: "completed", input: { filePath: "csv.py" }, output: "…" } } });
     out({ type: "text", part: { type: "text", text: "A revisão: o csv.py quebra com 0x81." } });
     out({ type: "tool_use", part: { id: "c2", type: "tool", tool: "shell", state: { status: "completed", input: { command: "pytest" }, output: "ok" } } });
+    break;
+  // it answers and stays: the command it left in the background ends, and it takes a turn of its own (28/11/2026)
+  case "claude-later":
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Rodando em segundo plano." } } });
+    out({ type: "result", subtype: "success", is_error: false, result: "Rodando em segundo plano.", usage: { input_tokens: 3, output_tokens: 5 } });
+    await Bun.sleep(LATER_MS);
+    out({ type: "system", subtype: "task_notification" });
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_9", name: "Read", input: { file_path: `${process.cwd()}/saida.txt` } }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_9", content: "17:23" }] } });
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Terminou: 17:23" } } });
+    out({ type: "result", subtype: "success", is_error: false, result: "Terminou: 17:23" });
+    break;
+  // a schedule of its own (CronCreate): it answers and stays, and the schedule fires later
+  case "kimi-later":
+    out({ role: "assistant", content: "Vou agendar.", tool_calls: [{ type: "function", id: "c1", function: { name: "CronCreate", arguments: '{"cron":"23 17 28 11 *"}' } }] });
+    out({ role: "tool", tool_call_id: "c1", content: "id: 01M8\ncron: 23 17 28 11 *" });
+    out({ role: "assistant", content: "Agendado para 17:23." });
+    await Bun.sleep(LATER_MS);
+    out({ role: "assistant", tool_calls: [{ type: "function", id: "c2", function: { name: "Bash", arguments: '{"command":"date"}' } }] });
+    out({ role: "tool", tool_call_id: "c2", content: "17:23:03\n" });
+    out({ role: "assistant", content: "São 17:23." });
+    out({ role: "meta", type: "session.resume_hint", session_id: "s1" });
+    break;
+  // the resume hint: it is leaving, however slowly
+  case "kimi-slow-exit":
+    out({ role: "assistant", content: "Pronto." });
+    out({ role: "meta", type: "session.resume_hint", session_id: "s1" });
+    await Bun.sleep(800);
+    break;
+  case "claude-stays":
+    out({ type: "result", subtype: "success", is_error: false, result: "Fica rodando." });
+    await Bun.sleep(30_000);
     break;
   case "fail":
     process.stderr.write("starting\nboom: not logged in\n");

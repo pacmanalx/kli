@@ -25,6 +25,8 @@ export type TraceEvent =
   | { type: "tool"; name: string; detail: string; ok: boolean; ms: number; summary: string; content?: string }
   /** A command the person ran with ! (`content` is what it printed). */
   | { type: "shell"; command: string; code: number | null; ms: number; content?: string }
+  /** A CLI that stayed after its answer took a turn of its own (work it left running ended, a schedule fired). */
+  | { type: "later"; provider: string; content?: string; error?: string }
   /**
    * The triage read a message before a stack (with the stack's tag): `one` = one model answers it, `stack` = the stack
    * runs. `error` = the triage failed or its answer could not be read, so the stack runs; `content` is the message.

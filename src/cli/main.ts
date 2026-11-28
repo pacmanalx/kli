@@ -344,6 +344,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  tool         ${e.detail} · ${secs(e.ms)} · ${e.ok ? "" : "✕ "}${e.summary}`;
     case "shell":
       return `${time}  shell        ! ${e.command} · ${secs(e.ms)} · exit ${e.code ?? "none"}`;
+    case "later":
+      return `${time}  later        ${e.provider} went on after its answer${e.error ? ` · ✕ ${e.error}` : ""}  ${short(e.content)}`;
     case "apply":
       return `${time}  apply        ${e.files.length} file${e.files.length === 1 ? "" : "s"} +${e.added} −${e.removed} to the folder${e.patch ? ` · ${e.patch}` : ""}`;
     case "ground":

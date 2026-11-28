@@ -1,5 +1,6 @@
 import { duration, envFile, heardNote, MODES, plainText, ProviderError, stackOutputs, Workspace, type Core, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import type { Session } from "../core/session.ts";
+import type { CliJobLike, LaterTurn } from "../core/providers/provider.ts";
 import { homedir } from "node:os";
 import pkg from "../../package.json" with { type: "json" };
 import { collectStats } from "../core/stats.ts";
@@ -194,6 +195,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let triaged: string | undefined;
   let totals = { prompts: 0, tokens: 0 };
   let controller: AbortController | undefined;
+  /** A prompt is being answered (the person's, or a wake-up): nothing else starts until it ends. */
+  let turns = 0;
+  /** What CLIs that stayed after their answer said later, waiting for the screen to be free. */
+  let laters: { job: CliJobLike; turn: LaterTurn }[] = [];
   // what already went to the terminal's scrollback: the entries before `committed`, and the first `partial` rows of
   // the next one (an answer still coming); `liveRow` is the row of the live part the cursor is on
   let committed = 0;
@@ -409,7 +414,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     // an open picker or form takes the place of the input line and the hints (cut from the top when too tall)
     const overlay = overlays.at(-1);
     const mode = MODE_LINE[workspace.mode];
-    const behind = [...workspace.jobs.values()].filter((j) => j.running).length;
+    const behind = [...workspace.jobs.values(), ...workspace.agents.values()].filter((j) => j.running).length;
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
     const hints = editor.chars[0] === "!" ? yellow("! runs it yourself in this terminal (passwords, sudo and logins work) · the model sees it with your next message", true) : dim(HINTS, true);
     let bottom = [line, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + hints, cols - 1)];
@@ -481,8 +486,57 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   }
 
   async function send(text: string): Promise<void> {
-    if (stackName) return sendStack(stackName, text);
-    return sendModel(text);
+    return turn(() => (stackName ? sendStack(stackName, text) : sendModel(text)));
+  }
+
+  /** A turn of the conversation: no wake-up starts while it runs, and what waited for it comes when it ends. */
+  async function turn(answer: () => Promise<void>): Promise<void> {
+    turns++;
+    try {
+      await answer();
+    } finally {
+      turns--;
+      maybeWake();
+    }
+  }
+
+  /**
+   * When the screen is free: what a CLI said later goes on it, and a background command that ended wakes the model,
+   * which says what came of it (as Claude Code does). Never during a turn, a command of the person's or a picker.
+   */
+  function maybeWake(): void {
+    schedule();
+    if (closed || suspended || turns || controller || overlays.length) return;
+    for (const later of laters.splice(0)) showLater(later.job, later.turn);
+    if (workspace.untold) void turn(() => sendModel(""));
+    schedule();
+  }
+
+  /** A CLI stayed after its answer (a command it left running, a schedule of its own): it goes on in the background. */
+  function adoptLater(job: CliJobLike, handed: CliJobLike[]): void {
+    workspace.adoptAgent(job);
+    handed.push(job);
+    job.onTurn = (t) => {
+      laters.push({ job, turn: t });
+      maybeWake();
+    };
+    job.onEnd = (j) => {
+      if (closed) return;
+      // said nothing later and left well by itself: it was only finishing (its hooks, its own cleanup)
+      if (!j.output() && j.status().startsWith("exited with code 0 ")) return schedule();
+      entries.push({ kind: "info", text: `${j.id} ${j.status()} · ${j.provider}` });
+      schedule();
+    };
+  }
+
+  /** A turn a CLI took on its own: its tools and what it said, as an answer, and the model hears it next time. */
+  function showLater(job: CliJobLike, t: LaterTurn): void {
+    entries.push({ kind: "info", text: `${job.provider} went on in the background (${job.id})` });
+    for (const tool of t.tools)
+      entries.push({ kind: "tool", name: tool.name, label: tool.label, state: tool.ok === false ? "failed" : "ok", summary: tool.summary, started: Date.now(), agent: true });
+    if (t.text) entries.push({ kind: "assistant", text: t.text });
+    if (t.error) entries.push({ kind: "error", text: `${job.provider}: ${t.error}` });
+    session.later(job.provider, t);
   }
 
   /**
@@ -490,7 +544,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    * stack's nodes hear the answer, so the conversation stays one.
    */
   async function sendModel(text: string, triagedBy?: StackRunner): Promise<void> {
-    if (!triagedBy) entries.push({ kind: "user", text });
+    if (!triagedBy && text) entries.push({ kind: "user", text });
+    // a CLI that stays after its answer: said after the answer's measures
+    const handed: CliJobLike[] = [];
     // what the stack answered while the model was not asked
     for (const note of missed.splice(0)) session.note(note);
     // the answer is written in pieces: text, a tool, more text...; each piece of text gets its own entry
@@ -512,6 +568,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const r = await session.send(text, {
         signal: controller.signal,
         onEvent,
+        onLater: (job) => adoptLater(job, handed),
         onDelta: (t) => {
           if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           if (!answer) {
@@ -546,11 +603,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       });
       last = r;
       lastStack = undefined;
-      lastExchange = { prompt: text, answer: r.text };
-      triagedBy?.note(lastExchange);
+      if (text) {
+        lastExchange = { prompt: text, answer: r.text };
+        triagedBy?.note(lastExchange);
+      }
       totals = { prompts: totals.prompts + 1, tokens: totals.tokens + (r.inputTokens ?? 0) + (r.outputTokens ?? 0) };
       if (r.notice) entries.push({ kind: "info", text: r.notice });
       entries.push({ kind: "meta", text: measures(r) + (r.steps > 1 ? ` · ${r.steps} steps` : "") });
+      for (const job of handed) entries.push({ kind: "info", text: `${job.provider} goes on in the background as ${job.id} · what it does later comes here · /jobs stop ${job.id} stops it` });
       status = { kind: "ready" };
     } catch (e) {
       if (controller.signal.aborted) {
@@ -821,23 +881,23 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     });
     session.note(shellNote(command, r));
     session.trace.record({ type: "shell", command, code: r.code, ms: r.ms, content: r.output });
-    schedule();
+    maybeWake();
   }
 
   // a background command that ends says so, whatever is on screen
   workspace.onJobEnd = (job) => {
     if (closed) return;
     entries.push({ kind: "info", text: `background ${job.id} ${job.status()} · ${job.command}` });
-    schedule();
+    maybeWake();
   };
 
   /** /jobs: what runs in the background, with the end of its output; /jobs stop b1 (or all) stops it. */
   function jobs(args: string[]): void {
-    const all = [...workspace.jobs.values()];
+    const all = [...workspace.jobs.values(), ...workspace.agents.values()];
     if (args[0] === "stop") {
       const which = args[1] === "all" ? all.filter((j) => j.running) : all.filter((j) => j.id === args[1]);
       if (!which.length) {
-        entries.push({ kind: "error", text: args[1] ? `no background command ${args[1]} running · /jobs lists them` : "/jobs stop b1, or /jobs stop all" });
+        entries.push({ kind: "error", text: args[1] ? `nothing called ${args[1]} running in the background · /jobs lists them` : "/jobs stop b1, or /jobs stop all" });
         return;
       }
       for (const j of which) void j.stop();
@@ -845,14 +905,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return;
     }
     if (!all.length) {
-      entries.push({ kind: "info", text: "nothing in the background · the model starts commands there (run_in_background), or Ctrl+B while one runs" });
+      entries.push({ kind: "info", text: "nothing in the background · the model starts commands there (run_in_background), or Ctrl+B while one runs; a CLI that stays after its answer goes there too" });
       return;
     }
     const text = all.flatMap((j) => [
-      `${j.id}  ${j.status()}  ${j.command}`,
+      `${j.id}  ${j.status()}  ${"provider" in j ? `${j.provider} (went on after its answer)` : j.command}`,
       ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-3).map((l) => `    │ ${l}`),
     ]);
-    entries.push({ kind: "info", text: [...text, "/jobs stop b1 stops one · /jobs stop all"].join("\n") });
+    entries.push({ kind: "info", text: [...text, `/jobs stop ${all[0]!.id} stops one · /jobs stop all`].join("\n") });
   }
 
   function switchTo(ref: string): void {
@@ -1000,7 +1060,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function stackAgain(): void {
     if (!stackName) entries.push({ kind: "info", text: "no stack answers now · /stack chooses one" });
     else if (!triaged) entries.push({ kind: "info", text: "the last message already went to the stack: /stack again runs on the whole stack a message the triage gave to the model alone" });
-    else void sendStack(stackName, triaged, true);
+    else void turn(() => sendStack(stackName!, triaged!, true));
   }
 
   /** What the triage does now, for /status and /triage. */
@@ -1116,6 +1176,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const overlay = overlays.at(-1);
     if (overlay) {
       overlay.key(key);
+      if (!overlays.length) maybeWake();
       return schedule();
     }
     const busy = !!controller;
