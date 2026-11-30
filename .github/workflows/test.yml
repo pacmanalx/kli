@@ -1,16 +1,21 @@
 name: test
 
+# A change only to docs, skills, READMEs or the landing page runs nothing: no test reads them.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "landing/**", "**.md"]
   pull_request:
+    paths-ignore: ["docs/**", "landing/**", "**.md"]
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # A PR waits only for Linux (~30 s): the macOS suite is the one run on the Mac before every commit, and
+        # GitHub's macOS runners queue for 10 to 15 minutes. After the merge, the main runs on both.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["macos-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

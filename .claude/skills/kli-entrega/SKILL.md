@@ -10,8 +10,10 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 
 ## 1. Antes de dizer que está pronto
 
-- **Verdes:** `bun test`, `bun run typecheck` e `bun run build`. O workflow `test` roda os três no macOS e no Linux em
-  cada PR.
+- **Verdes:** `bun test`, `bun run typecheck` e `bun run build`, aqui, antes de cada commit: num Mac, essa é a suíte
+  do macOS. O workflow `test` roda os três **só no Linux** em cada PR (~30 s); depois do merge, o `main` roda no
+  macOS e no Linux. Os runners de macOS do GitHub ficavam de 10 a 15 minutos na fila (30/11/2026), e o job de lá só
+  repetia o que já rodou aqui. Um PR só de `docs/`, `landing/`, skills ou READMEs (`.md`) não dispara o CI.
 - **O build pode trocar o Kli de quem desenvolve:** quem instalou do código tem o `kli` do PATH apontando para o
   `dist/kli` (link com caminho absoluto). Só compile com os testes verdes, e diga que é preciso reabrir o `kli`.
 - **Mudou a tela:** veja de verdade num terminal falso (pty).
@@ -76,7 +78,8 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 ## 5. PR e release
 
 - **PR para o `main`:** o que muda, como foi testado e o que **não** foi. Termina com a linha do Claude Code. O
-  workflow `test` precisa passar.
+  workflow `test` (o Linux) precisa passar. Espere por ele com uma consulta em segundo plano, nunca com um `--watch`
+  em primeiro plano: em 30/11/2026, um `gh pr checks --watch` prendeu a sessão por 10 minutos.
 - **Uma versão por entrega:** cada feature ou correção que chega ao `main` sai numa versão própria, no mesmo PR.
   Feature sobe o segundo número (`0.2.0` → `0.3.0`); correção, o terceiro (`0.3.0` → `0.3.1`). Mudança só de docs,
   skills ou testes não muda de versão. A `landing/index.html` mostra a versão em dois lugares: suba junto. Até 28/11/2026 as versões ficaram para trás: a `0.2.0` reuniu as cinco
