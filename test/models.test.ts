@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listModels } from "../src/core/providers/models.ts";
+import { fileModelName, listModels } from "../src/core/providers/models.ts";
 
 const server = Bun.serve({
   port: 0,
@@ -10,6 +10,9 @@ const server = Bun.serve({
     const path = new URL(req.url).pathname;
     if (path === "/v1/models")
       return Response.json({ data: [{ id: "lfm3:latest", owned_by: "library" }, { id: "/m/qwen.gguf", owned_by: "llamacpp", meta: { n_params: 7.6e9, size: 4.7e9, ftype: "Q4_K - Medium" } }] });
+    // llama-server with one model, started with its file's path (-m) and no --alias
+    if (path === "/one/v1/models")
+      return Response.json({ data: [{ id: "/data/models/gpt-oss-20b-MXFP4.gguf", owned_by: "llamacpp", meta: { n_params: 20.9e9, size: 12.1e9, ftype: "MXFP4 MoE" } }] });
     if (path === "/v1beta1/publishers/google/models")
       return req.headers.get("x-goog-api-key") === "gk"
         ? Response.json({ publisherModels: [{ name: "publishers/google/models/gemini-3.5-flash", launchStage: "GA" }, { name: "publishers/google/models/gemini-embedding-2" }, { name: "publishers/google/models/gemini-4-pro", launchStage: "PUBLIC_PREVIEW" }] })
@@ -28,6 +31,16 @@ test("an OpenAI-compatible server lists its models, with Ollama's and llama.cpp'
     { id: "/m/qwen.gguf", detail: "7.6B · Q4_K - Medium · 4.7 GB" },
   ]);
   await expect(listModels({ type: "openai", url: "http://localhost:1/v1", model: "x" })).rejects.toThrow(/cannot connect/);
+});
+
+test("llama.cpp serving one model: its file's name, not its path (it answers to any name); several keep theirs", async () => {
+  expect(await listModels({ type: "openai", url: `http://localhost:${server.port}/one/v1`, model: "x" })).toEqual([
+    { id: "gpt-oss-20b-MXFP4", detail: "20.9B · MXFP4 MoE · 12.1 GB" },
+  ]);
+  expect(fileModelName("/m/Qwen3-235B-A22B-Q4_K_M-00001-of-00003.gguf")).toBe("Qwen3-235B-A22B-Q4_K_M");
+  expect(fileModelName("C:\\models\\phi-4.GGUF")).toBe("phi-4");
+  expect(fileModelName("ggml-org/gemma-3-4b-it-GGUF:Q4_K_M")).toBe("gemma-3-4b-it-GGUF:Q4_K_M");
+  expect(fileModelName("qwen2.5-7b")).toBe("qwen2.5-7b");
 });
 
 test("CLIs: Claude Code's aliases, `agy models` parsed, and a CLI without a list says so", async () => {

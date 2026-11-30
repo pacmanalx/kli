@@ -112,6 +112,11 @@ Por baixo, há quatro protocolos:
   responder). O `text` continua sendo tudo, para a tela. Quem usa o `final` é a stack (skill `kli-stacks`).
 - **Lista de modelos:** vem do próprio provedor (`/v1/models`; `agy models`; `opencode models`; os apelidos do
   Claude Code).
+- **llama.cpp com um modelo só** (`owned_by: "llamacpp"`, um item): o id é o caminho do arquivo quando o
+  `llama-server` sobe sem `--alias`. O Kli lista o nome do arquivo (`fileModelName`: sem pasta, sem `.gguf`, sem
+  `-00001-of-00003`), porque com um modelo só o servidor responde a qualquer nome (conferido em 30/11/2026 com
+  `qualquer-coisa`). Com vários (o modo roteador), o nome escolhe o modelo: não mexa. Nunca encurte o id do vLLM,
+  que confere o nome.
 - **Teste com servidor falso** (`Bun.serve`) em `test/<nome>.test.ts`. Depois, teste com o provedor real por uma
   cópia da configuração (skill `kli-entrega`).
 - **Coisas já descobertas:**

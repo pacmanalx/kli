@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { KLI_DIR } from "../config.ts";
-import { duration } from "../jobs.ts";
+import { duration, plainText } from "../jobs.ts";
 import { shellQuote, sshWhy } from "../tunnels.ts";
 import { ProviderError, type HarnessProviderConfig, type Message } from "../types.ts";
 import type { AgentToolEvent, ChatRequest, ChatResponse, CliJobLike, LaterTurn, Provider } from "./provider.ts";
@@ -185,6 +185,41 @@ export function harnessArgs(template: string[], prompt: string, model: string, m
  * that takes none. Linux takes at most 128 KiB in one argument, and on another machine the whole command is one.
  */
 export const SYSTEM_ARGUMENT_MAX = 64_000;
+
+const BOX = "╭╮╰╯┌┐└┘┏┓┗┛│┃─━";
+const BOX_EDGES = new RegExp(`^[\\s${BOX}]+|[\\s${BOX}]+$`, "g");
+/** Words of a line that says what went wrong; a path ("/var/log/errors.log") does not count. */
+const WRONG = /\b(\w*error|\w*exception|errors|fail(ed|ure)?|invalid|denied|unauthori[sz]ed|forbidden|expired|not found|no such|cannot|can't|unable|refused|missing)\b/i;
+/** A stack trace's frame: it names where, not what. */
+const FRAME = /^(at |File ")/;
+
+/**
+ * Why a CLI that failed failed, in one line, from what it wrote to stderr. The last line is often not it: Kimi Code
+ * drew its error in a box and the line was the bottom edge (╰───╯), or it pointed to its log ("See log: …") after
+ * the error (30/11/2026). A box's lines become one, with its title; then the last line that says something went
+ * wrong wins, or else the last line.
+ */
+export function cliWhy(said: string): string | undefined {
+  const lines: string[] = [];
+  let box: string[] | undefined;
+  for (const raw of plainText(said).split("\n")) {
+    const line = raw.trim();
+    const text = line.replace(BOX_EDGES, "");
+    if (/^[╭┌┏]/.test(line)) {
+      if (box?.length) lines.push(box.join(" "));
+      box = text ? [`${text}:`] : [];
+    } else if (box && /^[╰└┗]/.test(line)) {
+      if (text) box.push(text);
+      if (box.length) lines.push(box.join(" "));
+      box = undefined;
+    } else if (box && /^[│┃]/.test(line)) {
+      if (text) box.push(text);
+    } else if (text) lines.push(text);
+  }
+  if (box?.length) lines.push(box.join(" "));
+  const wrong = lines.findLast((l) => !FRAME.test(l) && WRONG.test(l.replace(/\S*[/\\]\S*/g, "")));
+  return (wrong ?? lines.at(-1))?.slice(0, 300);
+}
 
 /** The CLIs' names for their tools, in Claude Code's words, so they look the same on screen. */
 const TOOL_NAMES: Record<string, string> = {
@@ -538,7 +573,7 @@ export class HarnessProvider implements Provider {
     if (code !== 0) {
       const said = await stderr;
       // 255: ssh itself failed, before the CLI there ran
-      const detail = this.config.ssh && code === 255 ? sshWhy(this.config.ssh, said) : said.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
+      const detail = this.config.ssh && code === 255 ? sshWhy(this.config.ssh, said) : cliWhy(said);
       throw new ProviderError(this.name, `${this.config.command} exited with code ${code}${detail ? `: ${detail}` : ""}`, text.length > 0);
     }
     return this.answer(turn);

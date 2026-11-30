@@ -148,6 +148,10 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Sem tempo-limite** (03/11/2026): um CLI roda até terminar ou até o Esc. Os presets não têm `timeoutMs`, e um
   `timeoutMs` que tenha ficado na configuração é ignorado.
 - **Args próprios:** um CLI com `args` na configuração roda como eles dizem, sem modos.
+- **CLI que falha** (`cliWhy`, 30/11/2026): o motivo vem do stderr, mas não da última linha cega. As linhas de uma
+  caixa (rich, boxen) viram uma, com o título; vale a última linha que diz o que deu errado (fora de caminho de
+  arquivo e de linha de pilha), ou a última. O Kimi 1.49 mostrava só `╰───╯`, e o 2.8.1, `See log: …`. O Kimi
+  Code precisa ser o 2 ou mais novo (no 1.x o `-p` não roda sem tela).
 - **Passos na tela:** cada passo de um CLI vira um passo do Kli na tela e no rastro (`agent: true`). O nome vem do
   Claude Code (`TOOL_NAMES`: `run_command` vira Bash, `view_file` vira Read...). Os caminhos aparecem relativos à
   pasta.

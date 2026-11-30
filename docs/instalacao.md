@@ -42,7 +42,7 @@ Fontes que o Kli acha sozinho (etapa 3):
 |---|---|---|
 | Claude Code, logado | `claude -p "ok"` | A pessoa instala, abre `claude` uma vez e entra com `/login`. |
 | Antigravity, logado | `agy -p "ok"` | A pessoa instala, abre `agy` uma vez e entra. |
-| OpenCode ou Kimi Code | `opencode --version`, `kimi --version` | Instalados e logados pela pessoa. |
+| OpenCode ou Kimi Code | `opencode --version`, `kimi --version` | Instalados e logados pela pessoa. O Kimi Code precisa ser o 2 ou mais novo. |
 | Ollama, LM Studio, llama.cpp ou vLLM rodando | `curl -s localhost:11434/v1/models` (Ollama) | Ollama: https://ollama.com, depois `ollama pull qwen3:4b` e `ollama pull gemma3:4b` (pergunte antes: são alguns GB). |
 | Uma chave de API | a pessoa tem a chave | Vai em `~/.kli/.env` (etapa 3). |
 

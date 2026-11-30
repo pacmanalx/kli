@@ -161,6 +161,16 @@ switch (mode) {
   case "fail":
     process.stderr.write("starting\nboom: not logged in\n");
     process.exit(3);
+  case "boxed":
+    // Kimi Code 1.49 (30/11/2026): its error in a box, with colors
+    process.stderr.write(
+      "Usage: kimi [OPTIONS] [COMMAND] [ARGS]...\nTry 'kimi -h' for help.\n" +
+        "\x1b[31m╭─ Error ──────────────────────────────────────────────╮\x1b[0m\n" +
+        "\x1b[31m│\x1b[0m Invalid value for --output-format: Output format is only supported for print \x1b[31m│\x1b[0m\n" +
+        "\x1b[31m│\x1b[0m UI                                                   \x1b[31m│\x1b[0m\n" +
+        "\x1b[31m╰──────────────────────────────────────────────────────╯\x1b[0m\n",
+    );
+    process.exit(2);
   case "slow":
     process.stdout.write("partial ");
     await Bun.sleep(10_000);
