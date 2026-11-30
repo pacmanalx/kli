@@ -13,6 +13,7 @@ import type { Config, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
+import { findSkill, skillFolders } from "./skills.ts";
 import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
@@ -313,6 +314,9 @@ export class RunbookRunner {
       else if (e instanceof RunbookError) result.error = e;
       else if (e instanceof Error && (e.name === "ConfigError" || e.name === "ProviderError")) result.error = new RunbookError(e.message, this.at());
       else throw e;
+    } finally {
+      // env.mode held for the run: the screen's mode is the person's again
+      this.o.workspace.mode = this.given;
     }
     Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), lines: [...this.measures.values()] });
     const returned = result.value !== undefined && result.value !== null ? (typeof result.value === "string" ? result.value : JSON.stringify(result.value)) : undefined;
@@ -735,27 +739,28 @@ export class RunbookRunner {
       const args: Value[] = [];
       for (const a of e.args) args.push(await this.eval(a, frame));
       if (e.callee !== from) return c.invoke(e.callee, args, this.env, this.ws, e.span);
-      return this.another(c, args, e.span);
+      return this.another(c, args, e.span, e.callee);
     }
     return this.builtin(e, frame);
   }
 
-  /** Another runbook's main, called from a line of this one: its start and end on screen, and its measures. */
-  private async another(c: RunbookRunner, args: Value[], at: Span): Promise<Value> {
+  /** Another runbook's main, called from a line of this one (as `name`): its start and end on screen, and its measures. */
+  private async another(c: RunbookRunner, args: Value[], at: Span, name = c.name): Promise<Value> {
     const line = at.line;
     this.line = line;
     const before = this.totals.inferences;
     const started = performance.now();
-    this.o.onEvent?.({ type: "call", phase: "start", line, name: c.name });
+    this.o.onEvent?.({ type: "call", phase: "start", line, name });
     try {
       const value = await c.invoke("main", args, this.env, this.ws, at);
-      this.o.onEvent?.({ type: "call", phase: "end", line, name: c.name, ms: Math.round(performance.now() - started) });
+      this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started) });
       return value;
     } catch (e) {
-      if (!this.o.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name: c.name, ms: Math.round(performance.now() - started), error: (e as Error).message });
+      if (!this.o.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started), error: (e as Error).message });
       throw e;
     } finally {
-      this.measure(line, "runbook", `${c.name}()`, { ms: Math.round(performance.now() - started), answer: `${this.totals.inferences - before} inferences` });
+      const n = this.totals.inferences - before;
+      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), answer: `${n} inference${n === 1 ? "" : "s"}` });
     }
   }
 
@@ -1194,4 +1199,16 @@ function arithmetic(op: "+" | "-" | "*" | "/" | "%", a: Value, b: Value, at: Spa
   if (typeof a !== "number" || typeof b !== "number") throw new RunbookError(`${op} works on numbers${op === "+" ? ", texts or two lists" : ""}, not ${kindOf(a)} and ${kindOf(b)}`, at);
   if ((op === "/" || op === "%") && b === 0) throw new RunbookError("division by zero", at);
   return op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+}
+
+/**
+ * How a runbook is checked where Kli runs: the models as the config names them, the skills from `dir` up, the stacks
+ * with one answer. What kli run, /runbook and run() use.
+ */
+export function runbookChecks(config: Config, router: Router, dir: string): { resolve: (ref: string) => string; options: CheckOptions } {
+  const folders = skillFolders(dir);
+  return {
+    resolve: (ref) => router.target(ref).ref,
+    options: { skill: (name) => findSkill(name, folders), stack: (name) => void markerStack(config, name) },
+  };
 }

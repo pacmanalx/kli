@@ -1,6 +1,6 @@
-import type { Checked, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Token, Value } from "../core/index.ts";
+import type { Checked, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Token, Value } from "../core/index.ts";
 import { approxTokens, BUILTINS, shapeLabel, STACK } from "../core/index.ts";
-import { dim, green, red, yellow } from "./output.ts";
+import { clip, dim, green, red, yellow } from "./output.ts";
 
 /**
  * What `kli run` shows: the problems of a runbook with the line they are on, the list of `--dry`, and the run as it
@@ -9,6 +9,11 @@ import { dim, green, red, yellow } from "./output.ts";
 
 /** A problem as a compiler shows it: where, what, and the line with a mark under the place. */
 export function runbookProblem(file: string, source: string, e: RunbookError, color: boolean): string {
+  // a problem in a runbook it includes or runs is shown in that one's file
+  if (e.where) {
+    file = e.where.file;
+    source = e.where.source;
+  }
   if (!e.at) return red(`${file}: ${e.message}`, color);
   const { line, col } = e.at;
   const text = source.split("\n")[line - 1] ?? "";
@@ -89,8 +94,11 @@ export function dryRun(
     ...(tools.length ? [`tools: ${tools.join(", ")}`] : []),
     ...(tasks ? ["tasks: the tools in the folder (Write, Edit and Bash ask)"] : []),
   ].join(" · ");
-  const who = (p: Point) => fullModel(p.who === "env.decide" ? models.decide : p.who === "env.model" ? models.model : (models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`));
-  const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), tokenLabel(p.token), who(p), p.where]);
+  const who = (p: Point) =>
+    p.runbook
+      ? `${p.runbook.file.split("/").pop()} · ${p.runbook.points} point${p.runbook.points === 1 ? "" : "s"}`
+      : fullModel(p.who === "env.decide" ? models.decide : p.who === "env.model" ? models.model : (models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`));
+  const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), p.runbook ? "runbook" : tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
   const warnings = points.flatMap((p) => {
@@ -134,8 +142,8 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
         ...(e.retried ? ["asked again"] : []),
         ...(e.default ? ["?? value"] : []),
       ];
-      // an option is a word, as the case says it
-      const value = e.value === undefined ? red("✕", color) : e.token.kind === "option" && typeof e.value === "string" ? e.value : shownValue(e.value);
+      // an option is a word, as the case says it; a choice, as the list has it
+      const value = e.value === undefined ? red("✕", color) : (e.token.kind === "option" || e.token.kind === "choice") && typeof e.value === "string" ? e.value : shownValue(e.value);
       const tail = dim(` · ${shortModel(e.model)} · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
       return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
@@ -151,6 +159,30 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
     case "print":
       return `  ${e.text}`;
   }
+}
+
+/**
+ * Each line's measures, after the run: how many times it ran, the time, the answers and how often (what shows the
+ * decision that is dear, the one that wavers, and the one that never changes and may not need a model).
+ */
+export function measuresRows(lines: LineMeasure[], color: boolean, first?: string): string[] {
+  if (!lines.length) return [];
+  const at = (l: LineMeasure) => `${first !== undefined && l.runbook !== first ? `${l.runbook}:` : ""}L${l.line}`;
+  const rows = lines.map((l) => {
+    const answers = Object.entries(l.answers)
+      .sort((a, b) => b[1] - a[1])
+      .map(([a, n]) => `${a.length > 24 ? a.slice(0, 23) + "…" : a} ${n}`);
+    const more = answers.length > 4 ? [...answers.slice(0, 4), `+${answers.length - 4}`] : answers;
+    const extra = [
+      ...(l.retried ? [`asked again ${l.retried}`] : []),
+      ...(l.defaults ? [`?? ${l.defaults}`] : []),
+      ...(l.inputTokens || l.outputTokens ? [`${l.inputTokens}→${l.outputTokens} tokens`] : []),
+      ...(l.costUsd ? [`$${l.costUsd.toFixed(3)}`] : []),
+    ];
+    return [at(l), l.kind, `${l.runs}×`, `${(l.ms / 1000 / l.runs).toFixed(1)}s each`, [more.join(" · "), ...extra].filter(Boolean).join(" · ")];
+  });
+  const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
+  return [dim("by line", color), ...rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : cell)).join("  ")}`)];
 }
 
 /** The run's last line: how it ended, what it cost, and the session. */
@@ -172,4 +204,55 @@ export function returned(v: Value | undefined): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v === "string") return v.endsWith("\n") ? v : v + "\n";
   return JSON.stringify(v, null, Array.isArray(v) || typeof v === "object" ? 2 : undefined) + "\n";
+}
+
+/** A runbook on the full screen (/runbook): what it did, the loops it is in, and how it ended. */
+export interface RunbookView {
+  name: string;
+  /** The arguments, as given: quem=Ana. */
+  args: string;
+  started: number;
+  /** What it did, in order (a loop's rounds are not here: the loops are). */
+  events: RunbookEvent[];
+  /** The loops it is in now, by runbook and line: the last round of each. */
+  loops: Map<string, Extract<RunbookEvent, { type: "loop" }>>;
+  inferences: number;
+  result?: RunbookResult;
+  /** Sent to the background (Ctrl+B): its id there. */
+  background?: string;
+}
+
+export function runbookView(name: string, args: string, now: number): RunbookView {
+  return { name, args, started: now, events: [], loops: new Map(), inferences: 0 };
+}
+
+/** One event into the view: a loop's round replaces the last one of its line (and of the loops inside it). */
+export function applyRunbookEvent(view: RunbookView, e: RunbookEvent): void {
+  if (e.type === "loop") {
+    const who = e.runbook ?? "";
+    for (const [k, l] of view.loops) if ((l.runbook ?? "") === who && l.line > e.line) view.loops.delete(k);
+    view.loops.set(`${who}:${e.line}`, e);
+    return;
+  }
+  if (e.type === "decide") view.inferences++;
+  if (e.type === "task" && e.phase === "end") view.inferences += e.steps ?? 0;
+  view.events.push(e);
+}
+
+/**
+ * The view's rows: a head (how long, how many inferences; how it ended), the loops it is in, and what it did, as kli
+ * run prints it. While it runs, `room` keeps the last rows in sight.
+ */
+export function runbookRows(view: RunbookView, cols: number, now: number, color: boolean, room?: number): string[] {
+  const r = view.result;
+  const ms = r ? r.ms : now - view.started;
+  const n = r ? r.inferences : view.inferences;
+  const mark = !r ? (view.background ? dim("●", color) : yellow("●", color)) : r.ok ? green("●", color) : r.interrupted ? yellow("●", color) : red("●", color);
+  const state = view.background && !r ? ` · in the background as ${view.background} · /jobs` : r?.interrupted ? " · interrupted" : r && !r.ok ? ` · stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""}` : "";
+  const head = `${mark} runbook ${view.name}${view.args ? ` (${view.args})` : ""}${dim(` · ${(ms / 1000).toFixed(1)}s · ${n} inference${n === 1 ? "" : "s"}${state}`, color)}`;
+  const loops = r ? [] : [...view.loops.values()].map((l) => `  ${dim(`├ ${l.runbook ? `${l.runbook}:` : ""}foreach ${l.name} ${l.index}/${l.total}`, color)}  ${l.item}`);
+  const body = view.events.map((e) => runbookLine(e, color)).filter((l): l is string => l !== undefined).flatMap((l) => l.split("\n"));
+  const fit = (l: string) => clip(l, cols);
+  const kept = room !== undefined && !r ? body.slice(Math.max(0, body.length - Math.max(1, room - 1 - loops.length))) : body;
+  return [head, ...loops, ...kept].map(fit);
 }

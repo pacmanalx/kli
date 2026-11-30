@@ -550,3 +550,14 @@ test("listRunbooks: runbooks/ in the folder, then ~/.kli/runbooks; the folder's 
     { name: "b", path: join(home, "b.runbook") },
   ]);
 });
+
+test("env.mode holds for the run only: the workspace's mode is the person's again when it ends", async () => {
+  const config: Config = { ...base };
+  const router = new Router(config, (name, cfg): Provider => ({ name, model: cfg.model, chat: async () => ({ text: "" }) }));
+  const checked = checkRunbook(parseRunbook("text main() { env.mode = plan; return env.mode; }", "t.runbook"));
+  const workspace = new Workspace(mkdtempSync(join(dir, "mode-")));
+  workspace.mode = "acceptEdits";
+  const runner = new RunbookRunner(checked, { router, trace: new Trace(join(dir, "sessions"), { user: "test", surface: "run" }), workspace, config });
+  expect((await runner.run(new Map())).value).toBe("plan");
+  expect(workspace.mode).toBe("acceptEdits");
+});

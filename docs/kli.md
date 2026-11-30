@@ -103,8 +103,9 @@ Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam como lo
 Ollama, só CLIs, só APIs).
 
 Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` troca direto (detalhes abaixo); `/stack`
-escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/stats` mostra os gráficos da sessão, `/jobs` os comandos em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
-você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando que está rodando;
+escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/runbook` lista os runbooks e
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
 ↑/↓ trazem os prompts anteriores.
 
 **A conversa fica no terminal**, como no Claude Code: cada pergunta, resposta, ferramenta e stack que termina vai para
@@ -949,6 +950,46 @@ foreach (d in achadas)
 - **`--dry`** mostra também as skills, as tarefas (`task`), o tipo JSON (`list<Divergencia>`) e uma stack como
   `stack revisao`.
 
+**A terceira fatia** (30/11/2026, Kli 0.6.0): a composição, o `/runbook` na tela cheia e as medidas por linha.
+
+- **`#include "achar-codigo.runbook"`:** o `main` do runbook incluído vira a função `achar_codigo()`, com os
+  parâmetros e o `return` dele; as outras funções do arquivo também ficam disponíveis, e os `struct` dele também. O
+  `examples/docs-em-dia.runbook` inclui o `examples/achar-codigo.runbook`, como no desenho. O incluído **começa do
+  ambiente de quem chama** e pode trocar os modelos só para ele: um `env.model` lá dentro não muda o de fora, e o
+  `env.mode` dele só restringe o de quem chamou. Os problemas dele (na conferência ou rodando) aparecem no arquivo
+  dele, com a linha de lá. Um ciclo (`a` inclui `b`, que inclui `a`) é recusado antes de rodar.
+- **`run(caminho, args…)`:** um runbook decidido na hora, até por um modelo. Ele é lido com a permissão da pasta (como
+  o `read`), conferido como o `kli run` confere, e o `main` dele recebe os argumentos em ordem. Um problema nele para
+  a linha do `run()`, dizendo o arquivo e a linha.
+- **`runbooks()`** lista os runbooks que se rodam pelo nome: os de `runbooks/` na pasta e os de `~/.kli/runbooks/` (o
+  da pasta esconde o de mesmo nome em casa). `runbooks("ops/*.runbook")` lista os que casam com o padrão.
+- **`?{ … } from lista`:** o `env.decide` escolhe um dos itens da lista, que só se sabem na hora (arquivos,
+  runbooks), e o valor é o próprio item (um `struct` também). As opções vão uma por linha, como estão escritas, **numa
+  ordem tirada da semente mestra da rodada**: numa escolha sem resposta certa, o Haiku escolheu pela posição no lab.
+  O leitor aceita a opção exata ou a única que a resposta cita.
+
+  ```c
+  text escolhido = ?{ qual destes runbooks faz o que $pedido pede? } from runbooks("ops/*.runbook");
+  return run(escolhido, pedido);
+  ```
+- **`/runbook` na tela cheia:**
+  - `/runbook` lista os runbooks; `/runbook <nome> [nome=valor…]` roda um (ou um arquivo:
+    `/runbook caminho/x.runbook`), e `--dry` mostra onde ele pergunta a um modelo;
+  - enquanto roda, aparece o runbook com o tempo e as inferências, os laços em que ele está (`├ foreach idioma 2/4
+    inglês`) e o que fez, como no `kli run`;
+  - **Esc** para;
+  - **Ctrl+B** manda o runbook para o segundo plano (`r1`), a pessoa fica com o prompt, o `/jobs` o lista e o
+    `/jobs stop r1` para. Quando ele acaba, o Kli avisa e mostra o que ele fez.
+
+  O `return` entra na conversa como a resposta do runbook, e o modelo fica sabendo com a próxima mensagem: dá para
+  seguir falando sobre ele. A permissão é a da tela (o `write` pergunta como o Write), e um `env.mode` do runbook vale
+  só enquanto ele roda: o modo da tela volta ao da pessoa no fim.
+- **Medidas por linha:** cada linha que perguntou a um modelo, fez uma tarefa ou chamou um runbook ganha quantas vezes
+  rodou, o tempo, os tokens, o custo, as respostas e quantas vezes cada uma veio, os pedidos de novo e os `??`
+  (`L14 bool 4× · yes 3 · no 1`). Isso mostra qual decisão é cara, qual é instável e qual nunca muda (e talvez nem
+  precise de modelo). Elas aparecem no fim do `kli run` (quando alguma linha rodou mais de uma vez), no fim do
+  `/runbook` e no `kli sessions <id>`, e vão no evento `runbook` do fim (`lines`).
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -958,7 +999,8 @@ foreach (d in achadas)
 - **A versão compacta de uma skill.**
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON) e
-`skills.ts`. A tela do `kli run` está em `src/cli/runbook-view.ts`, e as regras na skill `kli-runbooks`.
+`skills.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+regras na skill `kli-runbooks`.
 
 ## Peças
 
@@ -1040,8 +1082,7 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia** (acompanhadas em
-   [#15](https://github.com/pacmanalx/kli/issues/15)): o `#include` de outros runbooks, o `/runbook` na tela e as
-   medidas por linha ([#5](https://github.com/pacmanalx/kli/issues/5)); a linha livre
+   [#15](https://github.com/pacmanalx/kli/issues/15)): a linha livre
    ([#6](https://github.com/pacmanalx/kli/issues/6)); a incerteza e as sementes auditáveis
    ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
    ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto

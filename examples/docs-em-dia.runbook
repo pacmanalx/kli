@@ -7,6 +7,7 @@
 // detail is fixed by a task (!{ }), which works in the folder with the tools.
 
 // #include <tom-do-projeto>       // a skill of yours: it goes with the tasks and with what env.model writes
+#include "achar-codigo.runbook"    // another runbook: its main is the function achar_codigo()
 
 struct Divergencia {
     text trecho;    // what the doc says
@@ -27,10 +28,7 @@ int main(text pasta = "docs", text fonte = "src") {
         if (not ?{ $conteudo descreve como um programa se comporta (e não só história ou planos)? })
             continue;
 
-        list<text> termos = ?{ os nomes de função, comando, flag ou arquivo citados em $conteudo, no máximo 8 };
-        text codigo = "";
-        foreach (t in termos)
-            codigo += join(grep(t, fonte, 5), "\n") + "\n";
+        text codigo = achar_codigo(conteudo, fonte);
 
         // the extraction that cannot be wrong: reasoning first (think), and the form of each item from the struct
         list<Divergencia> achadas = ?{ onde $conteudo contradiz $codigo? Só o que o código contradiz de fato. } think;

@@ -1,4 +1,8 @@
 import { duration, envFile, heardNote, MODES, plainText, ProviderError, stackOutputs, Workspace, type Core, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, type Checked, type RunbookResult, type Value } from "../core/index.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, type RunbookView } from "./runbook-view.ts";
 import type { Session } from "../core/session.ts";
 import type { CliJobLike, LaterTurn } from "../core/providers/provider.ts";
 import { homedir } from "node:os";
@@ -45,13 +49,14 @@ const SESSION_HELP = [
   "/stats           outcomes, latency and tokens of this session (kli stats for all of them)",
   "/new or /clear   start a new session",
   "/status          model, fallback, instructions, user, config and session file",
-  "/jobs            the commands running in the background (/jobs stop b1, /jobs stop all)",
+  "/jobs            the commands and runbooks running in the background (/jobs stop b1, /jobs stop all)",
+  "/runbook [name]  the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model",
   "!command         run a command yourself, in this terminal (a password, sudo, a login work); the model sees it with your next message",
   "/help            this help",
   "/exit or /quit   leave (also exit or quit alone, Ctrl+D, or Ctrl+C on an empty line)",
   "Esc or Ctrl+C stops the response · the terminal's scroll shows the whole session · ↑/↓ prompt history",
   "Tools: the model reads, searches, writes, edits and runs commands in this folder; writing and running ask first",
-  "Ctrl+B while a command runs: it goes on in the background and the model goes on too",
+  "Ctrl+B while a command or a runbook runs: it goes on in the background, and you get the prompt back",
   "AGENTS.md and CLAUDE.md here (and in the folders above, and in ~/.kli) are the project's instructions to the model",
   "Shift+Tab   ask before edits → accept edits → plan mode (read only)",
 ].join("\n");
@@ -65,7 +70,9 @@ type Entry =
   /** Drawn at render time, so it follows the terminal width. */
   | { kind: "chart"; draw: (cols: number) => string[] }
   /** A stack answering: its nodes as they work, then its answers. */
-  | { kind: "stack"; view: StackView };
+  | { kind: "stack"; view: StackView }
+  /** A runbook running (/runbook): the loops it is in and what it did, as kli run prints it. */
+  | { kind: "runbook"; view: RunbookView };
 type Status =
   | { kind: "ready" }
   | { kind: "waiting"; provider: string; since: number }
@@ -220,6 +227,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let working: (Entry & { kind: "tool" }) | undefined;
   /** The terminal is lent to a command run with !: nothing is drawn. */
   let suspended = false;
+  /** The runbook running on screen: Ctrl+B sends it to the background. */
+  let foreground: { toBackground: () => void } | undefined;
+  /** The runbooks in the background (r1, r2…), until they end. */
+  const runbooks = new Map<string, { view: RunbookView; stop: AbortController }>();
+  let nextRunbook = 1;
   let finish: (code: number) => void = () => {};
   const done = new Promise<number>((resolve) => (finish = resolve));
 
@@ -297,6 +309,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const lines: string[] = [];
     if (e.kind === "chart") return ["", ...e.draw(w), ""];
     if (e.kind === "stack") return stackRows(e.view, cols, Date.now(), true, room);
+    if (e.kind === "runbook") return ["", ...runbookRows(e.view, cols, Date.now(), true, room === undefined ? undefined : room - 1)];
     if ((e.kind === "user" || e.kind === "shell") && i > 0) lines.push("");
     if (e.kind === "shell") {
       lines.push(clip(` ${yellow("!", true)} ${bold(e.command, true)}`, cols));
@@ -338,6 +351,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function settled(e: Entry): boolean {
     if (e.kind === "tool") return e.state !== "running";
     if (e.kind === "stack") return !!e.view.result || !!e.view.interrupted;
+    if (e.kind === "runbook") return !!e.view.result || !!e.view.background;
     if (e.kind === "assistant") return e !== writing;
     return true;
   }
@@ -895,7 +909,13 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function jobs(args: string[]): void {
     const all = [...workspace.jobs.values(), ...workspace.agents.values()];
     if (args[0] === "stop") {
+      const rbs = [...runbooks].filter(([id]) => args[1] === "all" || id === args[1]);
+      for (const [, r] of rbs) r.stop.abort();
       const which = args[1] === "all" ? all.filter((j) => j.running) : all.filter((j) => j.id === args[1]);
+      if (rbs.length && !which.length) {
+        entries.push({ kind: "info", text: `stopping ${rbs.map(([id]) => id).join(", ")}` });
+        return;
+      }
       if (!which.length) {
         entries.push({ kind: "error", text: args[1] ? `nothing called ${args[1]} running in the background · /jobs lists them` : "/jobs stop b1, or /jobs stop all" });
         return;
@@ -904,15 +924,161 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({ kind: "info", text: `stopping ${which.map((j) => j.id).join(", ")}` });
       return;
     }
-    if (!all.length) {
-      entries.push({ kind: "info", text: "nothing in the background · the model starts commands there (run_in_background), or Ctrl+B while one runs; a CLI that stays after its answer goes there too" });
+    const rbs = [...runbooks].map(([id, r]) => `${id}  running ${duration(Date.now() - r.view.started)} · runbook ${r.view.name}${r.view.args ? ` (${r.view.args})` : ""} · ${r.view.inferences} inferences`);
+    if (!all.length && !rbs.length) {
+      entries.push({ kind: "info", text: "nothing in the background · the model starts commands there (run_in_background), or Ctrl+B while one runs (a runbook too); a CLI that stays after its answer goes there too" });
       return;
     }
-    const text = all.flatMap((j) => [
+    if (!all.length) {
+      entries.push({ kind: "info", text: [...rbs, `/jobs stop ${[...runbooks.keys()][0]} stops one · /jobs stop all`].join("\n") });
+      return;
+    }
+    const text = rbs.concat(all.flatMap((j) => [
       `${j.id}  ${j.status()}  ${"provider" in j ? `${j.provider} (went on after its answer)` : j.command}`,
       ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-3).map((l) => `    │ ${l}`),
-    ]);
+    ]));
     entries.push({ kind: "info", text: [...text, `/jobs stop ${all[0]!.id} stops one · /jobs stop all`].join("\n") });
+  }
+
+  /** A runbook as the screen names it: its path from here, or with ~. */
+  const shownPath = (path: string) => {
+    const rel = relative(workspace.root, path);
+    return rel.startsWith("..") ? path.replace(homedir(), "~") : rel;
+  };
+
+  /**
+   * /runbook: the runbooks there are (runbooks/ here, then ~/.kli/runbooks); /runbook <name or file> [name=value…]
+   * runs one, with its tree on screen; --dry lists where it asks a model, without asking.
+   */
+  function runbookCommand(rest: string): void {
+    if (!rest) {
+      const list = listRunbooks(workspace.root);
+      const width = Math.max(0, ...list.map((r) => r.name.length));
+      entries.push({
+        kind: "info",
+        text: list.length
+          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · /runbook <name> --dry lists where it asks a model"].join("\n")
+          : "no runbooks yet · put .runbook files in runbooks/ here or in ~/.kli/runbooks/ · /runbook path/to/x.runbook runs any file",
+      });
+      return schedule();
+    }
+    // name=value, with "quotes" for a value with spaces
+    const words = [...rest.matchAll(/[^\s"=]+="[^"]*"|\S+/g)].map((m) => m[0]);
+    const target = words[0]!;
+    const found = listRunbooks(workspace.root).find((r) => r.name === target);
+    const file = found?.path ?? (target.endsWith(".runbook") ? resolve(workspace.root, target) : undefined);
+    if (!file || !existsSync(file)) {
+      entries.push({ kind: "error", text: `no runbook called ${target} · /runbook lists them, or give a file: /runbook path/to/x.runbook` });
+      return schedule();
+    }
+    const vars: Record<string, string> = {};
+    let dry = false;
+    for (const w of words.slice(1)) {
+      if (w === "--dry") dry = true;
+      else if (/^[\p{L}_][\p{L}\p{N}_]*=/u.test(w)) vars[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1).replace(/^"(.*)"$/, "$1");
+      else {
+        entries.push({ kind: "error", text: `${w}: the arguments go as name=value (/runbook ${target} quem=Ana)` });
+        return schedule();
+      }
+    }
+    const shown = shownPath(file);
+    const source = readFileSync(file, "utf8");
+    const checks = runbookChecks(core.config, core.router, resolve(file, ".."));
+    let checked: Checked;
+    try {
+      checked = checkRunbook(parseRunbook(source, file), checks.resolve, checks.options);
+    } catch (e) {
+      if (!(e instanceof RunbookError)) throw e;
+      entries.push({ kind: "error", text: runbookProblem(shown, source, e, false) });
+      return schedule();
+    }
+    if (checked.errors.length) {
+      entries.push({ kind: "error", text: checked.errors.map((e) => runbookProblem(shown, source, e, false)).join("\n\n") });
+      return schedule();
+    }
+    if (dry) {
+      const model = checked.models.model ?? current() ?? "(no model)";
+      entries.push({ kind: "info", text: dryRun(checked, shown, { model, decide: checked.models.decide ?? core.config.triage?.model ?? model }, false) });
+      return schedule();
+    }
+    let values: Map<string, Value>;
+    try {
+      values = mainArguments(checked.main!, vars);
+    } catch (e) {
+      if (!(e instanceof RunbookError)) throw e;
+      entries.push({ kind: "error", text: runbookProblem(shown, source, e, false) });
+      return schedule();
+    }
+    void turn(() => runRunbook(checked, values, vars, shown, source));
+  }
+
+  /**
+   * A runbook on screen: its tree fills in as it runs; Esc stops it, Ctrl+B sends it to the background. Its return
+   * goes into the conversation, as its answer, and the model hears it with the next message.
+   */
+  async function runRunbook(checked: Checked, values: Map<string, Value>, vars: Record<string, string>, shown: string, source: string): Promise<void> {
+    const args = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(" ");
+    const stop = new AbortController();
+    const runner = new RunbookRunner(checked, {
+      router: core.router,
+      trace,
+      workspace,
+      config: core.config,
+      ...(session.model && { model: session.model }),
+      signal: stop.signal,
+      onEvent: (e) => {
+        applyRunbookEvent(view, e);
+        schedule();
+      },
+      check: runbookChecks(core.config, core.router, workspace.root),
+    });
+    const view = runbookView(runner.name, args, Date.now());
+    entries.push({ kind: "runbook", view });
+    controller = stop;
+    status = { kind: "running", what: `runbook ${runner.name} · ctrl+b runs it in the background`, since: Date.now() };
+    ticker = setInterval(schedule, 100);
+    let toBackground: () => void = () => {};
+    const sent = new Promise<"background">((done) => (toBackground = () => done("background")));
+    foreground = { toBackground };
+    const running = runner.run(values, vars);
+    const first = await Promise.race([running, sent]);
+    foreground = undefined;
+    controller = undefined;
+    clearInterval(ticker);
+    status = { kind: "ready" };
+    if (first === "background") {
+      const id = `r${nextRunbook++}`;
+      view.background = id;
+      runbooks.set(id, { view, stop });
+      void running.then((r) => {
+        runbooks.delete(id);
+        if (closed) return;
+        entries.push({ kind: "info", text: `runbook ${runner.name} (${id}) ${r.ok ? "ended" : r.interrupted ? "was stopped" : "stopped"}` });
+        // what it did while away, then how it ended
+        entries.push({ kind: "runbook", view: { ...view, background: undefined, result: r } });
+        ranRunbook(view, r, shown, source);
+        maybeWake();
+      });
+      return schedule();
+    }
+    view.result = first;
+    ranRunbook(view, first, shown, source);
+    schedule();
+  }
+
+  /** How a runbook ended, on screen and for the model: the problem, the measures by line, what it returned. */
+  function ranRunbook(view: RunbookView, r: RunbookResult, shown: string, source: string): void {
+    if (r.error) entries.push({ kind: "error", text: runbookProblem(shown, source, r.error, false) });
+    if (r.lines.some((l) => l.runs > 1)) entries.push({ kind: "info", text: measuresRows(r.lines, false, view.name).join("\n") });
+    const out = r.ok ? returned(r.value)?.trimEnd() : undefined;
+    if (out) entries.push({ kind: "assistant", text: typeof r.value === "string" ? out : "```json\n" + out + "\n```" });
+    entries.push({ kind: "meta", text: runbookFooter(view.name, r, session.id, false).replace(/^[✓✕] /, "") });
+    const ran = `The person ran the runbook ${view.name}${view.args ? ` (${view.args})` : ""} with /runbook.`;
+    session.note(
+      r.ok ? `${ran} It returned:\n${out ?? "(nothing)"}`
+      : r.interrupted ? `${ran} They stopped it before it ended.`
+      : `${ran} It stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""}: ${r.error?.message ?? "a problem"}`,
+    );
   }
 
   function switchTo(ref: string): void {
@@ -1143,6 +1309,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       reprint();
     } else if (name === "/jobs") {
       jobs(line.split(/\s+/).slice(1));
+    } else if (name === "/runbook") {
+      runbookCommand(line.slice(name.length).trim());
     } else if (name === "/stats") {
       const id = session.id;
       entries.push({
@@ -1210,7 +1378,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           if (busy) controller!.abort();
           break;
         case "\x02": {
-          // Ctrl+B: the command the model waits for goes on in the background
+          // Ctrl+B: the runbook on screen, or the command the model waits for, goes on in the background
+          if (foreground) {
+            foreground.toBackground();
+            break;
+          }
           const job = workspace.background();
           if (job) entries.push({ kind: "info", text: `${job.id} goes on in the background · /jobs shows it` });
           break;
@@ -1302,6 +1474,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   const code = await done;
   closed = true;
   controller?.abort();
+  for (const r of runbooks.values()) r.stop.abort();
   // what the model left running in the background stops with Kli
   await workspace.close();
   await runner?.close();

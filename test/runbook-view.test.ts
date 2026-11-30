@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dryRun, returned, runbookFooter, runbookLine, runbookProblem } from "../src/cli/runbook-view.ts";
+import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, runbookRows, runbookView } from "../src/cli/runbook-view.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
+import type { LineMeasure } from "../src/core/runbook/run.ts";
 import { parseRunbook, RunbookError } from "../src/core/runbook/parser.ts";
 
 const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
@@ -74,4 +75,43 @@ test("the run with slice 2: a task as it starts and ends, the tools it used, a d
   expect(runbookLine({ type: "decide", line: 4, question: "é primo?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 900, retried: false, think: "cot" }, false)).toBe("  L4 ?{ é primo? } → yes · c · 0.9s · reasoned first");
   const many = Array.from({ length: 12 }, (_, i) => ({ trecho: `trecho ${i}`, codigo: "x" }));
   expect(runbookLine({ type: "decide", line: 5, question: "onde?", token: { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, model: "a/b/c", value: many, ms: 2000, retried: false }, false)).toBe("  L5 ?{ onde? } → 12 items · c · 2.0s");
+});
+
+test("slice 3: a problem shown in the runbook it is in; --dry shows a call to an included one; the measures by line", () => {
+  const inner = { file: "achar.runbook", source: "text main() {\n  return nada;\n}" };
+  expect(runbookProblem("t.runbook", "x", new RunbookError("nada is not declared", { start: 23, end: 27, line: 2, col: 10 }, inner), false)).toBe(
+    "achar.runbook:2:10: nada is not declared\n  2 |   return nada;\n    |          ^^^^",
+  );
+  const runbook = (path: string) => (path === "achar.runbook" ? { file: path, source: 'text main(text s) { return ?{ resuma $s }; }' } : undefined);
+  const checked = checkRunbook(parseRunbook('#include "achar.runbook"\ntext main() {\n  return achar("x");\n}', "t.runbook"), undefined, { runbook });
+  expect(dryRun(checked, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[1]).toBe("  L3  achar()  runbook  achar.runbook · 1 point  once");
+  const lines: LineMeasure[] = [
+    { runbook: "t", line: 14, kind: "bool", what: "x", runs: 4, ms: 2000, inputTokens: 40, outputTokens: 8, costUsd: 0, answers: { yes: 3, no: 1 }, retried: 1, defaults: 0 },
+    { runbook: "achar", line: 6, kind: "list<text>", what: "y", runs: 4, ms: 8000, inputTokens: 0, outputTokens: 0, costUsd: 0.0123, answers: { "2 items": 4 }, retried: 0, defaults: 2 },
+  ];
+  expect(measuresRows(lines, false, "t")).toEqual([
+    "by line",
+    "  L14       bool        4×  0.5s each  yes 3 · no 1 · asked again 1 · 40→8 tokens",
+    "  achar:L6  list<text>  4×  2.0s each  2 items 4 · ?? 2 · $0.012",
+  ]);
+});
+
+test("/runbook on the full screen: the head, the loop it is in, what it did, the last rows in sight, the background", () => {
+  const view = runbookView("hello", "quem=Ana", 0);
+  applyRunbookEvent(view, { type: "loop", line: 13, name: "idioma", index: 1, total: 4, item: "português" });
+  applyRunbookEvent(view, { type: "decide", line: 14, question: "é língua?", token: { kind: "bool" }, model: "a/b/qwen", value: true, ms: 500, retried: false });
+  applyRunbookEvent(view, { type: "decide", line: 15, question: "escreva", token: { kind: "text" }, model: "a/b/qwen", value: "Olá", ms: 900, retried: false });
+  applyRunbookEvent(view, { type: "loop", line: 13, name: "idioma", index: 2, total: 4, item: "inglês" });
+  expect(runbookRows(view, 80, 1500, false)).toEqual([
+    "● runbook hello (quem=Ana) · 1.5s · 2 inferences",
+    "  ├ foreach idioma 2/4  inglês",
+    "  L14 ?{ é língua? } → yes · qwen · 0.5s",
+    '  L15 ?{ escreva } → "Olá" · qwen · 0.9s',
+  ]);
+  // little room: the head, the loop and the last rows
+  expect(runbookRows(view, 80, 1500, false, 3)).toEqual(["● runbook hello (quem=Ana) · 1.5s · 2 inferences", "  ├ foreach idioma 2/4  inglês", '  L15 ?{ escreva } → "Olá" · qwen · 0.9s']);
+  view.background = "r1";
+  expect(runbookRows(view, 120, 2000, false)[0]).toBe("● runbook hello (quem=Ana) · 2.0s · 2 inferences · in the background as r1 · /jobs");
+  view.result = { ok: true, ms: 4100, seed: "", inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, lines: [] };
+  expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?{ é língua? } → yes · qwen · 0.5s"]);
 });

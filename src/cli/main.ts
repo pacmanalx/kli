@@ -25,11 +25,9 @@ import {
   stackOutputs,
   Workspace,
   checkRunbook,
-  findSkill,
   mainArguments,
-  markerStack,
   parseRunbook,
-  skillFolders,
+  runbookChecks,
   RunbookError,
   RunbookRunner,
   type NodeResult,
@@ -41,7 +39,7 @@ import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
-import { dryRun, returned, runbookFooter, runbookLine, runbookProblem } from "./runbook-view.ts";
+import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -393,6 +391,10 @@ function showSessions(core: Core, id: string | undefined, json: boolean): number
     const events = match ? readTrace(dir, match) : [];
     if (!events.length) throw new ArgsError(`session not found: "${id}"`);
     console.log(json ? JSON.stringify(events, null, 2) : events.map(describeEvent).join("\n"));
+    // a runbook's run ends with the measures of each line
+    if (!json)
+      for (const e of events)
+        if (e.type === "runbook" && e.phase === "end" && e.lines?.length) console.log(measuresRows(e.lines, color, e.name).join("\n"));
     return EXIT.ok;
   }
   const summary = listSessions(dir).map((s) => {
@@ -542,12 +544,9 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   if (args.model) core.router.target(args.model);
   let checked;
   // the skills are looked for from the runbook's folder up; the stacks are the config's, with one answer
-  const folders = skillFolders(dirname(resolve(file)));
+  const { resolve: models, options } = runbookChecks(core.config, core.router, dirname(resolve(file)));
   try {
-    checked = checkRunbook(parseRunbook(source, file), (ref) => core.router.target(ref).ref, {
-      skill: (name) => findSkill(name, folders),
-      stack: (name) => void markerStack(core.config, name),
-    });
+    checked = checkRunbook(parseRunbook(source, file), models, options);
   } catch (e) {
     if (e instanceof RunbookError) return problems([e]);
     throw e;
@@ -587,6 +586,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     config: core.config,
     model: args.model,
     signal: controller.signal,
+    // a runbook run() reads is checked as this one was; its skills are looked for from the folder up
+    check: runbookChecks(core.config, core.router, process.cwd()),
     onEvent: args.json
       ? undefined
       : (e) => {
@@ -603,6 +604,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     console.log(JSON.stringify({ session: trace.id, ...rest, ...(error && { error: error.message, line: error.at?.line }) }, null, 2));
   } else {
     if (r.error) process.stderr.write(runbookProblem(file, source, r.error, err) + "\n");
+    // the measures of each line, when a line ran more than once (one run of each says nothing the run did not show)
+    if (r.lines.some((l) => l.runs > 1)) process.stderr.write(measuresRows(r.lines, err, runner.name).join("\n") + "\n");
     process.stderr.write(runbookFooter(runner.name, r, trace.id, err) + "\n");
     const out = returned(r.value);
     if (r.ok && out) process.stdout.write(out);
