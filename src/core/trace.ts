@@ -68,6 +68,19 @@ export type TraceEvent =
     }
   /** The person applied a node's changes to the folder; it goes with the node's tags. */
   | { type: "apply"; files: string[]; added: number; removed: number; patch?: string }
+  /**
+   * A runbook ran (`kli run`): its start, with the arguments and the master seed (kept from the start, so a replay
+   * can always use it), and its end; `content` is what it returned.
+   */
+  | { type: "runbook"; name: string; phase: "start" | "end"; file?: string; args?: Record<string, string>; seed?: string; ms?: number; ok?: boolean; interrupted?: boolean; error?: string; content?: string }
+  /**
+   * A runbook's `?{ }` (with its runbook and line tags): the token's type, who answered, the value (left out of a
+   * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;
+   * `content` is the message the model got: the values, the question and the format, exactly.
+   */
+  | { type: "decide"; token: string; model: string; ms: number; value?: boolean | number | string; chars?: number; retried: boolean; thought?: boolean; default?: boolean; error?: string; content?: string }
+  /** A runbook's print(). */
+  | { type: "print"; content?: string }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";
@@ -80,10 +93,12 @@ export type TraceEvent =
 
 export type NodeStatus = "ok" | "failed" | "skipped" | "interrupted";
 
-/** What a stack's nodes add to each of their events. */
+/** What a stack's nodes add to each of their events, and a runbook's lines to theirs. */
 export interface EventTags {
   stack?: string;
   node?: string;
+  runbook?: string;
+  line?: number;
 }
 
 export type StoredEvent = TraceEvent & EventTags & { ts: string; session: string };

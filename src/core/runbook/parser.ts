@@ -1,0 +1,806 @@
+/**
+ * The runbook language (docs/kli.md, "Runbooks"): C's structure, natural language inside the AI markers. A lexer that
+ * loses nothing (spaces and comments are tokens too, so the tokens put together give the text back as it was: the
+ * editor and the page will depend on it) and a recursive-descent parser, written by hand, that keeps where each node
+ * is.
+ */
+
+/** Where a node is: offsets in the text, and the line and column (from 1) where it starts. */
+export interface Span {
+  start: number;
+  end: number;
+  line: number;
+  col: number;
+}
+
+export class RunbookError extends Error {
+  override name = "RunbookError";
+  constructor(
+    message: string,
+    readonly at?: Span,
+  ) {
+    super(message);
+  }
+}
+
+// ------------------------------------------------------------------ the tree
+
+export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void";
+
+export interface TypeRef {
+  name: BaseType;
+  /** list<T>. */
+  of?: TypeRef;
+  /** int(0..10), num(0..1). */
+  min?: number;
+  max?: number;
+  span: Span;
+}
+
+/** A piece of a marker's question: text as written, a `$name` (its value goes in a <var> block) or a `${…}` (inline). */
+export type QuestionPart = { text: string } | { ref: string; expr: Expr } | { inline: Expr };
+
+/** An `ex:` line: the value the example puts in the question, and its answer. */
+export interface Example {
+  input: string;
+  answer: string;
+  span: Span;
+}
+
+export type Expr =
+  | { kind: "literal"; value: boolean | number; span: Span }
+  | { kind: "text"; parts: (string | Expr)[]; span: Span }
+  | { kind: "list"; items: Expr[]; span: Span }
+  | { kind: "name"; name: string; span: Span }
+  | { kind: "member"; object: Expr; field: string; span: Span }
+  | { kind: "index"; object: Expr; index: Expr; span: Span }
+  | { kind: "call"; callee: string; args: Expr[]; span: Span }
+  | { kind: "unary"; op: "not" | "-"; operand: Expr; span: Span }
+  | { kind: "binary"; op: BinaryOp; left: Expr; right: Expr; span: Span }
+  | Ask;
+
+export type BinaryOp = "or" | "and" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%";
+
+/** `?{ … }`, or `?name{ … }` with a model of its own; `?? value` is what it is worth when no answer can be read. */
+export interface Ask {
+  kind: "ask";
+  model?: string;
+  parts: QuestionPart[];
+  examples: Example[];
+  orElse?: Expr;
+  span: Span;
+}
+
+export type Stmt =
+  | { kind: "var"; type: TypeRef; name: string; init?: Expr; span: Span }
+  | { kind: "assign"; target: Expr; op: "=" | "+=" | "-=" | "*=" | "/="; value: Expr; span: Span }
+  | { kind: "step"; target: Expr; op: "++" | "--"; span: Span }
+  | { kind: "expr"; expr: Expr; span: Span }
+  | { kind: "block"; body: Stmt[]; span: Span }
+  | { kind: "if"; cond: Expr; then: Stmt; else?: Stmt; span: Span }
+  | { kind: "while"; cond: Expr; body: Stmt; span: Span }
+  | { kind: "do"; body: Stmt; cond: Expr; span: Span }
+  | { kind: "for"; init?: Stmt; cond?: Expr; step?: Stmt; body: Stmt; span: Span }
+  | { kind: "foreach"; name: string; type?: TypeRef; list: Expr; body: Stmt; span: Span }
+  | { kind: "switch"; subject: Expr; cases: Case[]; span: Span }
+  | { kind: "break" | "continue"; span: Span }
+  | { kind: "return"; value?: Expr; span: Span };
+
+/** `case a: case b:` share a body; a body without `break` goes on into the next, as in C. */
+export interface Case {
+  labels: (string | number)[];
+  isDefault: boolean;
+  body: Stmt[];
+  span: Span;
+}
+
+export interface Param {
+  name: string;
+  type: TypeRef;
+  default?: Expr;
+  span: Span;
+}
+
+export interface Func {
+  name: string;
+  returns: TypeRef;
+  params: Param[];
+  body: Stmt;
+  span: Span;
+}
+
+export interface Program {
+  file: string;
+  source: string;
+  functions: Func[];
+  /** Declarations outside the functions (`model forte = "…";`), run before main. */
+  globals: Stmt[];
+  /** Every token, spaces and comments included: put together, the text as it was. */
+  tokens: Token[];
+}
+
+// ------------------------------------------------------------------ the lexer
+
+export type TokenKind = "space" | "comment" | "name" | "number" | "duration" | "string" | "ask" | "task" | "directive" | "punct";
+
+export interface Token {
+  kind: TokenKind;
+  text: string;
+  start: number;
+  end: number;
+  /** A marker's model (`?forte{`) and where its text is, between the braces. */
+  model?: string;
+  body?: { start: number; end: number };
+  /** A duration's value in milliseconds. */
+  ms?: number;
+}
+
+const NAME = /[\p{L}_][\p{L}\p{N}_]*/uy;
+const NUMBER = /\d+(?:\.\d+)?(ms|min|s|h)?(?![\p{L}\p{N}_])/uy;
+const UNITS: Record<string, number> = { ms: 1, s: 1000, min: 60_000, h: 3_600_000 };
+const PUNCTS = ["??", "..", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "++", "--", "&&", "||", "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "<", ">", "=", "+", "-", "*", "/", "%", "!", "?"];
+
+/** Line and column (from 1) of each offset, found by the line starts. */
+export class Lines {
+  private readonly starts: number[] = [0];
+  constructor(source: string) {
+    for (let i = 0; i < source.length; i++) if (source[i] === "\n") this.starts.push(i + 1);
+  }
+  at(offset: number): { line: number; col: number } {
+    let lo = 0;
+    let hi = this.starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.starts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return { line: lo + 1, col: offset - this.starts[lo]! + 1 };
+  }
+  span(start: number, end: number): Span {
+    return { start, end, ...this.at(start) };
+  }
+}
+
+/** The tokens of `source` between `from` and `to`, spaces and comments included. */
+export function lex(source: string, from = 0, to = source.length, lines = new Lines(source)): Token[] {
+  const tokens: Token[] = [];
+  const fail = (message: string, at: number, end = at + 1): never => {
+    throw new RunbookError(message, lines.span(at, end));
+  };
+  let i = from;
+  const push = (kind: TokenKind, end: number, extra: Partial<Token> = {}) => {
+    tokens.push({ kind, text: source.slice(i, end), start: i, end, ...extra });
+    i = end;
+  };
+  /** Where the brace that opens at `open` closes (pairs of braces inside count), or -1. */
+  const closing = (open: number): number => {
+    let depth = 0;
+    for (let k = open; k < to; k++) {
+      if (source[k] === "{") depth++;
+      else if (source[k] === "}" && --depth === 0) return k;
+    }
+    return -1;
+  };
+  const marker = (kind: "ask" | "task", sign: string) => {
+    NAME.lastIndex = i + 1;
+    const name = source[i + 1] === "{" ? undefined : NAME.exec(source)?.[0];
+    const open = i + 1 + (name?.length ?? 0);
+    const close = closing(open);
+    if (close < 0 || close >= to) fail(`this ${sign}${name ?? ""}{ has no closing }`, i, open + 1);
+    push(kind, close + 1, { ...(name && { model: name }), body: { start: open + 1, end: close } });
+  };
+  while (i < to) {
+    const c = source[i]!;
+    const next = source[i + 1];
+    if (/\s/.test(c)) {
+      let end = i;
+      while (end < to && /\s/.test(source[end]!)) end++;
+      push("space", end);
+    } else if (c === "/" && next === "/") {
+      const end = source.indexOf("\n", i);
+      push("comment", end < 0 || end > to ? to : end);
+    } else if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      if (end < 0 || end + 2 > to) fail("this /* has no closing */", i, i + 2);
+      push("comment", end + 2);
+    } else if (c === "#") {
+      const end = source.indexOf("\n", i);
+      push("directive", end < 0 || end > to ? to : end);
+    } else if (/\d/.test(c)) {
+      NUMBER.lastIndex = i;
+      const m = NUMBER.exec(source);
+      if (!m) fail("a number followed by letters: a duration is written 10s, 5min, 2h or 300ms", i);
+      const unit = m![1];
+      push(unit ? "duration" : "number", i + m![0].length, unit ? { ms: Number(m![0].slice(0, -unit.length)) * UNITS[unit]! } : {});
+    } else if (c === '"') push("string", textEnd(source, i, to, fail));
+    else if (c === "?" && next !== "?" && (next === "{" || /[\p{L}_]/u.test(next ?? "")) && isMarker(source, i + 1)) marker("ask", "?");
+    else if (c === "!" && (next === "{" || /[\p{L}_]/u.test(next ?? "")) && isMarker(source, i + 1)) marker("task", "!");
+    else if (/[\p{L}_]/u.test(c)) {
+      NAME.lastIndex = i;
+      push("name", i + NAME.exec(source)![0].length);
+    } else {
+      const p = PUNCTS.find((p) => source.startsWith(p, i));
+      if (!p) fail(`unexpected character ${JSON.stringify(c)}`, i);
+      push("punct", i + p!.length);
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Where the text that opens at `open` ends, after its closing quote. A ${…} inside it is skipped whole, with the texts
+ * in it: "${join(l, "+")}" is one text.
+ */
+function textEnd(source: string, open: number, to: number, fail: (message: string, at: number, end?: number) => never): number {
+  let k = open + 1;
+  while (k < to && source[k] !== '"') {
+    if (source[k] === "\n") fail("this text has no closing quote on its line", open, k);
+    if (source[k] === "\\") k += 2;
+    else if (source[k] === "$" && source[k + 1] === "{") {
+      let depth = 0;
+      for (k++; k < to; k++) {
+        if (source[k] === '"') k = textEnd(source, k, to, fail) - 1;
+        else if (source[k] === "\n") fail("this text has no closing quote on its line", open, k);
+        else if (source[k] === "{") depth++;
+        else if (source[k] === "}" && --depth === 0) break;
+      }
+      k++;
+    } else k++;
+  }
+  if (k >= to) fail("this text has no closing quote", open);
+  return k + 1;
+}
+
+/** After a ? or a !: a brace, or a name right before one (`?forte{`). */
+function isMarker(source: string, at: number): boolean {
+  if (source[at] === "{") return true;
+  NAME.lastIndex = at;
+  const name = NAME.exec(source);
+  return !!name && source[at + name[0].length] === "{";
+}
+
+// ------------------------------------------------------------------ the parser
+
+const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
+const KEYWORDS = new Set<string>([...TYPES, "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
+/** Parts of the language that come in later slices: said by name, not as a syntax error. */
+const LATER: Record<string, string> = {
+  struct: "struct comes with JSON, in the next slice (kli#4)",
+  superpose: "superpose and collapse come with uncertainty (kli#7)",
+  collapse: "superpose and collapse come with uncertainty (kli#7)",
+  thread: "a thread between markers is still an open decision",
+  from: "?{ … } from a list comes with uncertainty and the shuffled options (kli#7)",
+};
+
+/** Reads a runbook. `file` is only for the messages. */
+export function parseRunbook(source: string, file = "runbook"): Program {
+  const lines = new Lines(source);
+  const tokens = lex(source, 0, source.length, lines);
+  const p = new Parser(source, tokens, lines);
+  const program: Program = { file, source, functions: [], globals: [], tokens };
+  while (!p.done()) {
+    const t = p.peek();
+    if (t.kind === "directive")
+      p.fail(t.text.startsWith("#include") ? "#include comes in a later slice: skills with the tasks (kli#4), other runbooks with composition (kli#5)" : `unknown directive ${t.text.split(/\s/)[0]}`, t);
+    if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
+    if (t.kind !== "name" || !TYPES.has(t.text)) p.fail("expected a function (text main() { … }) or a declaration (model forte = \"…\";)", t);
+    const type = p.type();
+    const name = p.name("a name");
+    if (p.at("(")) program.functions.push(p.func(type, name));
+    else {
+      program.globals.push(p.declaration(type, name));
+      p.expect(";");
+    }
+  }
+  return program;
+}
+
+class Parser {
+  private i = 0;
+
+  constructor(
+    private readonly source: string,
+    all: Token[],
+    private readonly lines: Lines,
+    private readonly tokens = all.filter((t) => t.kind !== "space" && t.kind !== "comment"),
+  ) {}
+
+  done(): boolean {
+    return this.i >= this.tokens.length;
+  }
+
+  peek(k = 0): Token {
+    const t = this.tokens[this.i + k];
+    if (t) return t;
+    const end = this.source.length;
+    return { kind: "punct", text: "", start: end, end };
+  }
+
+  fail(message: string, t: Token = this.peek()): never {
+    throw new RunbookError(message, this.lines.span(t.start, Math.max(t.end, t.start + 1)));
+  }
+
+  /** The token is this punctuation or this word (not a string or a marker that happens to read the same). */
+  at(text: string, k = 0): boolean {
+    const t = this.peek(k);
+    return (t.kind === "punct" || t.kind === "name") && t.text === text;
+  }
+
+  eat(text: string): boolean {
+    if (!this.at(text)) return false;
+    this.i++;
+    return true;
+  }
+
+  expect(text: string, why?: string): Token {
+    const t = this.peek();
+    if (!this.at(text)) this.fail(`expected ${text}${why ? ` ${why}` : ""}${t.text ? ` before ${t.text.length > 20 ? t.text.slice(0, 20) + "…" : t.text}` : " at the end"}`, t);
+    this.i++;
+    return t;
+  }
+
+  name(what: string): string {
+    const t = this.peek();
+    if (t.kind !== "name" || KEYWORDS.has(t.text)) this.fail(`expected ${what}${t.text ? `, found ${t.text}` : ""}`, t);
+    this.i++;
+    return t.text;
+  }
+
+  private spanFrom(start: number): Span {
+    const last = this.tokens[this.i - 1];
+    return this.lines.span(start, last ? last.end : start);
+  }
+
+  type(): TypeRef {
+    const t = this.peek();
+    if (t.kind !== "name" || !TYPES.has(t.text)) this.fail("expected a type (bool, int, num, text, list, model)", t);
+    this.i++;
+    const name = t.text as BaseType;
+    const ref: TypeRef = { name, span: this.spanFrom(t.start) };
+    if ((name === "int" || name === "num") && this.at("(")) {
+      this.i++;
+      ref.min = this.signedNumber();
+      this.expect("..", "between the two ends of the range (int(0..10))");
+      ref.max = this.signedNumber();
+      this.expect(")");
+      if (ref.min > ref.max) this.fail(`the range ${ref.min}..${ref.max} is empty`, t);
+    } else if (name === "list" && this.at("<")) {
+      this.i++;
+      ref.of = this.type();
+      this.expect(">");
+    }
+    ref.span = this.spanFrom(t.start);
+    return ref;
+  }
+
+  private signedNumber(): number {
+    const minus = this.eat("-");
+    const t = this.peek();
+    if (t.kind !== "number") this.fail("expected a number", t);
+    this.i++;
+    return (minus ? -1 : 1) * Number(t.text);
+  }
+
+  func(returns: TypeRef, name: string): Func {
+    const start = returns.span.start;
+    this.expect("(");
+    const params: Param[] = [];
+    while (!this.at(")")) {
+      const t = this.peek();
+      const type = this.type();
+      const pname = this.name("the parameter's name");
+      const param: Param = { name: pname, type, span: this.spanFrom(t.start) };
+      if (this.eat("=")) param.default = this.expr();
+      param.span = this.spanFrom(t.start);
+      params.push(param);
+      if (!this.eat(",")) break;
+    }
+    this.expect(")");
+    if (!this.at("{")) this.fail(`expected { to open the body of ${name}()`);
+    const body = this.statement();
+    return { name, returns, params, body, span: this.spanFrom(start) };
+  }
+
+  declaration(type: TypeRef, name: string): Stmt {
+    const init = this.eat("=") ? this.expr() : undefined;
+    return { kind: "var", type, name, ...(init && { init }), span: this.spanFrom(type.span.start) };
+  }
+
+  statement(): Stmt {
+    const t = this.peek();
+    const start = t.start;
+    if (t.kind === "name" && LATER[t.text]) this.fail(LATER[t.text]!, t);
+    if (t.kind === "task") this.fail("tasks (!{ … }) come in the next slice (kli#4)", t);
+    if (t.kind === "directive") this.fail("#include goes at the top of the file, and comes in a later slice (kli#4, kli#5)", t);
+    if (this.at("{")) {
+      this.i++;
+      const body: Stmt[] = [];
+      while (!this.at("}")) {
+        if (this.done()) this.fail("this { has no closing }", t);
+        body.push(this.statement());
+      }
+      this.i++;
+      return { kind: "block", body, span: this.spanFrom(start) };
+    }
+    if (this.eat("if")) {
+      const cond = this.condition("if");
+      const then = this.statement();
+      const otherwise = this.eat("else") ? this.statement() : undefined;
+      return { kind: "if", cond, then, ...(otherwise && { else: otherwise }), span: this.spanFrom(start) };
+    }
+    if (this.eat("while")) {
+      const cond = this.condition("while");
+      return { kind: "while", cond, body: this.statement(), span: this.spanFrom(start) };
+    }
+    if (this.eat("do")) {
+      const body = this.statement();
+      this.expect("while", "after the body of do");
+      const cond = this.condition("while");
+      this.expect(";");
+      return { kind: "do", body, cond, span: this.spanFrom(start) };
+    }
+    if (this.eat("for")) {
+      this.expect("(");
+      const init = this.at(";") ? undefined : this.simple();
+      this.expect(";");
+      const cond = this.at(";") ? undefined : this.expr();
+      this.expect(";");
+      const step = this.at(")") ? undefined : this.simple();
+      this.expect(")");
+      return { kind: "for", ...(init && { init }), ...(cond && { cond }), ...(step && { step }), body: this.statement(), span: this.spanFrom(start) };
+    }
+    if (this.eat("foreach")) {
+      this.expect("(");
+      const type = this.peek().kind === "name" && TYPES.has(this.peek().text) ? this.type() : undefined;
+      const name = this.name("the name of each item (foreach (x in list))");
+      this.expect("in");
+      const list = this.expr();
+      this.expect(")");
+      return { kind: "foreach", name, ...(type && { type }), list, body: this.statement(), span: this.spanFrom(start) };
+    }
+    if (this.eat("switch")) return this.switchBody(start);
+    if (this.eat("break") || this.eat("continue")) {
+      this.expect(";");
+      return { kind: t.text as "break" | "continue", span: this.spanFrom(start) };
+    }
+    if (this.eat("return")) {
+      const value = this.at(";") ? undefined : this.expr();
+      this.expect(";");
+      return { kind: "return", ...(value && { value }), span: this.spanFrom(start) };
+    }
+    if (this.at("case") || this.at("default")) this.fail(`${t.text} goes inside a switch`, t);
+    const s = this.simple();
+    this.expect(";");
+    s.span = this.spanFrom(start);
+    return s;
+  }
+
+  private condition(what: string): Expr {
+    this.expect("(", `after ${what}`);
+    const cond = this.expr();
+    this.expect(")");
+    return cond;
+  }
+
+  private switchBody(start: number): Stmt {
+    this.expect("(", "after switch");
+    const subject = this.expr();
+    this.expect(")");
+    this.expect("{");
+    const cases: Case[] = [];
+    while (!this.eat("}")) {
+      const t = this.peek();
+      if (this.done()) this.fail("this switch has no closing }", t);
+      if (!this.at("case") && !this.at("default")) this.fail("expected case or default inside the switch", t);
+      const c: Case = { labels: [], isDefault: false, body: [], span: this.spanFrom(t.start) };
+      // several labels in a row share a body
+      while (this.at("case") || this.at("default")) {
+        if (this.eat("default")) c.isDefault = true;
+        else {
+          this.i++;
+          c.labels.push(this.label());
+        }
+        this.expect(":");
+      }
+      while (!this.at("case") && !this.at("default") && !this.at("}")) {
+        if (this.done()) this.fail("this switch has no closing }", t);
+        c.body.push(this.statement());
+      }
+      c.span = this.spanFrom(t.start);
+      cases.push(c);
+    }
+    return { kind: "switch", subject, cases, span: this.spanFrom(start) };
+  }
+
+  /** A case's label: a word (`case detalhe:`), a text or a number. */
+  private label(): string | number {
+    const t = this.peek();
+    if (t.kind === "name" && !KEYWORDS.has(t.text)) {
+      this.i++;
+      return t.text;
+    }
+    if (t.kind === "number" || (this.at("-") && this.peek(1).kind === "number")) return this.signedNumber();
+    if (t.kind === "string") {
+      this.i++;
+      const text = this.text(t);
+      if (text.kind !== "text" || text.parts.some((p) => typeof p !== "string")) this.fail("a case's label is a plain text, without $", t);
+      return (text as { parts: string[] }).parts.join("");
+    }
+    return this.fail("expected the case's label: a word, a text or a number", t);
+  }
+
+  /** A declaration, an assignment, a ++ or --, or an expression: what goes before a ; or in a for's parentheses. */
+  private simple(): Stmt {
+    const t = this.peek();
+    if (t.kind === "name" && TYPES.has(t.text)) {
+      const type = this.type();
+      return this.declaration(type, this.name("a name for the variable"));
+    }
+    const expr = this.expr();
+    const op = this.peek();
+    if (op.kind === "punct" && ["=", "+=", "-=", "*=", "/="].includes(op.text)) {
+      this.assignable(expr);
+      this.i++;
+      const value = this.expr();
+      return { kind: "assign", target: expr, op: op.text as "=", value, span: this.spanFrom(t.start) };
+    }
+    if (this.at("++") || this.at("--")) {
+      this.assignable(expr);
+      this.i++;
+      return { kind: "step", target: expr, op: op.text as "++", span: this.spanFrom(t.start) };
+    }
+    return { kind: "expr", expr, span: this.spanFrom(t.start) };
+  }
+
+  private assignable(e: Expr): void {
+    if (e.kind !== "name" && e.kind !== "member" && e.kind !== "index") this.fail("only a variable, a field (env.model) or an item (x[0]) takes a value", this.peek());
+  }
+
+  expr(): Expr {
+    return this.binary(0);
+  }
+
+  private static readonly LEVELS: string[][] = [["or"], ["and"], ["==", "!="], ["<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]];
+
+  private binary(level: number): Expr {
+    if (level === Parser.LEVELS.length) return this.unary();
+    let left = this.binary(level + 1);
+    for (;;) {
+      if (this.at("&&") || this.at("||")) this.fail(`write ${this.peek().text === "&&" ? "and" : "or"} instead of ${this.peek().text}`);
+      const op = Parser.LEVELS[level]!.find((o) => this.at(o));
+      if (!op) return left;
+      this.i++;
+      const right = this.binary(level + 1);
+      left = { kind: "binary", op: op as BinaryOp, left, right, span: this.lines.span(left.span.start, right.span.end) };
+    }
+  }
+
+  private unary(): Expr {
+    const t = this.peek();
+    if (this.eat("not") || this.eat("-")) {
+      const operand = this.unary();
+      return { kind: "unary", op: t.text as "not", operand, span: this.lines.span(t.start, operand.span.end) };
+    }
+    if (this.at("!")) this.fail("write not instead of ! (the ! is for tasks, !{ … })", t);
+    return this.postfix();
+  }
+
+  private postfix(): Expr {
+    let e = this.primary();
+    for (;;) {
+      if (this.eat(".")) {
+        // a field can be a word of the language: env.model
+        const f = this.peek();
+        if (f.kind !== "name") this.fail(`expected a field after the dot${f.text ? `, found ${f.text}` : ""}`, f);
+        this.i++;
+        const field = f.text;
+        e = { kind: "member", object: e, field, span: this.lines.span(e.span.start, this.tokens[this.i - 1]!.end) };
+      } else if (this.eat("[")) {
+        const index = this.expr();
+        this.expect("]");
+        e = { kind: "index", object: e, index, span: this.lines.span(e.span.start, this.tokens[this.i - 1]!.end) };
+      } else return e;
+    }
+  }
+
+  private primary(): Expr {
+    const t = this.peek();
+    switch (t.kind) {
+      case "number":
+        this.i++;
+        return { kind: "literal", value: Number(t.text), span: this.spanFrom(t.start) };
+      case "duration":
+        this.i++;
+        return { kind: "literal", value: t.ms!, span: this.spanFrom(t.start) };
+      case "string":
+        this.i++;
+        return this.text(t);
+      case "ask":
+        this.i++;
+        return this.ask(t);
+      case "task":
+        return this.fail("tasks (!{ … }) come in the next slice (kli#4)", t);
+      case "name": {
+        if (t.text === "true" || t.text === "false") {
+          this.i++;
+          return { kind: "literal", value: t.text === "true", span: this.spanFrom(t.start) };
+        }
+        if (LATER[t.text]) this.fail(LATER[t.text]!, t);
+        const name = this.name("a value");
+        if (this.eat("(")) {
+          const args: Expr[] = [];
+          while (!this.at(")")) {
+            args.push(this.expr());
+            if (!this.eat(",")) break;
+          }
+          this.expect(")", `to close the call to ${name}()`);
+          return { kind: "call", callee: name, args, span: this.spanFrom(t.start) };
+        }
+        return { kind: "name", name, span: this.spanFrom(t.start) };
+      }
+    }
+    if (this.eat("(")) {
+      const e = this.expr();
+      this.expect(")");
+      return e;
+    }
+    if (this.eat("[")) {
+      const items: Expr[] = [];
+      while (!this.at("]")) {
+        items.push(this.expr());
+        if (!this.eat(",")) break;
+      }
+      this.expect("]", "to close the list");
+      return { kind: "list", items, span: this.spanFrom(t.start) };
+    }
+    return this.fail(t.text ? `expected a value, found ${t.text}` : "expected a value at the end", t);
+  }
+
+  /** "…" with \n, \t, \", \\, \$ and the values in it: $name, $name.field and ${expression}. */
+  text(t: Token): Expr {
+    const parts: (string | Expr)[] = [];
+    let buf = "";
+    const end = t.end - 1;
+    let k = t.start + 1;
+    const flush = () => {
+      if (buf) parts.push(buf);
+      buf = "";
+    };
+    while (k < end) {
+      const c = this.source[k]!;
+      if (c === "\\") {
+        const e = this.source[k + 1]!;
+        buf += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e;
+        k += 2;
+        continue;
+      }
+      const value = c === "$" ? this.dollar(k, end) : undefined;
+      if (value) {
+        flush();
+        parts.push(value.expr);
+        k = value.end;
+        continue;
+      }
+      buf += c;
+      k++;
+    }
+    flush();
+    return { kind: "text", parts, span: this.lines.span(t.start, t.end) };
+  }
+
+  /** At a $: `$name(.field)*` or `${expression}`, read from the text; nothing when the $ is just a $. */
+  private dollar(at: number, end: number): { expr: Expr; ref?: string; inline?: boolean; end: number } | undefined {
+    if (this.source[at + 1] === "{") {
+      let depth = 0;
+      let close = -1;
+      const fail = (message: string, from: number, to = from + 1): never => {
+        throw new RunbookError(message, this.lines.span(from, to));
+      };
+      for (let k = at + 1; k < end; k++) {
+        if (this.source[k] === '"') k = textEnd(this.source, k, end, fail) - 1;
+        else if (this.source[k] === "{") depth++;
+        else if (this.source[k] === "}" && --depth === 0) {
+          close = k;
+          break;
+        }
+      }
+      if (close < 0) throw new RunbookError("this ${ has no closing }", this.lines.span(at, at + 2));
+      const inner = new Parser(this.source, lex(this.source, at + 2, close, this.lines), this.lines);
+      if (inner.done()) throw new RunbookError("${} is empty", this.lines.span(at, close + 1));
+      const expr = inner.expr();
+      if (!inner.done()) inner.fail("expected } to close ${");
+      return { expr, inline: true, end: close + 1 };
+    }
+    NAME.lastIndex = at + 1;
+    const first = NAME.exec(this.source);
+    if (!first || at + 1 + first[0].length > end) return undefined;
+    let k = at + 1 + first[0].length;
+    let expr: Expr = { kind: "name", name: first[0], span: this.lines.span(at, k) };
+    let ref = first[0];
+    // $d.trecho: a field, when a name follows the dot (a dot at the end of a sentence stays text)
+    while (this.source[k] === ".") {
+      NAME.lastIndex = k + 1;
+      const field = NAME.exec(this.source);
+      if (!field || k + 1 + field[0].length > end) break;
+      k += 1 + field[0].length;
+      expr = { kind: "member", object: expr, field: field[0], span: this.lines.span(at, k) };
+      ref += `.${field[0]}`;
+    }
+    return { expr, ref, end: k };
+  }
+
+  /** A marker's text: its `ex:` lines and the question, with the values it cites. */
+  private ask(t: Token): Expr {
+    const { start, end } = t.body!;
+    const parts: QuestionPart[] = [];
+    const examples: Example[] = [];
+    let k = start;
+    while (k < end) {
+      const nl = this.source.indexOf("\n", k);
+      const lineEnd = nl < 0 || nl > end ? end : nl;
+      const line = this.source.slice(k, lineEnd);
+      const ex = /^\s*ex:/.exec(line);
+      if (ex) examples.push(this.example(k + ex[0].length, lineEnd));
+      else this.question(k, lineEnd, parts);
+      if (lineEnd < end) parts.push({ text: "\n" });
+      k = lineEnd + 1;
+    }
+    // the text as one paragraph: the line breaks and the indentation of a long question are layout
+    const even: QuestionPart[] = [];
+    for (const p of parts) {
+      const last = even.at(-1);
+      if ("text" in p && last && "text" in last) last.text += p.text;
+      else even.push("text" in p ? { text: p.text } : p);
+    }
+    for (const p of even) if ("text" in p) p.text = p.text.replace(/\s+/g, " ");
+    const first = even[0];
+    if (first && "text" in first) first.text = first.text.trimStart();
+    const last = even.at(-1);
+    if (last && "text" in last) last.text = last.text.trimEnd();
+    const kept = even.filter((p) => !("text" in p) || p.text);
+    if (!kept.length) this.fail("this marker has no question", t);
+    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts: kept, examples, span: this.lines.span(t.start, t.end) };
+    if (this.at("from")) this.fail(LATER.from!);
+    if (this.eat("??")) {
+      node.orElse = this.unary();
+      node.span = this.lines.span(t.start, node.orElse.span.end);
+    }
+    return node;
+  }
+
+  private question(from: number, to: number, parts: QuestionPart[]): void {
+    let buf = "";
+    for (let k = from; k < to; ) {
+      const c = this.source[k]!;
+      if (c === "\\" && this.source[k + 1] === "$") {
+        buf += "$";
+        k += 2;
+        continue;
+      }
+      const value = c === "$" ? this.dollar(k, to) : undefined;
+      if (!value) {
+        buf += c;
+        k++;
+        continue;
+      }
+      if (buf) parts.push({ text: buf });
+      buf = "";
+      parts.push(value.inline ? { inline: value.expr } : { ref: value.ref!, expr: value.expr });
+      k = value.end;
+    }
+    if (buf) parts.push({ text: buf });
+  }
+
+  /** `ex: "the value" -> answer`. */
+  private example(from: number, to: number): Example {
+    const raw = this.source.slice(from, to);
+    const arrow = raw.lastIndexOf("->");
+    const span = this.lines.span(from, to);
+    if (arrow < 0) throw new RunbookError('an ex: line is ex: "a value" -> its answer', span);
+    let input = raw.slice(0, arrow).trim();
+    if (input.length >= 2 && input.startsWith('"') && input.endsWith('"')) input = input.slice(1, -1);
+    const answer = raw.slice(arrow + 2).trim();
+    if (!answer) throw new RunbookError("this ex: line has no answer after ->", span);
+    return { input, answer, span };
+  }
+}

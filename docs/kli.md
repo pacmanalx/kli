@@ -85,6 +85,8 @@ kli models [onde]                  # os modelos que um local ou provedor oferece
 kli check [onde]                   # manda "ok" para o modelo padrão de cada provedor (ou de um) e mede
 kli sessions [id]                  # as últimas sessões, ou o rastro de uma
 kli stats [--days N]               # gráficos do rastro: desfechos, latência e tokens por modelo, respostas por dia
+kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura, um modelo responde cada ?{ } (ver Runbooks)
+kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
 kli golem                          # o mascote e as poses
 ```
 
@@ -790,6 +792,100 @@ Depois, com as ferramentas, entram `kli tools` (o que está liberado) e `kli who
 **Escrita sempre pede confirmação.** O Kli mostra o que vai fazer e espera `s`. Sem terminal interativo (em script
 ou pipe), a escrita é **recusada**, com código de saída próprio, e nunca aprovada por padrão.
 
+### Runbooks: a estrutura de C, um modelo só nos marcadores (`kli run`)
+
+Um **runbook** (`.runbook`) é um programa com a **estrutura de C** e o conteúdo **quase em linguagem natural**. O Kli
+executa a estrutura (variáveis, `if`, laços, `switch`, `return`); o modelo só entra nos **marcadores**, e cada um
+devolve um **token decisório**: sim ou não, uma opção, um número, um texto. Contar, percorrer a lista e decidir a
+ordem é do Kli, que não pula item nem erra conta; o modelo decide onde há julgamento, e cada decisão fica no rastro.
+
+```c
+// examples/hello.runbook
+text main(text quem = "mundo") {
+    list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
+    text saida = "";
+    foreach (idioma in idiomas) {
+        if (?{ $idioma é uma língua de um povo de verdade? })
+            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        else
+            print("pulei $idioma");
+    }
+    write("hello.txt", saida);
+    return saida;
+}
+```
+
+```
+kli run --dry examples/hello.runbook               # confere e lista onde pergunta a um modelo, a qual, quantas vezes
+kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
+```
+
+**A primeira fatia** (30/11/2026; o desenho inteiro tem sete, e as próximas estão em "Próximas fatias"):
+
+- **A linguagem:** `main` com argumentos; `bool`, `int`, `num`, `text`, `list` e `model`, com faixa (`int(0..10)`);
+  `if`/`else`, `while`, `do`, `for`, `foreach (x in lista)`, `switch` com `case` e `default` (sem `break`, segue para
+  o próximo, como no C); `break`, `continue`, `return`; `and`, `or` e `not` (o `!` fica para as tarefas); funções
+  próprias; textos com `$nome`, `$nome.campo` e `${expressão}`; durações (`10s`, `5min`, `2h`). O `;` é obrigatório,
+  como no C. O `int` corta o que vem depois do ponto, como no C.
+- **O marcador `?{ … }`:** uma inferência sem ferramentas. O **tipo do token vem do lugar**: sim ou não num `if`, num
+  `while` e ao lado de `and`/`or`/`not`; um dos `case` num `switch`; um número numa variável `int` ou `num` (e ao lado
+  de um número: `?{ quantos? } > 3`); um texto no resto.
+- **Quem responde:** o sim ou não, a opção e o número vão para o `env.decide`; o texto, para o `env.model`. O
+  `env.decide` padrão é o modelo da triagem, que já foi escolhido para decidir uma palavra; sem triagem, é o
+  `env.model`, que por padrão é o `-m` ou o modelo da configuração. `?forte{ … }` pergunta ao modelo de uma variável
+  `model forte = "local/provedor/modelo";`.
+- **O pedido é o que foi medido** em 29/11/2026, com 50 modelos: uma linha de sistema em inglês ("You are one step of
+  a runbook…"), os valores citados em blocos `<var>` (cortados no meio acima de 30 mil caracteres), a pergunta como foi
+  escrita e o formato. O número é pedido "and nothing else" e lido na última linha quando vêm vários (lido pelo
+  primeiro número, `2+5+1 = 8\n\n8` dava 2). O sim ou não, a opção e o número são cortados em 32 tokens, a
+  temperatura 0 (`env.temperature` muda). Tudo em português piorou os modelos pequenos (de 59 para 46 em 88, num de
+  1,7B), e um sistema que explicava as marcas fez um modelo responder dentro delas.
+- **Linhas `ex:`** viram pares de pergunta e resposta antes da pergunta de verdade, com o valor do exemplo no lugar do
+  citado: `ex: "ECONNRESET while downloading bun" -> instavel`. São o lugar das convenções de quem escreve: os casos
+  mais errados das 88 eram de convenção, não de capacidade.
+- **O leitor tolera embrulho:** `<var>no</var>`, crases, negrito, aspas e o formato repetido na frente (`one word:
+  yes`). Um texto só perde as aspas em volta.
+- **Fora do formato,** o Kli pede de novo uma vez, dizendo o que veio errado. A nova tentativa fica mesmo nos modelos
+  grandes: um servidor cortou respostas no meio e as deu por terminadas. Na segunda falha, vale o `??`
+  (`?{ … } ?? false`), e o rastro marca; sem ele, o runbook para e mostra a linha, o modelo e a resposta crua. O `??`
+  também cobre um modelo que não respondeu (sem conexão).
+- **Um modelo que pensa antes de responder** (gpt-oss, Gemini 2.5) gasta os 32 tokens pensando e responde vazio. Em
+  30/11/2026, o `gpt-oss-20b` num `llama-server` respondeu vazio duas vezes, e o runbook parou. Agora, uma resposta
+  vazia que gastou o corte inteiro (ou que diz ter pensado) é pedida de novo, igual, com 4.096 tokens a mais para
+  pensar (o lab deu de 2.048 a 4.096 a esses modelos), e a linha mostra `thought: asked with room`. Uma resposta vazia
+  que não gastou o corte é só fora do formato.
+- **As funções do Kli** usam a mesma permissão das ferramentas: `read`, `write`, `append`, `glob` (em ordem de nome),
+  `grep` (linhas `caminho:linha:texto`), `bash` (devolve `code` e `out`, e espera o comando acabar, sem o limite de
+  120 s do Bash do modelo), `print`, `json`, `len`, `split`, `join`, `sleep` e `now`. O que vai para dentro de um
+  comando (`$t` em `bash("rg $t")`) entra com aspas de shell, sempre: um valor que um modelo escreveu nunca vira outro
+  comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
+  um comando só roda se só lê.
+- **`env`:** `model`, `decide`, `fallback` (padrão: o da configuração), `temperature`, `root` e `mode`. Um runbook
+  nunca afrouxa a permissão: `env.mode = acceptEdits` não vale se a pessoa deu `default`, e `env.mode = plan` vale
+  sempre. O `env.root` só vai para uma pasta dentro da pasta do `kli`.
+- **`kli run`** funciona como o `kli -p`: o andamento (cada decisão com o valor, o modelo e o tempo; cada função que
+  mexe em arquivo ou roda comando) vai para o stderr, e o `return` para o stdout (texto como está; lista em JSON, para
+  `kli run x.runbook | jq`). Código de saída 0, 1 quando o runbook parou num erro, 2 quando ele nem roda (um problema
+  no texto, um argumento errado), 130 no Ctrl+C. O `kli run` só vale com um arquivo `.runbook`: `kli run the tests`
+  continua sendo um pedido ao modelo.
+- **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
+  nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, uma linha `ex:`
+  cuja resposta não é um dos `case`. O que vem nas próximas fatias (`#include`, `!{ }`, `struct`, `from`) é dito pelo
+  nome, não como erro de sintaxe.
+- **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
+  perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
+  pergunta nada.
+- **Rastro:** o evento `runbook` no começo (com os argumentos e a **semente mestra**, 64 dígitos hexadecimais do
+  gerador do sistema, gravada desde já para o replay) e no fim (como terminou e o que devolveu); um `decide` por
+  marcador (a linha, o tipo, o modelo, o tempo, o valor, se pediu de novo, se usou o `??` e a mensagem exata que o
+  modelo recebeu, com os valores); um `print` por `print()`. Os pedidos, as respostas e as funções vão com as marcas
+  `runbook` e `line`, e o `kli sessions <id>` mostra tudo.
+- **O texto volta igual:** o leitor guarda espaços e comentários como peças, e juntá-las dá o arquivo de volta. É o
+  que o editor e a página das próximas fatias vão usar.
+
+O código está em `src/core/runbook/` (`parser.ts`, `check.ts`, `ask.ts`, `run.ts`) e a tela do `kli run` em
+`src/cli/runbook-view.ts`. As regras estão na skill `kli-runbooks`.
+
 ## Peças
 
 - **Motor:** cada provedor fala o próprio protocolo por HTTP direto, sem SDK. O roteador acha o modelo na
@@ -869,6 +965,16 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
+7. **Os runbooks, fatia a fatia** (acompanhadas em
+   [#15](https://github.com/pacmanalx/kli/issues/15)): as tarefas `!{ }`, as skills, o JSON e o raciocínio por passo
+   ([#4](https://github.com/pacmanalx/kli/issues/4)); o `#include` de outros runbooks, o `/runbook` na tela e as
+   medidas por linha ([#5](https://github.com/pacmanalx/kli/issues/5)); a linha livre
+   ([#6](https://github.com/pacmanalx/kli/issues/6)); a incerteza e as sementes auditáveis
+   ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
+   ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto
+   ([#9](https://github.com/pacmanalx/kli/issues/9)). A interface (as cores, o `kli lsp`, o runbookbuilder, a extensão do
+   VS Code) vem atrás de cada uma ([#10](https://github.com/pacmanalx/kli/issues/10) a
+   [#14](https://github.com/pacmanalx/kli/issues/14)).
 
 ## Balizamento (`ground`): desenho
 

@@ -1,0 +1,22 @@
+// hello.runbook: the hello world, with a decision in the middle.
+// kli run --dry examples/hello.runbook         where it asks a model, and which one, without asking
+// kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
+
+text main(text quem = "mundo") {
+    // Without these lines, the yes or no goes to the triage's model (or the config's), and the text to the config's.
+    // env.decide = "laptop/ollama/qwen3:14b";   // a yes or no: a local model of 7B or more does it
+    // env.model  = "gpubox/llama.cpp/qwen2.5-7b";  // the sentence in each language
+
+    list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
+    text saida = "";
+
+    foreach (idioma in idiomas) {
+        if (?{ $idioma é uma língua de um povo de verdade? })
+            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        else
+            print("pulei $idioma");
+    }
+
+    write("hello.txt", saida);
+    return saida;
+}
