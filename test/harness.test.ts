@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_PRESETS } from "../src/core/presets.ts";
-import { agentTool, CliJob, HarnessProvider, harnessPrompt, LATER, lastMessage, SYSTEM_ARGUMENT_MAX } from "../src/core/providers/harness.ts";
+import { agentTool, CliJob, cliWhy, HarnessProvider, harnessPrompt, LATER, lastMessage, SYSTEM_ARGUMENT_MAX } from "../src/core/providers/harness.ts";
 import type { AgentToolEvent, LaterTurn } from "../src/core/providers/provider.ts";
 import { Workspace } from "../src/core/tools.ts";
 import type { HarnessProviderConfig, Message } from "../src/core/types.ts";
@@ -50,6 +50,26 @@ test("text mode streams stdout; {prompt} puts the prompt in the arguments", asyn
 test("a failing harness reports its exit code and last stderr line; an error result is reported as such", async () => {
   await expect(harness("fail").chat({ messages: ask })).rejects.toThrow(/exited with code 3: boom: not logged in/);
   await expect(harness("claude-error", { format: "claude" }).chat({ messages: ask })).rejects.toThrow("Credit balance is too low");
+});
+
+test("a CLI's error in a box comes as one line, with its title, not the box's bottom edge", async () => {
+  await expect(harness("boxed").chat({ messages: ask })).rejects.toThrow(
+    /exited with code 2: Error: Invalid value for --output-format: Output format is only supported for print UI$/,
+  );
+});
+
+test("why a CLI failed: the line that says what went wrong, not a pointer after it nor a stack frame", () => {
+  // Kimi Code 2.8.1 without a login (30/11/2026)
+  expect(cliWhy("error: failed to run prompt: provider managed:kimi-code has no credential configured\nSee log: /home/me/.kimi-code/logs/kimi-code.log\n")).toBe(
+    "error: failed to run prompt: provider managed:kimi-code has no credential configured",
+  );
+  expect(cliWhy("login expired\nSee log: /var/log/errors.log\n")).toBe("login expired");
+  expect(cliWhy("Error: boom\n    at run (/app/x.js:1:1)\n    at handleError (/app/y.js:2:2)\n")).toBe("Error: boom");
+  expect(cliWhy('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\nValueError: bad value\nbye\n')).toBe("ValueError: bad value");
+  expect(cliWhy("starting\nboom: not logged in\n")).toBe("boom: not logged in");
+  expect(cliWhy("╭──────╮\n│ just this │\n╰──────╯\n")).toBe("just this");
+  expect(cliWhy("x".repeat(400))).toHaveLength(300);
+  expect(cliWhy("\n  \n")).toBeUndefined();
 });
 
 test("a missing command says so", async () => {

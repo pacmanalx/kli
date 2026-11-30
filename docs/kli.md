@@ -190,6 +190,10 @@ provedores:
   e no llama.cpp; num cluster exo, só os modelos carregados, com as máquinas em que cada um roda, porque o
   `/v1/models` do exo traz o catálogo inteiro), os Gemini e os modelos de parceiros prontos para chamar (os `-maas`: DeepSeek, GLM, gpt-oss,
   Llama) na API do Google, `/v1/models` da Anthropic, `agy models`, `opencode models` e os apelidos do Claude Code.
+  Um llama.cpp com um modelo só aparece pelo nome do arquivo (`gpt-oss-20b-MXFP4`), não pelo caminho que o
+  `llama-server` devolve quando sobe sem `--alias` (`/models/gpt-oss-20b-MXFP4.gguf`, que dava
+  `local/llama.cpp//models/…`): com um modelo só, ele responde a qualquer nome. Com vários, o nome escolhe o modelo e
+  fica como veio. O mesmo vale para o `kli init`.
 - **Test** manda "ok" antes de salvar; numa máquina, mostra o que a busca acharia. **Save** grava o arquivo da
   configuração (o anterior fica em `.bak`) e a sessão segue com ele. **d** pede confirmação; o `model` e o `fallback`
   deixam de apontar para o que saiu.
@@ -339,6 +343,14 @@ O `--safe-mode` entrou pelo mesmo teste: rodando em `~/.kli/harness`, o Claude C
 pessoal, tomava o `~/.claude/CLAUDE.md` por instrução de projeto (o `--setting-sources project` não o barra) e
 respondia na língua que ele pede ("Sim." para um sim ou não), com ~300 tokens a mais. Com o `--safe-mode`, sem
 `CLAUDE.md`, skills, plugins nem hooks, e com o login de sempre (o `--bare` exigiria uma chave de API).
+
+**Quando um CLI falha,** o Kli diz o código de saída e o porquê, tirado do que ele escreveu no stderr. A última linha
+nem sempre é o porquê. Em 30/11/2026, o Kimi Code 1.49 desenhou o erro numa caixa, e o Kli mostrou só a borda de
+baixo (`╰───╯`); o 2.8.1, sem login, escreveu o erro e depois `See log: …`, e foi isso que apareceu. Agora as linhas
+de uma caixa viram uma só, com o título dela (`Error: Invalid value for --output-format: …`), e vale a última linha
+que diz o que deu errado (`error`, `failed`, `invalid`, `expired`…, sem contar um caminho de arquivo nem uma linha de
+pilha); sem nenhuma, a última. O Kimi Code precisa ser o 2 ou mais novo: no 1.x, o `-p` é só o texto do pedido, e o
+modo sem tela pede `--print`.
 
 **Antigravity sem comandos, MCP nem URL no plan.** Com `-p`, o `agy` recusa o que as regras dele não liberam (um
 comando, uma ferramenta de MCP, uma URL) e **encerra a execução ali**, como sucesso, só com a frase do que ia fazer.

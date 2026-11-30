@@ -55,11 +55,23 @@ async function openaiModels(url: string, apiKeyEnv: string | undefined, signal?:
     for (const m of tags.models ?? [])
       if (m.details) ollama.set(m.name, [m.details.parameter_size, m.details.quantization_level, m.size ? gb(m.size) : ""].filter(Boolean).join(" · "));
   } catch {}
+  // llama.cpp serving one model names it by its file's path, and answers to any name: the file's name reads better
+  // ("local/llama.cpp/gpt-oss-20b-MXFP4", not "local/llama.cpp//models/gpt-oss-20b-MXFP4.gguf"). Serving several,
+  // it picks the model by its name, which stays as it is.
+  const single = data.length === 1 && data[0]!.owned_by === "llamacpp";
   return data.map((m) => {
     const meta = m.meta;
     const llamacpp = meta ? [meta.n_params ? params(meta.n_params) : "", meta.ftype ?? "", meta.size ? gb(meta.size) : ""].filter(Boolean).join(" · ") : "";
-    return { id: m.id, detail: ollama.get(m.id) || llamacpp || m.owned_by };
+    return { id: single ? fileModelName(m.id) : m.id, detail: ollama.get(m.id) || llamacpp || m.owned_by };
   });
+}
+
+/** "/models/qwen2.5-7b-q4_k_m.gguf" → "qwen2.5-7b-q4_k_m"; the first file of a split one names it without its part. */
+export function fileModelName(id: string): string {
+  const name = basename(id.replace(/\\/g, "/"))
+    .replace(/\.gguf$/i, "")
+    .replace(/-\d{5}-of-\d{5}$/, "");
+  return name || id;
 }
 
 /**
