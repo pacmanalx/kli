@@ -22,6 +22,25 @@ test("subcommands", () => {
   expect(parseArgs(["--", "--json"])).toMatchObject({ command: "prompt", prompt: "--json", json: false });
 });
 
+test("kli run takes a .runbook and main's arguments as name=value; without a .runbook, run is a word of a prompt", () => {
+  expect(parseArgs(["run", "hello.runbook", "quem=Ana", "n=3", "--permission-mode", "acceptEdits"])).toEqual({
+    command: "run",
+    id: "hello.runbook",
+    vars: { quem: "Ana", n: "3" },
+    dry: false,
+    model: undefined,
+    print: false,
+    json: false,
+    permissionMode: "acceptEdits",
+  });
+  expect(parseArgs(["run", "--dry", "x.runbook"])).toMatchObject({ command: "run", id: "x.runbook", dry: true });
+  expect(parseArgs(["run", "x.runbook", "texto=a=b c"]).vars).toEqual({ texto: "a=b c" });
+  expect(parseArgs(["run", "the", "tests"])).toMatchObject({ command: "prompt", prompt: "run the tests" });
+  expect(() => parseArgs(["run", "x.runbook", "solto"])).toThrow("after the runbook, kli run takes main's arguments as name=value, not solto");
+  expect(() => parseArgs(["run", "x.runbook", "--stack", "s"])).toThrow(/--stack does not go with kli run/);
+  expect(() => parseArgs(["--dry", "hi"])).toThrow("--dry goes with kli run: kli run --dry hello.runbook");
+});
+
 test("unknown options, --model without a value, and the options that went away", () => {
   expect(() => parseArgs(["--xyz"])).toThrow(ArgsError);
   expect(() => parseArgs(["--model"])).toThrow(ArgsError);

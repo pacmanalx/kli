@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
@@ -24,6 +24,11 @@ import {
   STARTER_APIS,
   stackOutputs,
   Workspace,
+  checkRunbook,
+  mainArguments,
+  parseRunbook,
+  RunbookError,
+  RunbookRunner,
   type NodeResult,
   type StackResult,
   type StackRunner,
@@ -33,6 +38,7 @@ import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
+import { dryRun, returned, runbookFooter, runbookLine, runbookProblem } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -350,6 +356,16 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  apply        ${e.files.length} file${e.files.length === 1 ? "" : "s"} +${e.added} −${e.removed} to the folder${e.patch ? ` · ${e.patch}` : ""}`;
     case "ground":
       return `${time}  ground       ${e.excerpts.length} excerpts · ${e.tokens} tokens${e.cut ? ` (${e.cut} left out)` : ""} · ${e.sources.map((x) => `${x.name} ${x.error ? `✕ ${x.error}` : `${x.kept}/${x.found}`}`).join(" · ")}`;
+    case "runbook":
+      return e.phase === "start"
+        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed?.slice(0, 12)}…`
+        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.content ? `  ${short(e.content)}` : ""}`;
+    case "decide": {
+      const value = e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value)) : e.chars !== undefined ? `${e.chars} characters` : "—";
+      return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${e.thought ? " · thought: asked with room" : ""}${e.retried ? " · asked again" : ""}${e.default ? " · ?? value" : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
+    }
+    case "print":
+      return `${time}  print        ${short(e.content)}`;
   }
 }
 
@@ -489,7 +505,83 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "sessions") return showSessions(core, args.id, args.json);
   if (args.command === "stats") return showStats(core, args);
   if (args.command === "stackbuilder") return serveBuilder(core);
+  if (args.command === "run") return runRunbook(core, args);
   return prompt(core, args);
+}
+
+/**
+ * kli run: reads and checks the runbook (every problem, with its line), then lists its points with --dry, or runs
+ * it as kli -p answers: the run on stderr, what main returns on stdout, and what needs permission refused unless
+ * --permission-mode lets file edits through.
+ */
+async function runRunbook(core: Core, args: Args): Promise<number> {
+  const file = args.id!;
+  if (!existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
+  const source = readFileSync(file, "utf8");
+  const err = useColor(process.stderr);
+  const problems = (errors: RunbookError[]) => {
+    process.stderr.write(errors.map((e) => runbookProblem(file, source, e, err)).join("\n\n") + "\n");
+    return EXIT.usage;
+  };
+  if (args.model) core.router.target(args.model);
+  let checked;
+  try {
+    checked = checkRunbook(parseRunbook(source, file), (ref) => core.router.target(ref).ref);
+  } catch (e) {
+    if (e instanceof RunbookError) return problems([e]);
+    throw e;
+  }
+  if (checked.errors.length) return problems(checked.errors);
+  const main = checked.main!;
+
+  if (args.dry) {
+    let model: string;
+    try {
+      model = checked.models.model ?? (args.model ? core.router.target(args.model).ref : core.defaultModel());
+    } catch (e) {
+      model = `(no model: ${(e as Error).message})`;
+    }
+    const decide = checked.models.decide ?? core.config.triage?.model ?? model;
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout)));
+    return EXIT.ok;
+  }
+
+  let values;
+  try {
+    values = mainArguments(main, args.vars ?? {});
+  } catch (e) {
+    if (e instanceof RunbookError) return problems([e]);
+    throw e;
+  }
+  const workspace = new Workspace(process.cwd());
+  workspace.mode = args.permissionMode ?? "default";
+  workspace.alone = "kli run has no one to ask (with --permission-mode acceptEdits, file edits go through)";
+  const controller = new AbortController();
+  process.once("SIGINT", () => controller.abort());
+  const trace = core.trace("run");
+  const runner = new RunbookRunner(checked, {
+    router: core.router,
+    trace,
+    workspace,
+    config: core.config,
+    model: args.model,
+    signal: controller.signal,
+    onEvent: args.json ? undefined : (e) => process.stderr.write(runbookLine(e, err) + "\n"),
+  });
+  const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
+  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runner.name}${given.length ? ` (${given.join(", ")})` : ""}\n`);
+  const r = await runner.run(values, args.vars ?? {});
+  await workspace.close();
+  if (args.json) {
+    const { error, ...rest } = r;
+    console.log(JSON.stringify({ session: trace.id, ...rest, ...(error && { error: error.message, line: error.at?.line }) }, null, 2));
+  } else {
+    if (r.error) process.stderr.write(runbookProblem(file, source, r.error, err) + "\n");
+    process.stderr.write(runbookFooter(runner.name, r, trace.id, err) + "\n");
+    const out = returned(r.value);
+    if (r.ok && out) process.stdout.write(out);
+  }
+  return r.interrupted ? EXIT.interrupted : r.ok ? EXIT.ok : EXIT.failure;
 }
 
 main(process.argv.slice(2)).then(

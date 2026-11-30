@@ -52,6 +52,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 | Tela cheia | `src/cli/tui.ts`, mais `picker`, `form`, `overlay`, `permission`, `model-browser`, `output` (`clip` e `wrap`) e `markdown` (a resposta do modelo, na tela e nas colunas da stack) |
 | Página no navegador | `src/cli/stackbuilder/`: só em `127.0.0.1`, com token no endereço e conferência do `Host`; a lógica pura fica fora do React (`graph.ts`), testada em `test/` |
 | Triagem antes da stack | `src/core/triage.ts` (o texto medido), chamada pelo `StackRunner.triage` (skill `kli-stacks`, 2e) |
+| Runbooks (`kli run`) | `src/core/runbook/` (`parser.ts`, `check.ts`, `ask.ts`, `run.ts`) e a tela em `src/cli/runbook-view.ts` (skill `kli-runbooks`); exemplos em `examples/*.runbook` |
 | O que o Kli faz | `docs/kli.md`, com as decisões e as medidas que as justificam; a porta de entrada é o `README.md` (e o `README.pt-BR.md`) |
 | Configuração inicial (`kli init`) | `src/core/starter.ts` (o que achou → configuração e stacks), testada em `test/starter.test.ts` |
 | Configurações prontas | `examples/*.json` e `kli.example.json`, conferidas por `test/examples.test.ts` |

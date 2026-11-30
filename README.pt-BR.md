@@ -138,6 +138,36 @@ Mais:
   pedido e salvar na configuração. A configuração continua sendo a verdade.
 - **Sem relógio:** nenhum nó tem limite de tempo ou de passos. O Esc para todos.
 
+## Runbooks
+
+Um runbook é um programa com a estrutura de C e linguagem natural dentro dos marcadores. O Kli roda as variáveis, os
+laços e as contas; um modelo só responde cada `?{ … }`, e o lugar do marcador diz o que ele responde: sim ou não num
+`if`, um dos casos num `switch`, um número num `int`, um texto no resto. Cada decisão vai para o rastro, com a
+mensagem exata que o modelo recebeu.
+
+```c
+text main(text quem = "mundo") {
+    list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
+    text saida = "";
+    foreach (idioma in idiomas) {
+        if (?{ $idioma é uma língua de um povo de verdade? })
+            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        else
+            print("pulei $idioma");
+    }
+    write("hello.txt", saida);
+    return saida;
+}
+```
+
+```sh
+kli run --dry examples/hello.runbook                                   # onde pergunta a um modelo, a qual, quantas vezes
+kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # o andamento no stderr, o return no stdout
+```
+
+Esta é a primeira fatia: a linguagem, o `?{ }`, o `kli run` e o `--dry`. As tarefas (`!{ }`), as skills, o JSON e o
+resto vêm fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+
 ## Configuração
 
 `$KLI_CONFIG`, `./kli.json` ou `~/.kli/config.json`. As chaves de API ficam em `~/.kli/.env` (modo 600), e a

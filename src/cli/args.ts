@@ -1,5 +1,5 @@
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
-export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "golem" | "help" | "version";
+export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "golem" | "run" | "help" | "version";
 
 export interface Args {
   command: Command;
@@ -17,6 +17,10 @@ export interface Args {
   /** `-p`: answer and exit, never start an interactive session. */
   print: boolean;
   json: boolean;
+  /** `kli run --dry`: check the runbook and list where it asks a model, without asking. */
+  dry?: boolean;
+  /** `kli run <file> name=value…`: main's arguments. */
+  vars?: Record<string, string>;
 }
 
 export class ArgsError extends Error {
@@ -35,6 +39,7 @@ export function parseArgs(argv: string[]): Args {
   let stack: string | undefined;
   let days: number | undefined;
   let permissionMode: Args["permissionMode"];
+  let dry = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") {
@@ -44,6 +49,7 @@ export function parseArgs(argv: string[]): Args {
     if (a === "-h" || a === "--help") return { command: "help", print, json };
     if (a === "-v" || a === "--version") return { command: "version", print, json };
     if (a === "--json") json = true;
+    else if (a === "--dry") dry = true;
     else if (a === "-p" || a === "--print") print = true;
     else if (a === "-m" || a === "--model") {
       model = argv[++i];
@@ -68,6 +74,20 @@ export function parseArgs(argv: string[]): Args {
   }
   if (model && stack) throw new ArgsError("--model and --stack: choose one (a stack has its own models)");
   const [first, ...rest] = positional;
+  // kli run takes a .runbook file; "kli run the tests" stays a prompt
+  if (first === "run" && (rest[0]?.endsWith(".runbook") || dry)) {
+    if (stack) throw new ArgsError("--stack does not go with kli run: the runbook says which models it asks (env.model, env.decide)");
+    const [file, ...pairs] = rest;
+    if (!file) throw new ArgsError("kli run needs a runbook: kli run hello.runbook");
+    const vars: Record<string, string> = {};
+    for (const pair of pairs) {
+      const m = /^([\p{L}_][\p{L}\p{N}_]*)=(.*)$/su.exec(pair);
+      if (!m) throw new ArgsError(`after the runbook, kli run takes main's arguments as name=value, not ${pair}`);
+      vars[m[1]!] = m[2]!;
+    }
+    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }) };
+  }
+  if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
   const takes = first ? SUBCOMMANDS[first as Command] : undefined;
   if (!print && takes !== undefined && rest.length <= takes) return { command: first as Command, id: rest[0], model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
   return { command: "prompt", prompt: positional.join(" ") || undefined, model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
@@ -94,6 +114,8 @@ Usage:
   kli sessions [id]       list recent sessions, or show one session's trace
   kli stats [--days N]    charts from the traces: outcomes, latency and tokens by model, answers per day
   kli stackbuilder        a page in the browser to draw the stacks as graphs, test them and save them
+  kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?{ }
+  kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
   kli golem               show the mascot and its poses
 
 Options:

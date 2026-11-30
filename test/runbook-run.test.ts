@@ -1,0 +1,275 @@
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
+import { Router } from "../src/core/router.ts";
+import { askMessages, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
+import { checkRunbook } from "../src/core/runbook/check.ts";
+import { parseRunbook } from "../src/core/runbook/parser.ts";
+import { mainArguments, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
+import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
+import { readTrace, Trace } from "../src/core/trace.ts";
+import { ProviderError, type Config } from "../src/core/types.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "kli-runbook-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const base: Config = {
+  locations: { laptop: { type: "machine", providers: { o: { type: "server", port: 1, model: "big" } } } },
+  model: "laptop/o/big",
+  sessions: { dir: join(dir, "sessions") },
+};
+
+/** The model's answer to each request: its name, and the last thing it was asked; with the tokens it spent, when it matters. */
+type Answerer = (model: string, last: string, request: ChatRequest) => string | { text: string; outputTokens: number };
+
+interface Options {
+  args?: Record<string, string>;
+  mode?: PermissionMode;
+  ask?: () => Promise<Answer>;
+  config?: Partial<Config>;
+  signal?: AbortSignal;
+}
+
+async function run(source: string, answer: Answerer, o: Options = {}) {
+  const config: Config = { ...base, ...o.config };
+  const calls: { model: string; request: ChatRequest }[] = [];
+  const router = new Router(config, (name, cfg): Provider => ({
+    name,
+    model: cfg.model,
+    async chat(request) {
+      calls.push({ model: cfg.model, request });
+      if (cfg.model === "down") throw new ProviderError(name, "cannot connect");
+      const a = answer(cfg.model, request.messages.at(-1)!.content, request);
+      return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2 } : { ...a, inputTokens: 10 };
+    },
+  }));
+  const checked = checkRunbook(parseRunbook(source, "t.runbook"), (ref) => router.target(ref).ref);
+  if (checked.errors.length) throw checked.errors[0];
+  const folder = mkdtempSync(join(dir, "folder-"));
+  const workspace = new Workspace(folder);
+  workspace.mode = o.mode ?? "default";
+  workspace.alone = "no one is asked in this test";
+  if (o.ask) workspace.ask = o.ask;
+  const trace = new Trace(join(dir, "sessions"), { user: "test", surface: "run" });
+  const events: RunbookEvent[] = [];
+  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal });
+  const r = await runner.run(mainArguments(checked.main!, o.args ?? {}), o.args);
+  return { r, events, calls, folder, trace: readTrace(join(dir, "sessions"), trace.id) };
+}
+
+const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
+/** A model that knows klingon is not a people's language, and writes "olá" in each one. */
+const polyglot: Answerer = (_, last) =>
+  last.includes("<format>one word: yes or no</format>") ? (last.includes(">klingon<") ? "No." : "yes") : `"${last.match(/<var name="idioma">([^<]+)/)![1]}: olá, ${last.match(/<var name="quem">([^<]+)/)![1]}"`;
+
+test("the hello world: Kli walks the list, the model only answers the markers, and the trace keeps every decision", async () => {
+  const { r, events, calls, folder, trace } = await run(hello, polyglot, { args: { quem: "Ana" }, mode: "acceptEdits" });
+  expect(r).toMatchObject({ ok: true, value: "português: olá, Ana\ninglês: olá, Ana\nhebraico: olá, Ana\n", inferences: 7, inputTokens: 70, outputTokens: 14 });
+  expect(readFileSync(join(folder, "hello.txt"), "utf8")).toBe(r.value as string);
+  expect(r.seed).toMatch(/^[0-9a-f]{64}$/);
+  // a yes or no is cut short and goes to env.decide; with no triage, that is env.model
+  expect(calls.map((c) => [c.model, c.request.maxTokens, c.request.temperature])).toEqual([
+    ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0],
+  ]);
+  expect(events.filter((e) => e.type !== "decide")).toEqual([
+    { type: "print", line: 17, text: "pulei klingon" },
+    { type: "tool", line: 20, label: "Write(hello.txt)", ok: true, summary: "Wrote 3 lines to hello.txt" },
+  ]);
+  const start = trace.find((e) => e.type === "runbook" && e.phase === "start");
+  expect(start).toMatchObject({ name: "t", args: { quem: "Ana" }, seed: r.seed, runbook: "t" });
+  const decide = trace.filter((e) => e.type === "decide");
+  expect(decide.map((e) => [e.line, e.type === "decide" && e.token, e.type === "decide" && (e.value ?? e.chars)])).toEqual([
+    [14, "bool", true], [15, "text", "português: olá, Ana".length], [14, "bool", true], [15, "text", "inglês: olá, Ana".length], [14, "bool", true], [15, "text", "hebraico: olá, Ana".length], [14, "bool", false],
+  ]);
+  // the exact input of each decision, with its values: what a replay and an audit need
+  expect(decide[0]!.content).toBe('<var name="idioma">português</var>\n<question>$idioma é uma língua de um povo de verdade?</question>\n<format>one word: yes or no</format>');
+  expect(trace.filter((e) => e.type === "request").every((e) => e.runbook === "t" && typeof e.line === "number")).toBe(true);
+  expect(trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", ok: true, content: r.value });
+});
+
+test("the request is the one the lab measured: the system line, the values in <var>, the question, the format", () => {
+  const messages = askMessages({ question: "quantos itens há em $lista?", vars: [["lista", "a\nb"]], examples: [['quantos itens há em "x, y"?', "2"]], token: { kind: "int", min: 0, max: 10 } });
+  expect(messages).toEqual([
+    { role: "system", content: SYSTEM },
+    { role: "user", content: '<question>quantos itens há em "x, y"?</question>\n<format>only the number, an integer from 0 to 10, and nothing else</format>' },
+    { role: "assistant", content: "2" },
+    { role: "user", content: '<var name="lista">a\nb</var>\n<question>quantos itens há em $lista?</question>\n<format>only the number, an integer from 0 to 10, and nothing else</format>' },
+  ]);
+  expect(SYSTEM).toBe("You are one step of a runbook. Answer only what is asked, in the format asked.");
+  // a long value is cut in the middle, and the cut is said
+  const long = askMessages({ question: "$x?", vars: [["x", "a".repeat(40_000)]], examples: [], token: { kind: "text" } }).at(-1)!.content;
+  expect(long).toContain("characters cut");
+  expect(long).not.toContain("<format>");
+});
+
+test("the reader takes the value out of what wraps it, and reads a number on the last line", () => {
+  expect(readAnswer({ kind: "bool" }, "<var>no</var>")).toBe(false);
+  expect(readAnswer({ kind: "bool" }, "one word: yes")).toBe(true);
+  expect(readAnswer({ kind: "bool" }, "**Yes.** It is.")).toBe(true);
+  expect(readAnswer({ kind: "bool" }, "Let me think.\nno")).toBe(false);
+  expect(readAnswer({ kind: "bool" }, "maybe")).toBeUndefined();
+  expect(readAnswer({ kind: "option", labels: ["Detalhe", "sentido"] }, "`detalhe`")).toBe("Detalhe");
+  expect(readAnswer({ kind: "option", labels: ["instavel", "codigo"] }, "the cause is infra")).toBeUndefined();
+  expect(readAnswer({ kind: "int" }, "2+5+1 = 8\n\n8")).toBe(8);
+  expect(readAnswer({ kind: "int", min: 0, max: 10 }, "11")).toBeUndefined();
+  expect(readAnswer({ kind: "num" }, "about 1,5")).toBe(1.5);
+  expect(readAnswer({ kind: "text" }, '  "Hello, **world**"  ')).toBe("Hello, **world**");
+});
+
+test("ex: lines become turns, with the example's value in the place of the cited one, and the switch goes on into the next case without break", async () => {
+  const { r, calls } = await run(
+    `text main(text saida = "TypeError at lista.ts:40") {
+      text r = "";
+      switch (?{ por que o CI falhou, pela saída $saida?
+                 ex: "ECONNRESET while downloading bun" -> instavel
+                 ex: "no space left on device" -> infraestrutura }) {
+        case codigo: r += "codigo ";
+        case instavel: r += "instavel"; break;
+        case infraestrutura:
+        default: r = "outro";
+      }
+      return r;
+    }`,
+    () => "Codigo",
+  );
+  expect(r.value).toBe("codigo instavel");
+  const m = calls[0]!.request.messages;
+  expect(m[1]).toEqual({ role: "user", content: '<question>por que o CI falhou, pela saída "ECONNRESET while downloading bun"?</question>\n<format>one word, one of: codigo, instavel, infraestrutura</format>' });
+  expect(m[2]).toEqual({ role: "assistant", content: "instavel" });
+  expect(m.length).toBe(6);
+});
+
+test("an answer out of format is asked again once, saying what came wrong; then ?? gives its value, or the runbook stops at the line", async () => {
+  const again = await run(`text main() { int(0..10) n = ?{ quantos? }; return "\${n}"; }`, (_, last) => (last.startsWith("That is not") ? "7" : "eleven"));
+  expect(again.r).toMatchObject({ ok: true, value: "7", inferences: 1 });
+  expect(again.calls.at(-1)!.request.messages.at(-1)!.content).toBe("That is not in the format asked (only the number, an integer from 0 to 10, and nothing else). Answer again, only in that format.");
+  expect(again.events[0]).toMatchObject({ type: "decide", retried: true, value: 7 });
+
+  const fallback = await run(`text main() { bool b = ?{ x? } ?? false; return b ? "s" : "n"; }`.replace('b ? "s" : "n"', '"${b}"'), () => "hmm");
+  expect(fallback.r).toMatchObject({ ok: true, value: "false" });
+  expect(fallback.trace.find((e) => e.type === "decide")).toMatchObject({ default: true, retried: true, error: 'not in the format asked: "hmm"' });
+
+  const stops = await run(`text main() {\n  bool b = ?{ x? };\n  return "";\n}`, () => "hmm");
+  expect(stops.r.ok).toBe(false);
+  expect(stops.r.error!.at!.line).toBe(2);
+  expect(stops.r.error!.message).toMatch(/^laptop\/o\/big did not answer in the format asked \(one word: yes or no\), even when asked again; it said "hmm"\. With \?\? and a value/);
+  expect(stops.trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", ok: false, error: expect.stringMatching(/^line 2: /) });
+
+  // a model that cannot be asked: ?? too, or the runbook stops with why
+  const down = await run(`text main() { env.decide = "laptop/o/down"; bool b = ?{ x? } ?? true; return "\${b}"; }`, () => "yes");
+  expect(down.r).toMatchObject({ ok: true, value: "true" });
+  expect(down.trace.find((e) => e.type === "decide")).toMatchObject({ default: true, error: "cannot connect" });
+});
+
+test("a model that thinks before it answers spent the cut and said nothing: asked the same again, with room to think", async () => {
+  // gpt-oss-20b on llama.cpp, 30/11/2026: 32 tokens of thinking and an empty answer, twice, before the room
+  const thinker: Answerer = (_, __, request) => (request.maxTokens! > 32 ? { text: "yes", outputTokens: 77 } : { text: "", outputTokens: 32 });
+  const { r, calls, events, trace } = await run(`text main() { bool b = ?{ x? }; return "$b"; }`, thinker);
+  expect(r.value).toBe("true");
+  expect(calls.map((c) => [c.request.maxTokens, c.request.messages.length])).toEqual([
+    [32, 2],
+    [32 + 4096, 2],
+  ]);
+  expect(events[0]).toMatchObject({ type: "decide", thought: true, retried: false, value: true });
+  expect(trace.find((e) => e.type === "decide")).toMatchObject({ thought: true, retried: false });
+  // an empty answer that did not spend the cut is out of format: asked again, saying so
+  const empty = await run(`text main() { bool b = ?{ x? } ?? false; return "$b"; }`, () => ({ text: "", outputTokens: 1 }));
+  expect(empty.calls.map((c) => c.request.maxTokens)).toEqual([32, 32]);
+  expect(empty.events[0]).toMatchObject({ retried: true, default: true });
+});
+
+test("who answers: env.decide, else the triage's model, else env.model; a ?name{ } its own; a fallback is env's or the config's", async () => {
+  const answered = (source: string, config?: Partial<Config>) => run(source, (m) => (m === "t" || m === "small" || m === "x" ? "yes" : `${m} wrote`), { config }).then((x) => x.calls.map((c) => c.model));
+  expect(await answered(`text main() { bool a = ?{ a? }; return ?{ b }; }`, { triage: { model: "laptop/o/t" } })).toEqual(["t", "big"]);
+  expect(await answered(`model forte = "laptop/o/x"; text main() { env.decide = "laptop/o/small"; bool a = ?{ a? }; bool b = ?forte{ b? }; env.model = "laptop/o/m"; return ?{ c }; }`)).toEqual(["small", "x", "m"]);
+  const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?{ a? }; return "$a"; }`, () => "yes", { config: { fallback: ["laptop/o/small"] } });
+  expect(r.calls.map((c) => c.model)).toEqual(["down", "small"]);
+  expect(r.r.value).toBe("true");
+});
+
+test("the structure is Kli's: loops, break and continue, functions that call themselves, lists, texts and C's int", async () => {
+  const { r, calls } = await run(
+    `int fat(int n) { if (n <= 1) return 1; return n * fat(n - 1); }
+    text main(int k = 4, list itens = ["a", "b"]) {
+      int soma = 0;
+      for (int i = 0; i < 10; i++) { if (i % 2 == 0) continue; if (i > 7) break; soma += i; }
+      int j = 0;
+      while (true) { j++; if (j == 3) break; }
+      do { j--; } while (j > 0);
+      int meio = 7 / 2;
+      list<text> l = split("x-y-z", "-") + itens;
+      l[0] = "w";
+      text t = "fat=\${fat(k)} soma=$soma meio=$meio j=$j l=$l len=\${len(l)} join=\${join(l, "+")} tem=\${not (len(l) == 0) and true}";
+      return t;
+    }`,
+    () => "unused",
+    { args: { k: "5" } },
+  );
+  expect(r).toMatchObject({ ok: true, value: "fat=120 soma=16 meio=3 j=0 l=w, y, z, a, b len=5 join=w+y+z+a+b tem=true" });
+  expect(calls).toEqual([]);
+});
+
+test("a runtime problem stops at its line: an index that is not there, a division by zero, a range, a missing file", async () => {
+  const at = async (source: string) => {
+    const { r } = await run(source, () => "x");
+    return `${r.error!.at!.line}: ${r.error!.message}`;
+  };
+  expect(await at(`text main() {\n  list l = [1];\n  return "\${l[3]}";\n}`)).toBe("3: there is no item 3: the list has 1");
+  expect(await at(`text main() {\n  int z = 0;\n  return "\${1 / z}";\n}`)).toBe("3: division by zero");
+  expect(await at(`text main() {\n  int(1..3) n = 1;\n  n = 9;\n  return "";\n}`)).toBe("3: 9 is out of int(1..3)");
+  expect(await at(`text main() {\n  return read("nada.txt");\n}`)).toBe("2: Read(nada.txt): File not found: nada.txt");
+});
+
+test("permission: write asks as the Write tool, env.mode only ever restricts, and env.root stays inside the folder", async () => {
+  const refused = await run(`text main() { write("a.txt", "x"); return ""; }`, () => "");
+  expect(refused.r.error!.message).toMatch(/^Write\(a\.txt\): Not allowed: Create a\.txt needs the person's permission, and no one is asked in this test/);
+  expect(existsSync(join(refused.folder, "a.txt"))).toBe(false);
+  // a runbook that declares acceptEdits does not get it
+  const loosen = await run(`text main() { env.mode = acceptEdits; write("a.txt", "x"); return env.mode; }`, () => "");
+  expect(loosen.r.ok).toBe(false);
+  // one that declares plan gets plan, even when the person gave acceptEdits
+  const plan = await run(`text main() { env.mode = plan; return env.mode; }`, () => "", { mode: "acceptEdits" });
+  expect(plan.r.value).toBe("plan");
+  const asked: string[] = [];
+  const yes = await run(`text main() { write("sub/a.txt", "1"); append("sub/a.txt", "2"); return read("sub/a.txt"); }`, () => "", { ask: async () => (asked.push("ask"), "yes") });
+  expect(yes.r.value).toBe("12");
+  expect(asked.length).toBe(2);
+  const out = await run(`text main() { env.root = "../.."; return ""; }`, () => "");
+  expect(out.r.error!.message).toMatch(/^env\.root goes inside the folder where kli runs/);
+  const unknown = await run(`text main() { text m = "laptop/nope"; env.model = m; return ""; }`, () => "");
+  expect(unknown.r.error!.message).toMatch(/nope/);
+});
+
+test("what goes into a command goes in shell quotes: a value never becomes another command", async () => {
+  const { r } = await run(
+    `text main() { text t = "a; echo hacked $(id)"; x = bash("printf %s $t"); glob_ok = len(glob("*.txt")); return "\${x.code}|\${x.out}|$glob_ok"; }`,
+    () => "",
+    { ask: async () => "yes" },
+  );
+  expect(r.value).toBe("0|a; echo hacked $(id)|0");
+});
+
+test("Esc stops it: the run ends as interrupted, with what it did in the trace", async () => {
+  const controller = new AbortController();
+  const { r, trace } = await run(
+    `text main() { int n = 0; while (true) { n++; if (n == 5) bool b = ?{ x? }; } return ""; }`.replace("if (n == 5) bool b = ?{ x? };", "if (n == 5) { bool b = ?{ x? }; }"),
+    () => {
+      controller.abort();
+      return "yes";
+    },
+    { signal: controller.signal },
+  );
+  expect(r).toMatchObject({ ok: false, interrupted: true });
+  expect(trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", interrupted: true });
+});
+
+test("main's arguments come from the command line by their type, and a wrong one is said before anything runs", () => {
+  const main = checkRunbook(parseRunbook(`text main(text a, int n = 1, bool b = false, list l = [], num x = 0) { return ""; }`)).main!;
+  expect(Object.fromEntries(mainArguments(main, { a: "oi", n: "3", b: "yes", l: '["x","y"]', x: "0.5" }))).toEqual({ a: "oi", n: 3, b: true, l: ["x", "y"], x: 0.5 });
+  expect(mainArguments(main, { a: "x", l: "p, q" }).get("l")).toEqual(["p", "q"]);
+  expect(() => mainArguments(main, {})).toThrow("main() needs a: kli run <file> a=…");
+  expect(() => mainArguments(main, { a: "x", n: "três" })).toThrow("n=três: n is a whole number");
+  expect(() => mainArguments(main, { a: "x", z: "1" })).toThrow("main() has no argument z: it takes a, n, b, l, x");
+});

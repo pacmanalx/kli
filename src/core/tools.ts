@@ -448,6 +448,67 @@ export class Workspace {
     };
   }
 
+  // A program's reads and writes (a runbook's read, write, glob, grep and bash): the same permission as the tools,
+  // shaped for a program. Read gives the text as it is (the tool numbers the lines), write needs no Read before (the
+  // program says what it writes), glob lists in name order (the tool sorts by time and stops at 200), and a command
+  // waits until it ends (the tool stops it at 120 s).
+
+  /** The file's text; outside the folder, it asks. */
+  async readText(path: string): Promise<{ text?: string; result: ToolResult }> {
+    const { abs, shown, inside } = this.where(path);
+    const stop = await this.outside("Read", shown, inside);
+    if (stop) return { result: stop };
+    if (!existsSync(abs)) return { result: { ok: false, output: `File not found: ${shown}`, summary: "not found" } };
+    if (statSync(abs).isDirectory()) return { result: { ok: false, output: `${shown} is a folder`, summary: "is a folder" } };
+    const bytes = readFileSync(abs);
+    if (bytes.subarray(0, 8000).includes(0)) return { result: { ok: false, output: `${shown} is a binary file (${bytes.length} bytes)`, summary: "binary file" } };
+    this.read.add(abs);
+    const text = bytes.toString("utf8");
+    return { text, result: { ok: true, output: "", summary: `Read ${lines(text === "" ? 0 : text.replace(/\n$/, "").split("\n").length)}` } };
+  }
+
+  /** Writes (or adds to the end of) a file, asking as the Write tool does. */
+  async writeText(path: string, content: string, append = false): Promise<ToolResult> {
+    const { abs } = this.where(path);
+    const exists = existsSync(abs) && !statSync(abs).isDirectory();
+    if (exists) this.read.add(abs);
+    const before = append && exists ? readFileSync(abs, "utf8") : "";
+    return this.writeFile({ file_path: path, content: before + content });
+  }
+
+  /** The files that match `pattern` inside the folder, in name order. */
+  async files(pattern: string): Promise<{ paths?: string[]; result: ToolResult }> {
+    if (isAbsolute(pattern) || pattern.split("/").includes(".."))
+      return { result: { ok: false, output: `glob() looks inside the folder: ${pattern} is outside it`, summary: "outside the folder" } };
+    const paths: string[] = [];
+    for await (const path of new Bun.Glob(pattern).scan({ cwd: this.root, onlyFiles: true }))
+      if (!/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) paths.push(path);
+    paths.sort();
+    return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}` } };
+  }
+
+  /** The lines that have `text` (a regular expression, as rg takes it), as "path:line:text"; at most `max`. */
+  async search(text: string, where = ".", max = 100, signal?: AbortSignal): Promise<{ lines?: string[]; result: ToolResult }> {
+    const result = await this.grep({ pattern: text, path: where, output_mode: "content" }, signal);
+    if (!result.ok) return { result };
+    const rows = result.output === "No matches" ? [] : result.output.split("\n").filter((l) => !l.startsWith("… "));
+    return { lines: rows.slice(0, max), result };
+  }
+
+  /** Runs a command as the Bash tool does, asking the same way, and waits for it to end, however long it takes. */
+  async command(command: string, signal?: AbortSignal): Promise<{ code: number | null; out: string; result: ToolResult }> {
+    const stop = await this.commandAllowed(command);
+    if (stop) return { code: null, out: "", result: stop };
+    const job = new Job(command, this.root, this.fence);
+    const abort = () => void job.stop();
+    signal?.addEventListener("abort", abort);
+    await job.done;
+    signal?.removeEventListener("abort", abort);
+    const out = job.output();
+    const n = out.trimEnd() ? out.trimEnd().split("\n").length : 0;
+    return { code: job.code ?? null, out, result: { ok: true, output: "", summary: `${job.code === null ? "stopped" : `exit ${job.code}`} · ${lines(n)}` } };
+  }
+
   /** Gives a job its id and keeps it, to be followed with BashOutput; says when it ends. */
   private adopt(job: Job): void {
     job.id = `b${this.nextJob++}`;
