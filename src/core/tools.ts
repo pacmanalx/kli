@@ -362,7 +362,8 @@ export class Workspace {
     const mode = String(i.output_mode ?? "files_with_matches");
     const rg = Bun.which("rg");
     if (!rg) return { ok: false, output: "ripgrep (rg) is not installed: use Glob and Read, or Bash with grep", summary: "rg not installed" };
-    const args = [rg, "--color=never", ...(mode === "content" ? ["-n"] : mode === "count" ? ["-c"] : ["-l"]), ...(i.glob ? ["--glob", String(i.glob)] : []), "--", String(i.pattern ?? ""), abs];
+    // `literal` is a runbook's grep(): a text (often a model's), not a pattern ("bash()" would be a broken one)
+    const args = [rg, "--color=never", ...(mode === "content" ? ["-n"] : mode === "count" ? ["-c"] : ["-l"]), ...(i.literal ? ["-F"] : []), ...(i.glob ? ["--glob", String(i.glob)] : []), "--", String(i.pattern ?? ""), abs];
     const proc = Bun.spawn(args, { cwd: this.root, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const kill = () => proc.kill();
     signal?.addEventListener("abort", kill);
@@ -487,9 +488,9 @@ export class Workspace {
     return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}` } };
   }
 
-  /** The lines that have `text` (a regular expression, as rg takes it), as "path:line:text"; at most `max`. */
+  /** The lines that have `text` (as written, not a pattern: a runbook searches for a value, often a model's), as "path:line:text"; at most `max`. */
   async search(text: string, where = ".", max = 100, signal?: AbortSignal): Promise<{ lines?: string[]; result: ToolResult }> {
-    const result = await this.grep({ pattern: text, path: where, output_mode: "content" }, signal);
+    const result = await this.grep({ pattern: text, path: where, output_mode: "content", literal: true }, signal);
     if (!result.ok) return { result };
     const rows = result.output === "No matches" ? [] : result.output.split("\n").filter((l) => !l.startsWith("… "));
     return { lines: rows.slice(0, max), result };

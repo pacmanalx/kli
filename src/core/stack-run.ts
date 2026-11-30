@@ -9,7 +9,7 @@ import { parseCommand } from "./shell.ts";
 import { heardNote, triage, type Exchange, type TriageResult } from "./triage.ts";
 import { aggregatePrompt, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, stackOrder, stackOutputs, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
 import { Workspace } from "./tools.ts";
-import type { NodeStatus, Trace } from "./trace.ts";
+import type { NodeStatus, TaggedTrace } from "./trace.ts";
 import { ProviderError, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
 
 /** A text written in less time than this gives no speed worth showing. */
@@ -179,7 +179,7 @@ export class StackRunner {
 
   constructor(
     private readonly router: Router,
-    private readonly trace: Trace,
+    private readonly trace: TaggedTrace,
     readonly name: string,
     readonly stack: StackConfig,
     private readonly options: {

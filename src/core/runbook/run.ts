@@ -1,12 +1,17 @@
 import { basename, isAbsolute, relative, resolve } from "node:path";
+import { cutMiddle } from "../jobs.ts";
 import type { Router } from "../router.ts";
-import type { TraceSink } from "../trace.ts";
+import { Session } from "../session.ts";
+import { stackOutputs } from "../stack.ts";
+import { StackRunner } from "../stack-run.ts";
+import type { TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
-import type { Config } from "../types.ts";
-import { asText, decide, formatOf, type Value } from "./ask.ts";
-import type { Checked, Token } from "./check.ts";
-import { RunbookError, type Ask, type Expr, type Func, type Param, type Span, type Stmt, type TypeRef } from "./parser.ts";
+import type { Config, StackConfig } from "../types.ts";
+import { again, askMessages, asText, decide, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
+import { STACK, type Checked, type Token } from "./check.ts";
+import { shapeLabel } from "./shape.ts";
+import { RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
  * Runs a checked runbook. Kli is the interpreter: it walks the tree, keeps the variables, counts and loops; a model is
@@ -17,7 +22,7 @@ import { RunbookError, type Ask, type Expr, type Func, type Param, type Span, ty
 
 export interface RunbookOptions {
   router: Router;
-  trace: TraceSink;
+  trace: TaggedTrace;
   workspace: Workspace;
   config: Config;
   /** env.model before main sets it: the model named with -m, else the config's. */
@@ -28,8 +33,11 @@ export interface RunbookOptions {
 
 /** What a surface shows while a runbook runs. */
 export type RunbookEvent =
-  | { type: "decide"; line: number; question: string; token: Token; model: string; value?: Value; ms: number; retried: boolean; thought?: boolean; default?: boolean; error?: string }
-  | { type: "tool"; line: number; label: string; ok: boolean; summary: string }
+  | { type: "decide"; line: number; question: string; token: Token; model: string; value?: Value; ms: number; retried: boolean; thought?: boolean; think?: "cot" | "own"; default?: boolean; error?: string }
+  /** A task starts (before its tools show) and ends. */
+  | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; ms?: number; steps?: number; changed?: string[]; error?: string }
+  /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
+  | { type: "tool"; line: number; label: string; ok: boolean; summary: string; inTask?: boolean }
   | { type: "print"; line: number; text: string };
 
 export interface RunbookResult {
@@ -69,6 +77,23 @@ const LOOSENESS: Record<PermissionMode, number> = { plan: 0, default: 1, acceptE
 const MODES = new Set(Object.keys(LOOSENESS));
 /** How deep user functions may call each other before it is surely a loop. */
 const MAX_DEPTH = 500;
+/** The tools that change files: what a task changed, for the trace. */
+const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * A stack a marker can take: one the config has, with one answer (a join, a judge or a single last node). A stack
+ * that gives several answers to compare needs a person to choose, and a marker has no one.
+ */
+export function markerStack(config: Config, name: string): StackConfig {
+  const stack = config.stacks?.[name];
+  if (!stack) {
+    const names = Object.keys(config.stacks ?? {});
+    throw new RunbookError(`the config has no stack ${name}${names.length ? ` (it has ${names.join(", ")})` : ""}`);
+  }
+  const outputs = stackOutputs(stack);
+  if (outputs.length !== 1) throw new RunbookError(`stack ${name} gives ${outputs.length} answers to compare (${outputs.join(", ")}): a marker takes a stack with one answer, a join or a judge at the end`);
+  return stack;
+}
 
 /** The values main gets from the command line (`name=value`), by the type of each parameter. */
 export function mainArguments(main: Func, raw: Record<string, string>): Map<string, Value> {
@@ -136,6 +161,8 @@ export class RunbookRunner {
   private env: { model?: string; decide?: string; fallback?: string[]; temperature?: number } = {};
   private globals = new Frame();
   private readonly functions = new Map<string, Func>();
+  /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): `think` only gives them room. */
+  private readonly reasoners = new Set<string>();
   private depth = 0;
   private ticks = 0;
   private line = 0;
@@ -154,9 +181,8 @@ export class RunbookRunner {
   }
 
   /** The trace, with this runbook's tags and the line being run. */
-  private sink(line = this.line): TraceSink {
-    const { trace } = this.o;
-    return { id: trace.id, file: trace.file, record: (event, more) => trace.record(event, { runbook: this.name, line, ...more }) };
+  private sink(line = this.line): TaggedTrace {
+    return this.o.trace.tagged({ runbook: this.name, line });
   }
 
   async run(args: Map<string, Value>, raw: Record<string, string> = {}): Promise<RunbookResult> {
@@ -215,7 +241,7 @@ export class RunbookRunner {
     this.line = s.span.line;
     switch (s.kind) {
       case "var": {
-        const value = s.init ? await this.eval(s.init, frame) : zero(s.type);
+        const value = s.init ? await this.eval(s.init, frame) : zero(s.type, this.checked.structs);
         frame.define(s.name, { value: this.fit(value, s.type, s.init?.span ?? s.span), type: s.type });
         return;
       }
@@ -320,12 +346,20 @@ export class RunbookRunner {
     await this.store(t, arithmetic(s.op[0] as "+", old, value, s.span), frame);
   }
 
-  /** Puts a value where an assignment says: a variable (fitted to its type) or a list's item. */
+  /** Puts a value where an assignment says: a variable (fitted to its type), a list's item or a struct's field. */
   private async store(t: Expr, value: Value, frame: Frame): Promise<void> {
     if (t.kind === "name") {
       const slot = frame.find(t.name);
       if (!slot) return this.fail(`${t.name} is not declared`, t.span);
       slot.value = slot.type ? this.fit(value, slot.type, t.span) : value;
+      return;
+    }
+    if (t.kind === "member") {
+      const o = await this.eval(t.object, frame);
+      if (!o || typeof o !== "object" || Array.isArray(o)) return this.fail(`only a struct's fields take a value, and this is ${kindOf(o)}`, t.span);
+      if (!(t.field in o)) return this.fail(`${kindOf(o)} has no field ${t.field}`, t.span);
+      const type = this.typeAt(t, frame);
+      o[t.field] = type ? this.fit(value, type, t.span) : value;
       return;
     }
     if (t.kind === "index") {
@@ -337,6 +371,17 @@ export class RunbookRunner {
       return;
     }
     this.fail("only a variable, env's fields or a list's item take a value", t.span);
+  }
+
+  /** The declared type of what an expression names, when there is one: a variable's, a struct's field, a list's item. */
+  private typeAt(e: Expr, frame: Frame): TypeRef | undefined {
+    if (e.kind === "name") return (frame.find(e.name) ?? this.globals.find(e.name))?.type;
+    if (e.kind === "index") return this.typeAt(e.object, frame)?.of;
+    if (e.kind === "member") {
+      const o = this.typeAt(e.object, frame);
+      return o?.name === "struct" ? this.checked.structs.get(o.struct!)?.fields.find((f) => f.name === e.field)?.type : undefined;
+    }
+    return undefined;
   }
 
   /** A value as a declared type takes it: an int drops what is after the point, as in C; a range is checked. */
@@ -359,13 +404,33 @@ export class RunbookRunner {
         return typeof v === "string" ? v : show(v);
       case "list":
         if (!Array.isArray(v)) this.fail(`expected a list, and this is ${kindOf(v)}`, at);
-        return v;
+        return type.of ? (v as Value[]).map((x) => this.fit(x, type.of!, at)) : v;
+      case "struct": {
+        const s = this.checked.structs.get(type.struct!)!;
+        if (!v || typeof v !== "object" || Array.isArray(v)) return this.fail(`expected a ${s.name}, and this is ${kindOf(v)}`, at);
+        const out: { [field: string]: Value } = {};
+        for (const f of s.fields) {
+          if (!(f.name in v)) this.fail(`this ${s.name} has no ${f.name}`, at);
+          out[f.name] = this.fit(v[f.name]!, f.type, at);
+        }
+        return out;
+      }
       case "model":
-        if (typeof v !== "string") this.fail(`a model is named in a text ("location/provider/model"), and this is ${kindOf(v)}`, at);
-        return this.ref(v as string, at);
+        if (typeof v !== "string") this.fail(`a model is named in a text ("location/provider/model"), or is stack("name"), and this is ${kindOf(v)}`, at);
+        return (v as string).startsWith(STACK) ? this.stack((v as string).slice(STACK.length), at) : this.ref(v as string, at);
       case "void":
         return null;
     }
+  }
+
+  /** A stack as a model: one the config has, with one answer. */
+  private stack(name: string, at: Span): string {
+    try {
+      markerStack(this.o.config, name);
+    } catch (e) {
+      return this.fail((e as Error).message, at);
+    }
+    return `${STACK}${name}`;
   }
 
   /** A model as the config names it; a model the config does not have stops the runbook here. */
@@ -519,6 +584,8 @@ export class RunbookRunner {
       }
       case "ask":
         return this.ask(e, frame);
+      case "task":
+        return this.task(e, frame);
     }
   }
 
@@ -552,24 +619,47 @@ export class RunbookRunner {
 
   // ---------------------------------------------------------------- the marker
 
+  /** A marker's text with the values it cites: $name stays in the text and its value goes apart; ${…} goes in place. */
+  private async cite(parts: QuestionPart[], frame: Frame): Promise<{ text: string; vars: [string, string][] }> {
+    let text = "";
+    const vars: [string, string][] = [];
+    for (const p of parts) {
+      if ("text" in p) text += p.text;
+      else if ("ref" in p) {
+        text += `$${p.ref}`;
+        if (!vars.some(([name]) => name === p.ref)) vars.push([p.ref, asText(await this.eval(p.expr, frame))]);
+      } else text += show(await this.eval(p.inline, frame));
+    }
+    return { text, vars };
+  }
+
+  /**
+   * The forced skills, as <skill> blocks: all of them with a task and with what env.model writes (a text, JSON); with
+   * a decision of env.decide only the sections included `for decisions` (a whole skill made small models worse).
+   */
+  private skillsFor(token?: Token): string {
+    const all = this.checked.skills;
+    const chosen = !token || token.kind === "text" || token.kind === "json" ? all : all.filter((s) => s.decisions);
+    return chosen.map((s) => skillBlock(s.name, s.text)).join("\n");
+  }
+
   private async ask(e: Ask, frame: Frame): Promise<Value> {
     const token = this.checked.tokens.get(e)!;
     const line = e.span.line;
     this.line = line;
-    let question = "";
-    const vars: [string, string][] = [];
-    for (const p of e.parts) {
-      if ("text" in p) question += p.text;
-      else if ("ref" in p) {
-        question += `$${p.ref}`;
-        if (!vars.some(([name]) => name === p.ref)) vars.push([p.ref, asText(await this.eval(p.expr, frame))]);
-      } else question += show(await this.eval(p.inline, frame));
-    }
+    const { text: question, vars } = await this.cite(e.parts, frame);
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
     const cited = vars[0]?.[0];
     const examples = e.examples.map((x): [string, string] => [cited ? question.split(`$${cited}`).join(`"${x.input}"`) : x.input, x.answer]);
-    const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" ? this.model(e.span) : this.decider(e.span);
-    const d = await decide(this.o.router, this.sink(line), { question, vars, examples, token }, { model, fallback: this.env.fallback ?? this.o.config.fallback, temperature: this.env.temperature ?? 0, signal: this.o.signal });
+    const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
+    const skills = this.skillsFor(token);
+    // reasoning asked for: a few lines before the answer, or, for a model that reasons by itself, only room for it
+    const think = e.think ? (this.reasoners.has(model) ? "own" : "cot") : undefined;
+    const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
+    const d = model.startsWith(STACK)
+      ? await this.askStack(model.slice(STACK.length), request, line)
+      : await decide(this.o.router, this.sink(line), request, { model, fallback: this.env.fallback ?? this.o.config.fallback, temperature: this.env.temperature ?? 0, signal: this.o.signal });
+    if (d.thought || d.thinkingTokens > 0) this.reasoners.add(model);
     this.totals.inferences++;
     this.totals.inputTokens += d.inputTokens;
     this.totals.outputTokens += d.outputTokens;
@@ -578,20 +668,36 @@ export class RunbookRunner {
     const fallback = value === undefined && e.orElse !== undefined;
     if (fallback) value = await this.eval(e.orElse!, frame);
     const why = d.error ?? (d.value === undefined ? `not in the format asked: ${JSON.stringify(d.raw.slice(0, 200))}` : undefined);
+    const scalar = typeof value === "boolean" || typeof value === "number" || typeof value === "string";
     this.sink(line).record({
       type: "decide",
-      token: token.kind,
+      token: token.kind === "json" ? `json ${shapeName(token)}` : token.kind,
       model: d.model,
       ms: d.ms,
-      ...(value !== undefined && value !== null && token.kind !== "text" && (typeof value === "boolean" || typeof value === "number" || typeof value === "string") && { value }),
+      ...(scalar && token.kind !== "text" && { value: value as boolean | number | string }),
       ...(token.kind === "text" && typeof value === "string" && { chars: value.length }),
+      ...(token.kind === "json" && value !== undefined && value !== null && { items: Array.isArray(value) ? value.length : 1 }),
       retried: d.retried,
       ...(d.thought && { thought: true }),
+      ...(d.think && { think: d.think }),
       ...(fallback && { default: true }),
       ...(why && { error: why }),
       content: d.asked,
     });
-    this.o.onEvent?.({ type: "decide", line, question, token, model: d.model, ...(value !== undefined && { value }), ms: d.ms, retried: d.retried, ...(d.thought && { thought: true }), ...(fallback && { default: true }), ...(why && { error: why }) });
+    this.o.onEvent?.({
+      type: "decide",
+      line,
+      question,
+      token,
+      model: d.model,
+      ...(value !== undefined && { value }),
+      ms: d.ms,
+      retried: d.retried,
+      ...(d.thought && { thought: true }),
+      ...(d.think && { think: d.think }),
+      ...(fallback && { default: true }),
+      ...(why && { error: why }),
+    });
     if (value === undefined)
       this.fail(
         d.error
@@ -602,7 +708,96 @@ export class RunbookRunner {
     return value!;
   }
 
-  /** The model of a ?name{ }: a model variable. */
+  /**
+   * A ?{ } that a stack answers: the request goes to it as one message (the system line and the skills on top, the
+   * ex: lines as examples in it: a stack takes a message, not turns), and its one answer is read as a model's. A new
+   * stack each time, as each marker is an inference of its own; asked again in the same conversation when the answer
+   * is not in the format.
+   */
+  private async askStack(name: string, r: AskRequest, line: number): Promise<Decision> {
+    const messages = askMessages(r);
+    const examples = r.examples.map(([q, a]) => `<example>\n<question>${q}</question>\n<answer>${a}</answer>\n</example>`);
+    const prompt = [messages[0]!.content, ...examples, messages.at(-1)!.content].join("\n\n");
+    const runner = new StackRunner(this.o.router, this.sink(line), name, markerStack(this.o.config, name), { instructions: this.o.config.instructions, root: this.ws.root, sources: this.o.config.sources });
+    const d: Decision = { asked: prompt, raw: "", model: `stack ${name}`, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
+    const read = r.think === "cot" ? readReasoned : readAnswer;
+    const send = async (text: string) => {
+      const res = await runner.send(text, { signal: this.o.signal });
+      d.ms += res.ms;
+      d.inputTokens += res.inputTokens ?? 0;
+      d.outputTokens += res.outputTokens ?? 0;
+      d.costUsd += res.costUsd ?? 0;
+      const out = res.outputs[0];
+      if (!out || out.status !== "ok") throw new Error(out?.error ?? "the stack gave no answer");
+      d.raw = out.text;
+      return read(r.token, out.text);
+    };
+    try {
+      let value = await send(prompt);
+      if (value === undefined) {
+        d.retried = true;
+        value = await send(again(r));
+      }
+      if (value !== undefined) d.value = value;
+    } catch (e) {
+      if (this.o.signal?.aborted) throw e;
+      d.error = (e as Error).message;
+    } finally {
+      await runner.close();
+    }
+    return d;
+  }
+
+  /**
+   * A task: the model works in the folder with the tools (Kli's loop, or a CLI as an agent), with the runbook's
+   * permission and no cap on steps or time (Esc stops it); its last message is the value. The values it cites go in
+   * <var> blocks, as a question's do; the forced skills go in its system prompt, after the config's instructions.
+   */
+  private async task(e: Task, frame: Frame): Promise<Value> {
+    const line = e.span.line;
+    this.line = line;
+    const { text, vars } = await this.cite(e.parts, frame);
+    const model = e.model ? this.named(e.model, frame, e.span) : this.model(e.span);
+    if (model.startsWith(STACK)) this.fail(`a task goes to one model, and ${model.slice(STACK.length)} is a stack: a stack answers ?{ } markers`, e.span);
+    const message = [...vars.map(([k, v]) => `<var name="${k}">${cutMiddle(v, VALUE_MAX)}</var>`), text].join("\n");
+    const instructions = [this.o.config.instructions, this.skillsFor()].filter(Boolean).join("\n\n");
+    const session = new Session(this.o.router, this.sink(line), instructions || undefined, this.ws);
+    session.model = model;
+    const changed = new Set<string>();
+    const started = performance.now();
+    this.o.onEvent?.({ type: "task", phase: "start", line, text, model });
+    let r;
+    try {
+      r = await session.send(message, {
+        signal: this.o.signal,
+        fallback: this.env.fallback ?? this.o.config.fallback ?? [],
+        onTool: (t) => {
+          if (t.phase !== "end") return;
+          const ok = t.result!.ok;
+          if (ok && WRITES.has(t.call.name)) changed.add(/^\w+\((.*)\)$/.exec(t.label)?.[1] ?? t.label);
+          this.o.onEvent?.({ type: "tool", line, label: t.label, ok, summary: t.result!.summary, inTask: true });
+        },
+      });
+    } catch (err) {
+      if (this.o.signal?.aborted) throw err;
+      const ms = Math.round(performance.now() - started);
+      const why = (err as Error).message;
+      this.sink(line).record({ type: "task", model, ms, steps: 0, error: why, content: message });
+      this.o.onEvent?.({ type: "task", phase: "end", line, text, model, ms, steps: 0, error: why });
+      return this.fail(`${model}: ${why}`, e.span);
+    }
+    const ms = Math.round(performance.now() - started);
+    this.totals.inferences += r.steps;
+    this.totals.inputTokens += r.inputTokens ?? 0;
+    this.totals.outputTokens += r.outputTokens ?? 0;
+    this.totals.costUsd += r.costUsd ?? 0;
+    const files = [...changed];
+    this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(r.notice && { error: r.notice }), content: message });
+    this.o.onEvent?.({ type: "task", phase: "end", line, text, model: r.ref, ms, steps: r.steps, changed: files, ...(r.notice && { error: r.notice }) });
+    return r.text;
+  }
+
+  /** The model of a ?name{ } or a !name{ }: a model variable. */
   private named(name: string, frame: Frame, at: Span): string {
     const slot = frame.find(name) ?? this.globals.find(name);
     if (!slot || typeof slot.value !== "string") return this.fail(`${name} has no model`, at);
@@ -707,6 +902,8 @@ export class RunbookRunner {
         });
         return null;
       }
+      case "stack":
+        return this.stack(text(0, "name"), at);
       case "now": {
         const d = new Date();
         const p = (n: number) => String(n).padStart(2, "0");
@@ -724,7 +921,8 @@ export class RunbookRunner {
   }
 }
 
-function zero(t: TypeRef): Value {
+/** What a declared variable holds before a value: as C's zero, a struct with each field's. */
+function zero(t: TypeRef, structs: Map<string, StructDecl>): Value {
   switch (t.name) {
     case "bool":
       return false;
@@ -735,9 +933,18 @@ function zero(t: TypeRef): Value {
       return "";
     case "list":
       return [];
+    case "struct": {
+      const s = structs.get(t.struct!);
+      return s ? Object.fromEntries(s.fields.map((f) => [f.name, zero(f.type, structs)])) : null;
+    }
     default:
       return null;
   }
+}
+
+/** A JSON token's type, as written: list<Divergencia>. */
+function shapeName(t: Extract<Token, { kind: "json" }>): string {
+  return shapeLabel(t.shape);
 }
 
 /** As in C: zero, an empty text and an empty list are false. */
@@ -748,6 +955,10 @@ function truthy(v: Value): boolean {
 
 function equal(a: Value, b: Value): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => equal(x, b[i]!));
+  if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => k in b && equal(a[k]!, b[k]!));
+  }
   return a === b;
 }
 

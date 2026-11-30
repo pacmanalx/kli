@@ -222,9 +222,11 @@ export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, with
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
 export { listSessions, readTrace, type NodeStatus, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { parseRunbook, RunbookError, type Program, type Span } from "./runbook/parser.ts";
-export { BUILTINS, checkRunbook, type Checked, type Point, type Token } from "./runbook/check.ts";
+export { BUILTINS, checkRunbook, STACK, type Checked, type Point, type Skill, type Token } from "./runbook/check.ts";
 export { formatOf, type Value } from "./runbook/ask.ts";
-export { mainArguments, RunbookRunner, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
+export { mainArguments, markerStack, RunbookRunner, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
+export { shapeLabel } from "./runbook/shape.ts";
+export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export { MODES, TOOL_SPECS, Workspace, type Answer, type PermissionMode, type PermissionRequest, type ToolResult } from "./tools.ts";
 export type { ToolEvent } from "./session.ts";
 export { lineDiff, type DiffLine } from "./diff.ts";

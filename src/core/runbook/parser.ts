@@ -25,12 +25,14 @@ export class RunbookError extends Error {
 
 // ------------------------------------------------------------------ the tree
 
-export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void";
+export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct";
 
 export interface TypeRef {
   name: BaseType;
   /** list<T>. */
   of?: TypeRef;
+  /** A struct's name, when the type is one. */
+  struct?: string;
   /** int(0..10), num(0..1). */
   min?: number;
   max?: number;
@@ -57,17 +59,49 @@ export type Expr =
   | { kind: "call"; callee: string; args: Expr[]; span: Span }
   | { kind: "unary"; op: "not" | "-"; operand: Expr; span: Span }
   | { kind: "binary"; op: BinaryOp; left: Expr; right: Expr; span: Span }
-  | Ask;
+  | Ask
+  | Task;
 
 export type BinaryOp = "or" | "and" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%";
 
-/** `?{ … }`, or `?name{ … }` with a model of its own; `?? value` is what it is worth when no answer can be read. */
+/**
+ * `?{ … }`, or `?name{ … }` with a model of its own; `think` after it asks for reasoning first; `?? value` is what it
+ * is worth when no answer can be read.
+ */
 export interface Ask {
   kind: "ask";
   model?: string;
   parts: QuestionPart[];
   examples: Example[];
+  think?: boolean;
   orElse?: Expr;
+  span: Span;
+}
+
+/** `!{ … }`, or `!name{ … }`: a task, done with the tools in the folder; its value is the model's last message. */
+export interface Task {
+  kind: "task";
+  model?: string;
+  parts: QuestionPart[];
+  span: Span;
+}
+
+/** `struct Name { type field; … };` */
+export interface StructDecl {
+  name: string;
+  fields: { name: string; type: TypeRef; span: Span }[];
+  span: Span;
+}
+
+/**
+ * `#include <skill>`: the skill's SKILL.md goes with the tasks and with what env.model writes; `<skill#section>` only
+ * that section; `for decisions` also with the decisions of env.decide (only a section: a whole skill made the small
+ * models worse at them).
+ */
+export interface Include {
+  name: string;
+  section?: string;
+  decisions: boolean;
   span: Span;
 }
 
@@ -112,6 +146,8 @@ export interface Func {
 export interface Program {
   file: string;
   source: string;
+  includes: Include[];
+  structs: StructDecl[];
   functions: Func[];
   /** Declarations outside the functions (`model forte = "…";`), run before main. */
   globals: Stmt[];
@@ -204,8 +240,11 @@ export function lex(source: string, from = 0, to = source.length, lines = new Li
       if (end < 0 || end + 2 > to) fail("this /* has no closing */", i, i + 2);
       push("comment", end + 2);
     } else if (c === "#") {
-      const end = source.indexOf("\n", i);
-      push("directive", end < 0 || end > to ? to : end);
+      // a comment after it is a comment: #include <x>   // why
+      const ends = [source.indexOf("\n", i), source.indexOf("//", i), to].filter((e) => e >= 0 && e <= to);
+      let end = Math.min(...ends);
+      while (end > i && /\s/.test(source[end - 1]!)) end--;
+      push("directive", end);
     } else if (/\d/.test(c)) {
       NUMBER.lastIndex = i;
       const m = NUMBER.exec(source);
@@ -262,10 +301,9 @@ function isMarker(source: string, at: number): boolean {
 // ------------------------------------------------------------------ the parser
 
 const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
-const KEYWORDS = new Set<string>([...TYPES, "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
+const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
 /** Parts of the language that come in later slices: said by name, not as a syntax error. */
 const LATER: Record<string, string> = {
-  struct: "struct comes with JSON, in the next slice (kli#4)",
   superpose: "superpose and collapse come with uncertainty (kli#7)",
   collapse: "superpose and collapse come with uncertainty (kli#7)",
   thread: "a thread between markers is still an open decision",
@@ -276,14 +314,23 @@ const LATER: Record<string, string> = {
 export function parseRunbook(source: string, file = "runbook"): Program {
   const lines = new Lines(source);
   const tokens = lex(source, 0, source.length, lines);
-  const p = new Parser(source, tokens, lines);
-  const program: Program = { file, source, functions: [], globals: [], tokens };
+  // a struct's name is a type anywhere in the file, before or after its declaration
+  const code = tokens.filter((t) => t.kind !== "space" && t.kind !== "comment");
+  const structs = new Set(code.flatMap((t, k) => (t.kind === "name" && t.text === "struct" && code[k + 1]?.kind === "name" ? [code[k + 1]!.text] : [])));
+  const p = new Parser(source, tokens, lines, structs);
+  const program: Program = { file, source, includes: [], structs: [], functions: [], globals: [], tokens };
   while (!p.done()) {
     const t = p.peek();
-    if (t.kind === "directive")
-      p.fail(t.text.startsWith("#include") ? "#include comes in a later slice: skills with the tasks (kli#4), other runbooks with composition (kli#5)" : `unknown directive ${t.text.split(/\s/)[0]}`, t);
+    if (t.kind === "directive") {
+      program.includes.push(p.include(t));
+      continue;
+    }
+    if (p.eat("struct")) {
+      program.structs.push(p.struct(t));
+      continue;
+    }
     if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
-    if (t.kind !== "name" || !TYPES.has(t.text)) p.fail("expected a function (text main() { … }) or a declaration (model forte = \"…\";)", t);
+    if (!p.isType(t)) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
     const type = p.type();
     const name = p.name("a name");
     if (p.at("(")) program.functions.push(p.func(type, name));
@@ -297,13 +344,56 @@ export function parseRunbook(source: string, file = "runbook"): Program {
 
 class Parser {
   private i = 0;
+  private readonly tokens: Token[];
 
   constructor(
     private readonly source: string,
     all: Token[],
     private readonly lines: Lines,
-    private readonly tokens = all.filter((t) => t.kind !== "space" && t.kind !== "comment"),
-  ) {}
+    private readonly structs = new Set<string>(),
+  ) {
+    this.tokens = all.filter((t) => t.kind !== "space" && t.kind !== "comment");
+  }
+
+  /** A type's name: one of the language's, or a struct's. */
+  isType(t: Token): boolean {
+    return t.kind === "name" && (TYPES.has(t.text) || this.structs.has(t.text));
+  }
+
+  /** `#include <skill>`, `#include <skill#section>`, with `for decisions` after it. */
+  include(t: Token): Include {
+    this.i++;
+    const span = this.lines.span(t.start, t.end);
+    const text = t.text.trim();
+    if (!/^#include\b/.test(text)) this.fail(`unknown directive ${text.split(/\s/)[0]}: the one there is is #include`, t);
+    if (/^#include\s*"/.test(text)) this.fail('#include "x.runbook" (another runbook as a function) comes with composition (kli#5)', t);
+    const m = /^#include\s*<\s*([\p{L}\p{N}_.-]+)\s*(?:#\s*([^>]*?)\s*)?>\s*(for\s+decisions)?$/u.exec(text);
+    if (!m) this.fail("#include takes a skill: #include <name>, #include <name#section>, #include <name#section> for decisions", t);
+    const [, name, section, decisions] = m!;
+    if (section === "") this.fail("the section after # is empty: #include <name#section>", t);
+    if (decisions && !section)
+      this.fail("for decisions takes a section: #include <name#section> for decisions (a whole skill made the small models worse at yes or no)", t);
+    return { name: name!, ...(section && { section }), decisions: !!decisions, span };
+  }
+
+  /** `struct Name { type field; … };` (after the word struct). */
+  struct(t: Token): StructDecl {
+    const name = this.name("the struct's name");
+    this.expect("{", `to open struct ${name}`);
+    const fields: StructDecl["fields"] = [];
+    while (!this.eat("}")) {
+      if (this.done()) this.fail(`struct ${name} has no closing }`, t);
+      const f = this.peek();
+      const type = this.type();
+      const field = this.name("the field's name");
+      if (fields.some((x) => x.name === field)) this.fail(`struct ${name} has ${field} twice`, f);
+      this.expect(";");
+      fields.push({ name: field, type, span: this.spanFrom(f.start) });
+    }
+    this.expect(";", `after the } of struct ${name}, as in C`);
+    if (!fields.length) this.fail(`struct ${name} has no fields`, t);
+    return { name, fields, span: this.spanFrom(t.start) };
+  }
 
   done(): boolean {
     return this.i >= this.tokens.length;
@@ -353,8 +443,9 @@ class Parser {
 
   type(): TypeRef {
     const t = this.peek();
-    if (t.kind !== "name" || !TYPES.has(t.text)) this.fail("expected a type (bool, int, num, text, list, model)", t);
+    if (!this.isType(t)) this.fail("expected a type (bool, int, num, text, list, model, or a struct)", t);
     this.i++;
+    if (this.structs.has(t.text)) return { name: "struct", struct: t.text, span: this.spanFrom(t.start) };
     const name = t.text as BaseType;
     const ref: TypeRef = { name, span: this.spanFrom(t.start) };
     if ((name === "int" || name === "num") && this.at("(")) {
@@ -410,8 +501,8 @@ class Parser {
     const t = this.peek();
     const start = t.start;
     if (t.kind === "name" && LATER[t.text]) this.fail(LATER[t.text]!, t);
-    if (t.kind === "task") this.fail("tasks (!{ … }) come in the next slice (kli#4)", t);
-    if (t.kind === "directive") this.fail("#include goes at the top of the file, and comes in a later slice (kli#4, kli#5)", t);
+    if (t.kind === "directive") this.fail("#include goes at the top of the file, outside the functions", t);
+    if (this.at("struct")) this.fail("a struct is declared at the top of the file, outside the functions", t);
     if (this.at("{")) {
       this.i++;
       const body: Stmt[] = [];
@@ -451,7 +542,7 @@ class Parser {
     }
     if (this.eat("foreach")) {
       this.expect("(");
-      const type = this.peek().kind === "name" && TYPES.has(this.peek().text) ? this.type() : undefined;
+      const type = this.isType(this.peek()) && this.peek(1).kind === "name" && this.peek(1).text !== "in" ? this.type() : undefined;
       const name = this.name("the name of each item (foreach (x in list))");
       this.expect("in");
       const list = this.expr();
@@ -532,7 +623,8 @@ class Parser {
   /** A declaration, an assignment, a ++ or --, or an expression: what goes before a ; or in a for's parentheses. */
   private simple(): Stmt {
     const t = this.peek();
-    if (t.kind === "name" && TYPES.has(t.text)) {
+    // a struct's name followed by a name declares (Divergencia d = …); alone, it is a value
+    if (this.isType(t) && (TYPES.has(t.text) || this.peek(1).kind === "name")) {
       const type = this.type();
       return this.declaration(type, this.name("a name for the variable"));
     }
@@ -619,7 +711,8 @@ class Parser {
         this.i++;
         return this.ask(t);
       case "task":
-        return this.fail("tasks (!{ … }) come in the next slice (kli#4)", t);
+        this.i++;
+        return this.task(t);
       case "name": {
         if (t.text === "true" || t.text === "false") {
           this.i++;
@@ -729,8 +822,15 @@ class Parser {
     return { expr, ref, end: k };
   }
 
-  /** A marker's text: its `ex:` lines and the question, with the values it cites. */
-  private ask(t: Token): Expr {
+  /** A task's text, with the values it cites. */
+  private task(t: Token): Expr {
+    const { parts } = this.markerText(t, false);
+    if (this.at("??")) this.fail("a task has no ?? value: when it cannot be done, the runbook stops at its line", this.peek());
+    return { kind: "task", ...(t.model && { model: t.model }), parts, span: this.lines.span(t.start, t.end) };
+  }
+
+  /** A marker's text: its `ex:` lines (only a question has them) and the text, with the values it cites. */
+  private markerText(t: Token, withExamples: boolean): { parts: QuestionPart[]; examples: Example[] } {
     const { start, end } = t.body!;
     const parts: QuestionPart[] = [];
     const examples: Example[] = [];
@@ -739,7 +839,7 @@ class Parser {
       const nl = this.source.indexOf("\n", k);
       const lineEnd = nl < 0 || nl > end ? end : nl;
       const line = this.source.slice(k, lineEnd);
-      const ex = /^\s*ex:/.exec(line);
+      const ex = withExamples ? /^\s*ex:/.exec(line) : null;
       if (ex) examples.push(this.example(k + ex[0].length, lineEnd));
       else this.question(k, lineEnd, parts);
       if (lineEnd < end) parts.push({ text: "\n" });
@@ -758,8 +858,19 @@ class Parser {
     const last = even.at(-1);
     if (last && "text" in last) last.text = last.text.trimEnd();
     const kept = even.filter((p) => !("text" in p) || p.text);
-    if (!kept.length) this.fail("this marker has no question", t);
-    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts: kept, examples, span: this.lines.span(t.start, t.end) };
+    if (!kept.length) this.fail(withExamples ? "this marker has no question" : "this task says nothing to do", t);
+    return { parts: kept, examples };
+  }
+
+  /** A question: its text and `ex:` lines, then `think`, then `?? value`. */
+  private ask(t: Token): Expr {
+    const { parts, examples } = this.markerText(t, true);
+    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts, examples, span: this.lines.span(t.start, t.end) };
+    if (this.peek().kind === "name" && this.peek().text === "think") {
+      this.i++;
+      node.think = true;
+      node.span = this.lines.span(t.start, this.tokens[this.i - 1]!.end);
+    }
     if (this.at("from")) this.fail(LATER.from!);
     if (this.eat("??")) {
       node.orElse = this.unary();

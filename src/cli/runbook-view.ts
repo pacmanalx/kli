@@ -1,5 +1,5 @@
-import type { Checked, Point, RunbookError, RunbookEvent, RunbookResult, Token, Value } from "../core/index.ts";
-import { BUILTINS } from "../core/index.ts";
+import type { Checked, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Token, Value } from "../core/index.ts";
+import { approxTokens, BUILTINS, shapeLabel, STACK } from "../core/index.ts";
 import { dim, green, red, yellow } from "./output.ts";
 
 /**
@@ -18,8 +18,11 @@ export function runbookProblem(file: string, source: string, e: RunbookError, co
   return [`${red(`${file}:${line}:${col}:`, color)} ${e.message}`, dim(`  ${n} | `, color) + text, dim(`  ${pad} | `, color) + " ".repeat(col - 1) + red("^".repeat(width), color)].join("\n");
 }
 
-export function tokenLabel(t: Token): string {
+export function tokenLabel(t: Token | undefined): string {
+  if (!t) return "task";
   switch (t.kind) {
+    case "json":
+      return shapeLabel(t.shape);
     case "option":
       return t.labels.join(" | ");
     case "int":
@@ -30,33 +33,71 @@ export function tokenLabel(t: Token): string {
   }
 }
 
-/** The model part of "location/provider/model", which is what tells models apart in a narrow column. */
-export const shortModel = (ref: string) => ref.split("/").slice(2).join("/") || ref;
+/** The model part of "location/provider/model", which is what tells models apart in a narrow column; a stack by its name. */
+export const shortModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref.split("/").slice(2).join("/") || ref);
 
-/** A marker as one line: ?{ its question, cut }. */
-export function markerLabel(point: Pick<Point, "ask">, source: string, max = 48): string {
-  const { ask } = point;
-  const text = source.slice(ask.span.start, ask.span.end);
+/** A model or a stack, in full: "laptop/ollama/qwen3:14b", "stack revisao". */
+const fullModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref);
+
+/** A marker as one line: ?{ its question, cut }, or !{ its task, cut }. */
+export function markerLabel(point: Pick<Point, "marker">, source: string, max = 48): string {
+  const { marker } = point;
+  const text = source.slice(marker.span.start, marker.span.end);
   const body = text.slice(text.indexOf("{") + 1, text.lastIndexOf("}")).split("\n")[0]!.replace(/\s+/g, " ").trim();
   const cut = body.length > max ? body.slice(0, max - 1) + "…" : body;
-  return `?${ask.model ?? ""}{ ${cut} }`;
+  return `${marker.kind === "task" ? "!" : "?"}${marker.model ?? ""}{ ${cut} }`;
 }
+
+/** The skills that go with a point: all of them with a task and with what env.model writes; with a decision, those for decisions. */
+export function pointSkills(point: Pick<Point, "token">, skills: Skill[]): Skill[] {
+  const t = point.token;
+  return !t || t.kind === "text" || t.kind === "json" ? skills : skills.filter((s) => s.decisions);
+}
+
+/** The skills, as --dry's head shows them: kli-entrega (~3.1k tokens), kli-stacks#junção (~600 tokens, decisions too). */
+function skillsShown(skills: Skill[]): string {
+  const size = (n: number) => (n >= 1000 ? `~${(n / 1000).toFixed(1)}k tokens` : `~${n} tokens`);
+  return skills.map((s) => `${s.name}${s.section ? `#${s.section}` : ""} (${size(approxTokens(s.text))}${s.decisions ? ", decisions too" : ""})`).join(", ");
+}
+
+/** Above this many tokens of skills, a server that cuts without saying (Ollama, at num_ctx) is worth a warning. */
+const CUT_WARNING = 1500;
 
 /**
  * --dry: what the runbook uses (main's arguments, the functions that ask permission) and each point where it asks a
  * model, with the token, the model and how often. `models` says who answers when the text does not set it.
  */
-export function dryRun(checked: Checked, file: string, models: { model: string; decide: string; vars?: Record<string, string> }, color: boolean): string {
-  const { main, points, calls, program } = checked;
+export function dryRun(
+  checked: Checked,
+  file: string,
+  models: { model: string; decide: string; vars?: Record<string, string> },
+  color: boolean,
+  /** Whether a model's server cuts a long prompt without saying (Ollama, at the model's num_ctx). */
+  cuts: (model: string) => boolean = () => false,
+): string {
+  const { main, points, calls, program, skills } = checked;
   const args = main?.params.map((p) => (p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
   const tools = ["read", "write", "append", "glob", "grep", "bash"].filter((f) => calls.has(f)).map((f) => (BUILTINS[f]!.asks ? `${f} (asks)` : f));
-  const head = [file, `main(${args})`, ...(tools.length ? [`tools: ${tools.join(", ")}`] : [])].join(" · ");
-  const who = (p: Point) => (p.who === "env.decide" ? models.decide : p.who === "env.model" ? models.model : (models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`));
-  const rows = points.map((p) => [`L${p.ask.span.line}`, markerLabel(p, program.source), tokenLabel(p.token), who(p), p.where]);
+  const tasks = points.some((p) => p.marker.kind === "task");
+  const head = [
+    file,
+    `main(${args})`,
+    ...(skills.length ? [`skills: ${skillsShown(skills)}`] : []),
+    ...(tools.length ? [`tools: ${tools.join(", ")}`] : []),
+    ...(tasks ? ["tasks: the tools in the folder (Write, Edit and Bash ask)"] : []),
+  ].join(" · ");
+  const who = (p: Point) => fullModel(p.who === "env.decide" ? models.decide : p.who === "env.model" ? models.model : (models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`));
+  const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
+  const warnings = points.flatMap((p) => {
+    const tokens = pointSkills(p, skills).reduce((n, s) => n + approxTokens(s.text), 0);
+    const model = who(p);
+    if (tokens <= CUT_WARNING || !cuts(model)) return [];
+    return [`  L${p.marker.span.line}: ~${tokens} tokens of skills go to ${model}, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)`];
+  });
   const count = points.length ? `${points.length} point${points.length === 1 ? "" : "s"} where a model is asked; nothing was asked now` : "no point where a model is asked";
-  return [head, ...lines, dim(count, color)].join("\n");
+  return [head, ...lines, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
 }
 
 /** A value on one line, for the screen: yes and no, a text in quotes and cut. */
@@ -64,6 +105,7 @@ export function shownValue(v: Value | undefined, max = 60): string {
   if (v === undefined) return "—";
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v === "number") return String(v);
+  if (Array.isArray(v) && JSON.stringify(v).length > max) return `${v.length} item${v.length === 1 ? "" : "s"}`;
   const s = typeof v === "string" ? JSON.stringify(v) : JSON.stringify(v);
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
@@ -74,13 +116,26 @@ export function runbookLine(e: RunbookEvent, color: boolean): string {
     case "decide": {
       const q = e.question.replace(/\s+/g, " ");
       const question = `?{ ${q.length > 48 ? q.slice(0, 47) + "…" : q} }`;
-      const flags = [...(e.thought ? ["thought: asked with room"] : []), ...(e.retried ? ["asked again"] : []), ...(e.default ? ["?? value"] : [])];
-      const value = e.value === undefined ? red("✕", color) : shownValue(e.value);
+      const flags = [
+        ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
+        ...(e.thought ? ["thought: asked with room"] : []),
+        ...(e.retried ? ["asked again"] : []),
+        ...(e.default ? ["?? value"] : []),
+      ];
+      // an option is a word, as the case says it
+      const value = e.value === undefined ? red("✕", color) : e.token.kind === "option" && typeof e.value === "string" ? e.value : shownValue(e.value);
       const tail = dim(` · ${shortModel(e.model)} · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
       return `  ${dim(`L${e.line}`, color)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
+    case "task": {
+      const t = e.text.replace(/\s+/g, " ");
+      const task = `!{ ${t.length > 48 ? t.slice(0, 47) + "…" : t} }`;
+      if (e.phase === "start") return `  ${dim(`L${e.line}`, color)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
+      const done = [`${e.steps} step${e.steps === 1 ? "" : "s"}`, shortModel(e.model), `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].join(" · ");
+      return `  ${dim(`L${e.line}`, color)} ${task} → ${e.steps ? dim(done, color) : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
+    }
     case "tool":
-      return `  ${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
+      return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
     case "print":
       return `  ${e.text}`;
   }

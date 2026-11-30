@@ -78,7 +78,28 @@ export type TraceEvent =
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;
    * `content` is the message the model got: the values, the question and the format, exactly.
    */
-  | { type: "decide"; token: string; model: string; ms: number; value?: boolean | number | string; chars?: number; retried: boolean; thought?: boolean; default?: boolean; error?: string; content?: string }
+  | {
+      type: "decide";
+      token: string;
+      model: string;
+      ms: number;
+      value?: boolean | number | string;
+      chars?: number;
+      /** A list's or a struct's JSON: how many items (an object counts 1). */
+      items?: number;
+      retried: boolean;
+      thought?: boolean;
+      /** Reasoning asked with `think`: in a few lines before the answer (cot), or the model's own. */
+      think?: "cot" | "own";
+      default?: boolean;
+      error?: string;
+      content?: string;
+    }
+  /**
+   * A runbook's `!{ }` (with its runbook and line tags; its requests and tools carry them too): who did it, how many
+   * steps, the files it changed and how its last message ended; `content` is the message the model got.
+   */
+  | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; error?: string; content?: string }
   /** A runbook's print(). */
   | { type: "print"; content?: string }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
@@ -105,6 +126,8 @@ export type StoredEvent = TraceEvent & EventTags & { ts: string; session: string
 
 /** Where events go: a session's trace, or the same trace tagged with a stack's node. */
 export type TraceSink = Pick<Trace, "id" | "file" | "record">;
+/** A trace that can tag what goes into it further: the Trace, or a view of it with tags on (a runbook's line, where a stack runs). */
+export type TaggedTrace = Pick<Trace, "id" | "file" | "record" | "tagged">;
 
 export class Trace {
   readonly id: string;
@@ -134,8 +157,8 @@ export class Trace {
   }
 
   /** The same file, with `tags` on each event: what one node of a stack does. */
-  tagged(tags: EventTags): TraceSink {
-    return { id: this.id, file: this.file, record: (event, more) => this.record(event, { ...tags, ...more }) };
+  tagged(tags: EventTags): TaggedTrace {
+    return { id: this.id, file: this.file, record: (event, more) => this.record(event, { ...tags, ...more }), tagged: (more) => this.tagged({ ...tags, ...more }) };
   }
 
   private write(event: TraceEvent, ts: string, tags?: EventTags): void {

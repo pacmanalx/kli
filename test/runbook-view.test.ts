@@ -38,3 +38,40 @@ test("the run as it goes: a decision with its value, model and time; a tool; the
   expect(returned(["a", "b"])).toBe('[\n  "a",\n  "b"\n]\n');
   expect(returned(null)).toBeUndefined();
 });
+
+test("--dry with slice 2: the skills and their size, the tasks, a JSON token, a stack, and a warning where Ollama would cut the skills", () => {
+  const source = `#include <grande>
+#include <grande#parte> for decisions
+struct D { text t; };
+model banca = stack("revisao");
+text main() {
+    list<D> ds = ?{ quais? };
+    bool ok = ?banca{ certo? } think;
+    !{ corrija tudo };
+    return "";
+}`;
+  const skill = (name: string) => ({ path: `/s/${name}/SKILL.md`, text: `# Grande\n\n${"x".repeat(8000)}\n\n## Parte\n\nCurta.` });
+  const checked = checkRunbook(parseRunbook(source, "r.runbook"), undefined, { skill });
+  expect(checked.errors).toEqual([]);
+  const out = dryRun(checked, "r.runbook", { model: "laptop/ollama/qwen3:14b", decide: "gpubox/llama.cpp/qwen2.5-7b" }, false, (m) => m.includes("/ollama/"));
+  expect(out.split("\n")).toEqual([
+    "r.runbook · main() · skills: grande (~2.0k tokens), grande#parte (~4 tokens, decisions too) · tasks: the tools in the folder (Write, Edit and Bash ask)",
+    "  L6  ?{ quais? }        list<D>  laptop/ollama/qwen3:14b  once",
+    "  L7  ?banca{ certo? }   bool     stack revisao            once",
+    "  L8  !{ corrija tudo }  task     laptop/ollama/qwen3:14b  once",
+    "  L6: ~2011 tokens of skills go to laptop/ollama/qwen3:14b, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)",
+    "  L8: ~2011 tokens of skills go to laptop/ollama/qwen3:14b, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)",
+    "3 points where a model is asked; nothing was asked now",
+  ]);
+});
+
+test("the run with slice 2: a task as it starts and ends, the tools it used, a decision with reasoning, a list by its size", () => {
+  expect(runbookLine({ type: "task", phase: "start", line: 33, text: "em $doc, corrija $d.trecho", model: "laptop/claude/sonnet" }, false)).toBe("  L33 !{ em $doc, corrija $d.trecho } · sonnet · working");
+  expect(runbookLine({ type: "tool", line: 33, label: "Edit(docs/kli.md)", ok: true, summary: "Added 1 line", inTask: true }, false)).toBe("    ● Edit(docs/kli.md) ⎿ Added 1 line");
+  expect(runbookLine({ type: "task", phase: "end", line: 33, text: "em $doc, corrija", model: "laptop/claude/sonnet", ms: 12_100, steps: 3, changed: ["docs/kli.md"] }, false)).toBe(
+    "  L33 !{ em $doc, corrija } → 3 steps · sonnet · 12.1s · changed docs/kli.md",
+  );
+  expect(runbookLine({ type: "decide", line: 4, question: "é primo?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 900, retried: false, think: "cot" }, false)).toBe("  L4 ?{ é primo? } → yes · c · 0.9s · reasoned first");
+  const many = Array.from({ length: 12 }, (_, i) => ({ trecho: `trecho ${i}`, codigo: "x" }));
+  expect(runbookLine({ type: "decide", line: 5, question: "onde?", token: { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, model: "a/b/c", value: many, ms: 2000, retried: false }, false)).toBe("  L5 ?{ onde? } → 12 items · c · 2.0s");
+});

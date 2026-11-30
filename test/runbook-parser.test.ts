@@ -119,8 +119,53 @@ test("a problem says where it is and what to write instead", () => {
 });
 
 test("what comes in later slices is said by name, not as a syntax error", () => {
-  expect(problem("#include <kli-entrega>\ntext main() {}").message).toMatch(/^#include comes in a later slice/);
-  expect(problem("text main() { !{ corrija tudo }; }").message).toBe("tasks (!{ … }) come in the next slice (kli#4)");
-  expect(problem("struct D { text a; };").message).toMatch(/^struct comes with JSON/);
+  expect(problem('#include "achar.runbook"\ntext main() {}').message).toMatch(/^#include "x.runbook" .* comes with composition \(kli#5\)/);
   expect(problem("text main() { x = ?{ qual? } from lista; }").message).toMatch(/from a list comes with uncertainty/);
+  expect(problem("text main() { superpose x; }").message).toMatch(/come with uncertainty \(kli#7\)/);
+});
+
+test("slice 2: a struct, #include of a skill (a section, for decisions), a task, think after a question", () => {
+  const source = `#include <kli-entrega>          // the tone of the texts
+#include <kli-stacks#junção> for decisions
+
+struct Divergencia {
+    text trecho;
+    list<int(1..4)> aulas;
+};
+
+Divergencia uma(text t) { return ?{ onde $t? }; }
+
+int main() {
+    list<Divergencia> achadas = ?{ onde? } think ?? [];
+    foreach (Divergencia d in achadas) !forte{ corrija $d.trecho };
+    text r = !{ resuma };
+    return 0;
+}
+`;
+  const p = parseRunbook(source);
+  expect(p.tokens.map((t) => t.text).join("")).toBe(source);
+  // a comment after a directive is a comment
+  expect(p.tokens.find((t) => t.kind === "directive")!.text).toBe("#include <kli-entrega>");
+  expect(p.tokens.find((t) => t.kind === "comment")!.text).toBe("// the tone of the texts");
+  expect(p.includes.map(({ span, ...i }) => [span.line, i])).toEqual([
+    [1, { name: "kli-entrega", decisions: false }],
+    [2, { name: "kli-stacks", section: "junção", decisions: true }],
+  ]);
+  expect(p.structs).toMatchObject([{ name: "Divergencia", fields: [{ name: "trecho", type: { name: "text" } }, { name: "aulas", type: { name: "list", of: { name: "int", min: 1, max: 4 } } }] }]);
+  expect(p.functions[0]).toMatchObject({ name: "uma", returns: { name: "struct", struct: "Divergencia" } });
+  const [list, each, task] = body(p);
+  expect(list).toMatchObject({ kind: "var", type: { name: "list", of: { name: "struct", struct: "Divergencia" } }, init: { kind: "ask", think: true, orElse: { kind: "list" } } });
+  expect(each).toMatchObject({ kind: "foreach", type: { name: "struct", struct: "Divergencia" }, body: { kind: "expr", expr: { kind: "task", model: "forte", parts: [{ text: "corrija " }, { ref: "d.trecho" }] } } });
+  expect(task).toMatchObject({ kind: "var", init: { kind: "task", parts: [{ text: "resuma" }] } });
+});
+
+test("slice 2's problems say what to write", () => {
+  expect(problem("#include <x> for decisions\ntext main() {}").message).toMatch(/^for decisions takes a section: #include <name#section> for decisions/);
+  expect(problem("#include kli\ntext main() {}").message).toMatch(/^#include takes a skill/);
+  expect(problem("#define X 1\ntext main() {}").message).toMatch(/^unknown directive #define/);
+  expect(problem("struct D { text a; }\ntext main() {}").message).toMatch(/^expected ; after the \} of struct D, as in C/);
+  expect(problem("struct D { };").message).toBe("struct D has no fields");
+  expect(problem('text main() { !{ faça } ?? "x"; }').message).toMatch(/^a task has no \?\? value/);
+  expect(problem("text main() { struct D { text a; }; }").message).toMatch(/^a struct is declared at the top of the file/);
+  expect(problem("text main() { x = !{   }; }").message).toBe("this task says nothing to do");
 });

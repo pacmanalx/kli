@@ -1,0 +1,54 @@
+// docs-em-dia.runbook: do the docs still say what the code does?
+// kli run --dry examples/docs-em-dia.runbook        where it asks a model, and which one, without asking
+// kli run examples/docs-em-dia.runbook pasta=docs fonte=src --permission-mode acceptEdits
+//
+// Kli lists, reads, searches and counts on its own; a model only answers the markers. The yes or no and the choice
+// between detalhe and sentido go to env.decide; the list of terms and the JSON of the differences, to env.model; a
+// detail is fixed by a task (!{ }), which works in the folder with the tools.
+
+// #include <tom-do-projeto>       // a skill of yours: it goes with the tasks and with what env.model writes
+
+struct Divergencia {
+    text trecho;    // what the doc says
+    text codigo;    // what the code does
+};
+
+int main(text pasta = "docs", text fonte = "src") {
+    // Without these lines, the decisions go to the triage's model (or the config's), and the rest to the config's.
+    // env.model  = "laptop/claude/sonnet";          // tasks, texts and JSON: a frontier model when it matters
+    // env.decide = "gpubox/llama.cpp/qwen2.5-7b";   // yes or no and options: 7B and up
+
+    list<text> docs = glob("$pasta/**/*.md");
+    text relatorio = "# Docs em dia\n\n";
+    int corrigidas = 0;
+
+    foreach (doc in docs) {
+        text conteudo = read(doc);
+        if (not ?{ $conteudo descreve como um programa se comporta (e não só história ou planos)? })
+            continue;
+
+        list<text> termos = ?{ os nomes de função, comando, flag ou arquivo citados em $conteudo, no máximo 8 };
+        text codigo = "";
+        foreach (t in termos)
+            codigo += join(grep(t, fonte, 5), "\n") + "\n";
+
+        // the extraction that cannot be wrong: reasoning first (think), and the form of each item from the struct
+        list<Divergencia> achadas = ?{ onde $conteudo contradiz $codigo? Só o que o código contradiz de fato. } think;
+
+        foreach (d in achadas) {
+            switch (?{ $d é um detalhe (um número, um nome, uma flag) ou muda o sentido do texto? }) {
+                case detalhe:
+                    !{ em $doc, corrija $d.trecho para dizer o que $d.codigo faz; não mexa no resto };
+                    corrigidas++;
+                    break;
+                case sentido:
+                    relatorio += "- **$doc**: $d.trecho (o código: $d.codigo)\n";
+                    break;
+            }
+        }
+    }
+
+    relatorio += "\n$corrigidas detalhes corrigidos; o que está acima precisa de você.\n";
+    write("docs-em-dia.md", relatorio);
+    return corrigidas;
+}

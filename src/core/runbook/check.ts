@@ -1,4 +1,6 @@
-import { RunbookError, type Ask, type Expr, type Func, type Program, type Span, type Stmt, type TypeRef } from "./parser.ts";
+import { RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
+import { skillBody, skillSection, type SkillFile } from "./skills.ts";
 
 /**
  * Checks a runbook before it runs: names, calls, `break` and `return` where they belong. And it gives each marker its
@@ -6,23 +8,40 @@ import { RunbookError, type Ask, type Expr, type Func, type Program, type Span, 
  * and with the type, who answers (env.decide for what closes in a word or a number, env.model for a text).
  */
 
-/** What a marker asks for. */
-export type Token = { kind: "bool" } | { kind: "option"; labels: string[] } | { kind: "int" | "num"; min?: number; max?: number } | { kind: "text" };
+/** What a marker asks for: a word, a number, a text, or JSON of a known form (a list<T>, a struct). */
+export type Token =
+  | { kind: "bool" }
+  | { kind: "option"; labels: string[] }
+  | { kind: "int" | "num"; min?: number; max?: number }
+  | { kind: "text" }
+  | { kind: "json"; shape: Shape };
 
 /** What checking can know of a value. */
-type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "shell" | "any" | "void";
+type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "struct" | "shell" | "any" | "void";
 
 /** What the place of a marker asks of it. */
-type Want = { type: SType; of?: SType; min?: number; max?: number } | { type: "option"; labels: string[] };
+type Want = { type: SType; of?: SType; min?: number; max?: number; ref?: TypeRef } | { type: "option"; labels: string[] };
 
 /** A point where the runbook asks a model: what --dry lists. */
 export interface Point {
-  ask: Ask;
-  token: Token;
-  /** "env.decide", "env.model", or the model variable of a ?name{ }. */
+  /** A question (?{ }) or a task (!{ }). */
+  marker: Ask | Task;
+  /** What a question asks for; a task gives its last message. */
+  token?: Token;
+  /** "env.decide", "env.model", or the model variable of a ?name{ } or !name{ }. */
   who: string;
   /** How often it runs: "once", "per idioma · if L7 is yes". */
   where: string;
+}
+
+/** A skill the runbook forces: whole, or one section; with the decisions of env.decide or not. */
+export interface Skill {
+  name: string;
+  section?: string;
+  decisions: boolean;
+  path: string;
+  /** What goes in the system prompt: the body without front matter, or the section. */
+  text: string;
 }
 
 export interface Checked {
@@ -31,11 +50,23 @@ export interface Checked {
   errors: RunbookError[];
   points: Point[];
   tokens: Map<Ask, Token>;
+  structs: Map<string, StructDecl>;
+  skills: Skill[];
   /** The Kli functions it calls (read, write, bash…). */
   calls: Set<string>;
-  /** The models the text gives at the top of main and in its declarations, as the config names them. */
+  /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
   models: { model?: string; decide?: string; vars: Record<string, string> };
 }
+
+export interface CheckOptions {
+  /** The SKILL.md of a name, where the runbook looks (skills.ts); without it, #include is not checked. */
+  skill?: (name: string) => SkillFile | undefined;
+  /** Throws when the config has no such stack, or one that a marker cannot take; without it, stack() is not checked. */
+  stack?: (name: string) => void;
+}
+
+/** A stack as a model's value: "stack:revisao". */
+export const STACK = "stack:";
 
 /** The Kli functions: how many arguments, and what they give back. */
 export const BUILTINS: Record<string, { min: number; max: number; returns: SType; of?: SType; asks?: boolean }> = {
@@ -52,6 +83,7 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   join: { min: 2, max: 2, returns: "text" },
   sleep: { min: 1, max: 1, returns: "void" },
   now: { min: 0, max: 0, returns: "text" },
+  stack: { min: 1, max: 1, returns: "model" },
 };
 
 /** env's fields and their types. */
@@ -81,15 +113,16 @@ class Scope {
 }
 
 const typeOf = (t: TypeRef): Var => ({ type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ref: t });
-const wantOf = (t: TypeRef): Want => ({ type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ...(t.min !== undefined && { min: t.min, max: t.max }) });
+const wantOf = (t: TypeRef): Want => ({ type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ...(t.min !== undefined && { min: t.min, max: t.max }), ref: t });
 const numeric = (t: SType) => t === "int" || t === "num" || t === "any";
 
 /**
  * Checks `program`. `resolve` names a model as the config does ("laptop/ollama/qwen3:14b"), and throws when the config
- * does not have it: a model written in the text is checked before anything runs.
+ * does not have it: a model written in the text is checked before anything runs. The skills and stacks it names are
+ * checked with `options`.
  */
-export function checkRunbook(program: Program, resolve?: (ref: string) => string): Checked {
-  return new Checker(program, resolve).run();
+export function checkRunbook(program: Program, resolve?: (ref: string) => string, options: CheckOptions = {}): Checked {
+  return new Checker(program, resolve, options).run();
 }
 
 class Checker {
@@ -99,6 +132,8 @@ class Checker {
   private readonly calls = new Set<string>();
   private readonly models: Checked["models"] = { vars: {} };
   private readonly functions = new Map<string, Func>();
+  private readonly structs = new Map<string, StructDecl>();
+  private readonly skills: Skill[] = [];
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
   private readonly context: string[] = [];
   private loops = 0;
@@ -108,6 +143,7 @@ class Checker {
   constructor(
     private readonly program: Program,
     private readonly resolve?: (ref: string) => string,
+    private readonly options: CheckOptions = {},
   ) {}
 
   private err(message: string, at: Span): void {
@@ -115,6 +151,16 @@ class Checker {
   }
 
   run(): Checked {
+    this.includes(this.program.includes);
+    for (const s of this.program.structs) {
+      if (this.structs.has(s.name)) this.err(`struct ${s.name} is declared twice`, s.span);
+      else this.structs.set(s.name, s);
+    }
+    for (const s of this.structs.values())
+      for (const f of s.fields) {
+        if (f.type.name === "void" || f.type.name === "model") this.err(`a struct's field is a value: ${f.type.name} cannot be one`, f.type.span);
+        else if (!shapeOf(f.type, this.structs, new Set([s.name]))) this.err(`struct ${s.name} contains itself (through ${f.name}): a JSON value has an end`, f.span);
+      }
     for (const f of this.program.functions) {
       if (BUILTINS[f.name]) this.err(`${f.name} is one of Kli's functions: give yours another name`, f.span);
       else if (this.functions.has(f.name)) this.err(`${f.name}() is declared twice`, f.span);
@@ -124,9 +170,8 @@ class Checker {
     for (const s of this.program.globals) {
       this.stmt(s, globals);
       if (s.kind === "var" && s.type.name === "model" && s.init) {
-        const ref = this.literal(s.init);
-        const named = ref === undefined ? undefined : this.model(ref, s.init.span);
-        if (ref !== undefined && (named || !this.resolve)) this.models.vars[s.name] = named ?? ref;
+        const named = this.modelValue(s.init);
+        if (named) this.models.vars[s.name] = named;
       }
     }
     const main = this.functions.get("main");
@@ -137,14 +182,62 @@ class Checker {
       for (const s of main.body.kind === "block" ? main.body.body : []) {
         if (s.kind !== "assign" || s.op !== "=" || s.target.kind !== "member" || s.target.object.kind !== "name" || s.target.object.name !== "env") continue;
         const field = s.target.field;
-        const ref = this.literal(s.value);
-        if ((field !== "model" && field !== "decide") || ref === undefined) continue;
-        const named = this.model(ref, s.value.span);
-        if (named || !this.resolve) this.models[field] = named ?? ref;
+        if (field !== "model" && field !== "decide") continue;
+        const named = this.modelValue(s.value);
+        if (named) this.models[field] = named;
       }
     }
     for (const f of this.functions.values()) this.function(f, globals);
-    return { program: this.program, main, errors: this.errors.sort((a, b) => a.at!.start - b.at!.start), points: this.points, tokens: this.tokens, calls: this.calls, models: this.models };
+    return {
+      program: this.program,
+      main,
+      errors: this.errors.sort((a, b) => a.at!.start - b.at!.start),
+      points: this.points,
+      tokens: this.tokens,
+      structs: this.structs,
+      skills: this.skills,
+      calls: this.calls,
+      models: this.models,
+    };
+  }
+
+  /** A model written in the text, as the config names it: "location/provider/model", or stack("name"). */
+  private modelValue(e: Expr): string | undefined {
+    if (e.kind === "call" && e.callee === "stack" && e.args.length === 1) {
+      const name = this.literal(e.args[0]!);
+      return name === undefined ? undefined : `${STACK}${name}`;
+    }
+    const ref = this.literal(e);
+    if (ref === undefined) return undefined;
+    const named = this.model(ref, e.span);
+    return named || !this.resolve ? (named ?? ref) : undefined;
+  }
+
+  /** The skills of #include, found and cut to their section; with no way to find them, only their form is checked. */
+  private includes(list: Include[]): void {
+    const seen = new Set<string>();
+    for (const inc of list) {
+      const key = `${inc.name}#${inc.section ?? ""}`;
+      if (seen.has(key)) this.err(`#include <${inc.name}${inc.section ? `#${inc.section}` : ""}> is here twice`, inc.span);
+      seen.add(key);
+      if (!this.options.skill) continue;
+      const file = this.options.skill(inc.name);
+      if (!file) {
+        this.err(`skill ${inc.name} not found: looked for ${inc.name}/SKILL.md in ~/.kli/skills, ~/.claude/skills and .claude/skills from / to the runbook's folder`, inc.span);
+        continue;
+      }
+      const body = skillBody(file.text);
+      let text = body;
+      if (inc.section) {
+        const part = skillSection(body, inc.section);
+        if ("problem" in part) {
+          this.err(`skill ${inc.name} (${file.path}): ${part.problem}`, inc.span);
+          continue;
+        }
+        text = part.text;
+      }
+      this.skills.push({ name: inc.name, ...(inc.section && { section: inc.section }), decisions: inc.decisions, path: file.path, text });
+    }
   }
 
   /** A text without values in it ("…"), or undefined. */
@@ -238,7 +331,7 @@ class Checker {
         const list = this.expr(s.list, scope);
         if (list.type !== "list" && list.type !== "any") this.err(`foreach goes over a list: ${this.shown(s.list)} is ${list.type}`, s.list.span);
         const inner = new Scope(scope);
-        inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any" });
+        inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) });
         this.loop(`per ${s.name}`, () => this.stmt(s.body, inner));
         return;
       }
@@ -292,14 +385,24 @@ class Checker {
       scope.set(t.name, v);
       return;
     }
-    if (t.kind === "member" && !(t.object.kind === "name" && t.object.name === "env")) return this.err("only env's fields take a value (env.model = …)", t.span);
+    if (t.kind === "member" && !(t.object.kind === "name" && t.object.name === "env")) {
+      const o = this.expr(t.object, scope);
+      if (o.type !== "struct" && o.type !== "any") return this.err(`only env's fields and a struct's take a value: ${this.shown(t.object)} is ${o.type}`, t.span);
+      if (o.type === "any") {
+        this.expr(s.value, scope);
+        return;
+      }
+    }
     const target = this.target(t, scope);
     if (!target) {
       this.expr(s.value, scope);
       return;
     }
     if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && (s.value.name === "acceptEdits" || s.value.name === "plan")) return;
-    const want: Want = s.op === "=" && target.ref ? wantOf(target.ref) : s.op === "+=" && target.type === "text" ? { type: "text" } : { type: target.type, ...(target.of && { of: target.of }) };
+    const want: Want =
+      s.op === "=" && target.ref ? wantOf(target.ref)
+      : s.op === "+=" && target.type === "text" ? { type: "text" }
+      : { type: target.type, ...(target.of && { of: target.of }), ...(target.ref && { ref: target.ref }) };
     const v = this.expr(s.value, scope, want);
     if (s.op !== "=" && s.op !== "+=" && !numeric(target.type)) this.err(`${s.op} counts: ${this.shown(t)} is ${target.type}`, s.span);
     if (s.op === "+=" && target.type === "list" && v.type !== "list" && v.type !== "any") this.err(`to add to a list, add a list: ${this.shown(t)} += [item]`, s.span);
@@ -312,7 +415,7 @@ class Checker {
       if (!v) this.err(`${t.name} is not declared`, t.span);
       return v;
     }
-    if (t.kind === "member") return { type: this.expr(t, scope).type };
+    if (t.kind === "member") return this.expr(t, scope);
     if (t.kind === "index") {
       this.expr(t, scope);
       return { type: "any" };
@@ -357,6 +460,13 @@ class Checker {
           this.err(`bash() gives code and out, not ${e.field}`, e.span);
           return { type: "any" };
         }
+        if (o.type === "struct" && o.ref?.struct) {
+          const s = this.structs.get(o.ref.struct);
+          const f = s?.fields.find((x) => x.name === e.field);
+          if (f) return typeOf(f.type);
+          if (s) this.err(`${this.shown(e.object)} is a ${s.name}: it has ${s.fields.map((x) => x.name).join(", ")}, not ${e.field}`, e.span);
+          return { type: "any" };
+        }
         if (o.type !== "any") this.err(`${this.shown(e.object)} is ${o.type}: it has no field ${e.field}`, e.span);
         return { type: "any" };
       }
@@ -364,7 +474,7 @@ class Checker {
         const o = this.expr(e.object, scope);
         this.expr(e.index, scope, { type: "int" });
         if (o.type !== "list" && o.type !== "text" && o.type !== "any") this.err(`${this.shown(e.object)} is ${o.type}: only a list or a text takes [ ]`, e.span);
-        return { type: o.type === "text" ? "text" : (o.of ?? "any") };
+        return { type: o.type === "text" ? "text" : (o.of ?? "any"), ...(o.type === "list" && o.ref?.of && { ref: o.ref.of }) };
       }
       case "call":
         return this.call(e, scope);
@@ -378,6 +488,8 @@ class Checker {
         return this.binary(e, scope);
       case "ask":
         return this.ask(e, scope, want);
+      case "task":
+        return this.task(e, scope);
     }
   }
 
@@ -388,6 +500,15 @@ class Checker {
       if (e.args.length < b.min || e.args.length > b.max)
         this.err(`${e.callee}() takes ${b.min === b.max ? b.min : `${b.min} to ${b.max}`} argument${b.max === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
       e.args.forEach((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : { type: "text" }));
+      if (e.callee === "stack" && e.args[0] && this.options.stack) {
+        const name = this.literal(e.args[0]);
+        if (name !== undefined)
+          try {
+            this.options.stack(name);
+          } catch (err) {
+            this.err((err as Error).message, e.args[0].span);
+          }
+      }
       return { type: b.returns, ...(b.of && { of: b.of }) };
     }
     const f = this.functions.get(e.callee);
@@ -431,23 +552,41 @@ class Checker {
     else if (want.type === "option") token = { kind: "option", labels: want.labels };
     else if (want.type === "bool") token = { kind: "bool" };
     else if (want.type === "int" || want.type === "num") token = { kind: want.type, ...(want.min !== undefined && { min: want.min, max: want.max }) };
-    else {
-      this.err(want.type === "list" ? "a list from a ?{ } comes with JSON, in the next slice (kli#4)" : `a ?{ } cannot give a ${want.type}`, e.span);
+    else if ((want.type === "list" || want.type === "struct") && (want.ref || want.type === "list")) {
+      const shape = shapeOf(want.ref ?? { name: "list", span: e.span }, this.structs);
+      token = shape ? { kind: "json", shape } : { kind: "text" };
+    } else {
+      this.err(`a ?{ } cannot give a ${want.type}`, e.span);
       token = { kind: "text" };
     }
     if (token.kind === "option" && !token.labels.length) this.err("this switch has no case to choose from", e.span);
-    let who = token.kind === "text" ? "env.model" : "env.decide";
-    if (e.model) {
-      const v = scope.find(e.model);
-      if (!v) this.err(`?${e.model}{ }: ${e.model} is not declared (model ${e.model} = "location/provider/model";)`, e.span);
-      else if (v.type !== "model") this.err(`?${e.model}{ }: ${e.model} is ${v.type}, not a model`, e.span);
-      who = e.model;
-    }
+    if (e.think && token.kind === "text") this.err("think asks for reasoning before an answer that closes in a word, a number or JSON; a text is written out already", e.span);
+    // what is written (a text, JSON) goes to env.model; what closes in a word or a number, to env.decide
+    let who = token.kind === "text" || token.kind === "json" ? "env.model" : "env.decide";
+    if (e.model) who = this.named("?", e.model, scope, e.span) ?? who;
     this.examples(e, token);
     if (e.orElse) this.expr(e.orElse, scope, want && want.type !== "option" ? want : { type: "text" });
     this.tokens.set(e, token);
-    this.points.push({ ask: e, token, who, where: this.context.join(" · ") || "once" });
+    this.points.push({ marker: e, token, who, where: this.context.join(" · ") || "once" });
+    if (token.kind === "json") return want && "ref" in want && want.ref ? typeOf(want.ref) : { type: "list", of: "text" };
     return { type: token.kind === "option" || token.kind === "text" ? "text" : token.kind };
+  }
+
+  /** A task: the values it cites, who does it; it gives the model's last message, a text. */
+  private task(e: Task, scope: Scope): Var {
+    for (const p of e.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
+    const who = (e.model && this.named("!", e.model, scope, e.span)) || "env.model";
+    this.points.push({ marker: e, who, where: this.context.join(" · ") || "once" });
+    return { type: "text" };
+  }
+
+  /** The model variable of a ?name{ } or !name{ }. */
+  private named(sign: string, name: string, scope: Scope, at: Span): string | undefined {
+    const v = scope.find(name);
+    if (!v) this.err(`${sign}${name}{ }: ${name} is not declared (model ${name} = "location/provider/model";)`, at);
+    else if (v.type !== "model") this.err(`${sign}${name}{ }: ${name} is ${v.type}, not a model`, at);
+    else return name;
+    return undefined;
   }
 
   /** An `ex:` line puts its value in the question's place and answers as the token would. */
@@ -461,12 +600,15 @@ class Checker {
         token.kind === "bool" ? ["yes", "no"].includes(a)
         : token.kind === "option" ? token.labels.some((l) => l.toLowerCase() === a)
         : token.kind === "int" || token.kind === "num" ? /^-?\d+(\.\d+)?$/.test(a) && (token.min === undefined || (Number(a) >= token.min && Number(a) <= token.max!))
+        : token.kind === "json" ? readJson(token.shape, x.answer) !== undefined
         : true;
-      if (!ok)
-        this.err(
-          `this ex: answers ${x.answer}, but the marker asks ${token.kind === "bool" ? "yes or no" : token.kind === "option" ? `one of: ${token.labels.join(", ")}` : token.kind === "int" || token.kind === "num" ? `a number${token.min !== undefined ? ` from ${token.min} to ${token.max}` : ""}` : "a text"}`,
-          x.span,
-        );
+      const asked =
+        token.kind === "bool" ? "yes or no"
+        : token.kind === "option" ? `one of: ${token.labels.join(", ")}`
+        : token.kind === "int" || token.kind === "num" ? `a number${token.min !== undefined ? ` from ${token.min} to ${token.max}` : ""}`
+        : token.kind === "json" ? `JSON of a ${shapeLabel(token.shape)}`
+        : "a text";
+      if (!ok) this.err(`this ex: answers ${x.answer}, but the marker asks ${asked}`, x.span);
     }
   }
 }
