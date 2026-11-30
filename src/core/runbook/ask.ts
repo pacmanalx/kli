@@ -64,6 +64,9 @@ export function formatOf(t: Token): string | undefined {
       return undefined;
     case "json":
       return jsonFormat(t.shape);
+    case "choice":
+      // the options are known only as it runs (files, runbooks): one per line, as they are written
+      return `one of these, exactly as written, and nothing else:\n${(t.options ?? []).join("\n")}`;
   }
 }
 
@@ -115,6 +118,7 @@ const NO = new Set(["no", "não", "nao", "false"]);
 /** The value in an answer, read by the token's type; undefined when it is not there. */
 export function readAnswer(t: Token, text: string): Value | undefined {
   if (t.kind === "json") return readJson(t.shape, text);
+  if (t.kind === "choice") return readChoice(t.options ?? [], text);
   if (t.kind === "text") {
     // a text keeps its markdown; only quotes around the whole of it go ("Olá, mundo")
     const s = text.trim();
@@ -152,6 +156,20 @@ export function readAnswer(t: Token, text: string): Value | undefined {
       return v;
     }
   }
+}
+
+/**
+ * One of the options in an answer: the option as it is (case aside), or the only one the answer contains (an option
+ * inside another one that is also there does not count: "a.runbook" in "ops/a.runbook").
+ */
+function readChoice(options: string[], text: string): string | undefined {
+  const s = unwrap(text).trim();
+  const exact = options.find((o) => o === s) ?? options.find((o) => o.toLowerCase() === s.toLowerCase());
+  if (exact) return exact;
+  const low = s.toLowerCase();
+  const found = options.filter((o) => low.includes(o.toLowerCase()));
+  const outer = found.filter((o) => !found.some((x) => x !== o && x.toLowerCase().includes(o.toLowerCase())));
+  return outer.length === 1 ? outer[0] : undefined;
 }
 
 /** The answer after reasoning: what follows the last ANSWER:, else the last line (JSON: else the whole of it). */
@@ -207,7 +225,9 @@ export async function decide(router: Router, trace: TraceSink, r: AskRequest, o:
   const messages = askMessages(r);
   // a text and JSON are written out, not cut; a word or a number is cut short, unless reasoning comes before it
   const written = r.token.kind === "text" || r.token.kind === "json";
-  let maxTokens = written ? undefined : r.think === "cot" ? COT_ROOM : r.think === "own" ? SHORT_ANSWER + THINKING_ROOM : SHORT_ANSWER;
+  // an option that is a path is longer than a word: room for the longest one
+  const short = r.token.kind === "choice" ? Math.max(SHORT_ANSWER, Math.ceil(Math.max(0, ...(r.token.options ?? []).map((o) => o.length)) / 2) + 8) : SHORT_ANSWER;
+  let maxTokens = written ? undefined : r.think === "cot" ? COT_ROOM : r.think === "own" ? short + THINKING_ROOM : short;
   const read = r.think === "cot" ? readReasoned : readAnswer;
   const d: Decision = { asked: messages.at(-1)!.content, raw: "", model: o.model, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
   let thinking = false;

@@ -13,7 +13,8 @@ const files = ["kli.example.json", ...readdirSync(join(root, "examples")).filter
 const runbooks = readdirSync(join(root, "examples")).filter((f) => f.endsWith(".runbook"));
 
 test.each(runbooks)("examples/%s reads and checks with no problem", (file) => {
-  const checked = checkRunbook(parseRunbook(readFileSync(join(root, "examples", file), "utf8"), file));
+  // by its whole path: a runbook it includes is next to it
+  const checked = checkRunbook(parseRunbook(readFileSync(join(root, "examples", file), "utf8"), join(root, "examples", file)));
   expect(checked.errors).toEqual([]);
   expect(checked.points.length).toBeGreaterThan(0);
 });

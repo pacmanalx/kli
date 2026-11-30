@@ -1,3 +1,4 @@
+import type { LineMeasure } from "./runbook/run.ts";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -72,7 +73,21 @@ export type TraceEvent =
    * A runbook ran (`kli run`): its start, with the arguments and the master seed (kept from the start, so a replay
    * can always use it), and its end; `content` is what it returned.
    */
-  | { type: "runbook"; name: string; phase: "start" | "end"; file?: string; args?: Record<string, string>; seed?: string; ms?: number; ok?: boolean; interrupted?: boolean; error?: string; content?: string }
+  | {
+      type: "runbook";
+      name: string;
+      phase: "start" | "end";
+      file?: string;
+      args?: Record<string, string>;
+      seed?: string;
+      ms?: number;
+      ok?: boolean;
+      interrupted?: boolean;
+      error?: string;
+      /** At the end: each line's measures (runs, time, tokens, cost, the answers and how often). */
+      lines?: LineMeasure[];
+      content?: string;
+    }
   /**
    * A runbook's `?{ }` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;

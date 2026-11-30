@@ -1,4 +1,6 @@
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { KLI_DIR } from "../config.ts";
 import { cutMiddle } from "../jobs.ts";
 import type { Router } from "../router.ts";
 import { Session } from "../session.ts";
@@ -9,9 +11,10 @@ import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
-import { STACK, type Checked, type Token } from "./check.ts";
+import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
-import { RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { findSkill, skillFolders } from "./skills.ts";
+import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
  * Runs a checked runbook. Kli is the interpreter: it walks the tree, keeps the variables, counts and loops; a model is
@@ -29,16 +32,46 @@ export interface RunbookOptions {
   model?: string;
   signal?: AbortSignal;
   onEvent?: (e: RunbookEvent) => void;
+  /** How a runbook that run() reads is checked: its skills, stacks and models (as kli run checks the first one). */
+  check?: { resolve?: (ref: string) => string; options?: CheckOptions };
 }
 
 /** What a surface shows while a runbook runs. */
-export type RunbookEvent =
+export type RunbookEvent = (
   | { type: "decide"; line: number; question: string; token: Token; model: string; value?: Value; ms: number; retried: boolean; thought?: boolean; think?: "cot" | "own"; default?: boolean; error?: string }
   /** A task starts (before its tools show) and ends. */
   | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; ms?: number; steps?: number; changed?: string[]; error?: string }
   /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
   | { type: "tool"; line: number; label: string; ok: boolean; summary: string; inTask?: boolean }
-  | { type: "print"; line: number; text: string };
+  | { type: "print"; line: number; text: string }
+  /** A loop's round: foreach x in a list of total (index from 1), and the item. */
+  | { type: "loop"; line: number; name: string; index: number; total: number; item: string }
+  /** Another runbook (included, or by run()) starts or ends. */
+  | { type: "call"; phase: "start" | "end"; line: number; name: string; ms?: number; error?: string }
+) & {
+  /** The runbook it happens in, when it is not the first one (an included runbook, or one run() runs). */
+  runbook?: string;
+};
+
+/** What one line of a runbook cost and answered over a run: what shows which decision is dear, unsteady or never changes. */
+export interface LineMeasure {
+  runbook: string;
+  line: number;
+  /** The token's type, "task", or "runbook" for a call to another one. */
+  kind: string;
+  /** The marker's text, cut. */
+  what: string;
+  runs: number;
+  ms: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** Each answer and how many times it came (a word, a number; a text or JSON by its kind). */
+  answers: Record<string, number>;
+  retried: number;
+  /** How many times the ?? value was used. */
+  defaults: number;
+}
 
 export interface RunbookResult {
   ok: boolean;
@@ -52,6 +85,36 @@ export interface RunbookResult {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** Each line that asked a model, ran a task or called a runbook, in the order they first ran. */
+  lines: LineMeasure[];
+}
+
+/**
+ * The runbooks there are to run by name: `runbooks/` in the folder, then `~/.kli/runbooks/` (one in the folder
+ * hides one of the same name at home). What /runbook lists and runbooks() gives.
+ */
+export function listRunbooks(root: string, home = join(KLI_DIR, "runbooks")): { name: string; path: string }[] {
+  const out = new Map<string, string>();
+  for (const dir of [home, join(root, "runbooks")]) {
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir).sort()) if (f.endsWith(".runbook")) out.set(f.slice(0, -".runbook".length), join(dir, f));
+  }
+  return [...out].map(([name, path]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A generator of numbers from 0 to 1 out of a seed (64 hex digits) and a counter: the same seed, the same draws. */
+function draws(seed: string, n: number): () => number {
+  let h = 2166136261 ^ n;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  let a = h >>> 0;
+  return () => {
+    // mulberry32
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 type Completion = undefined | { kind: "break" } | { kind: "continue" } | { kind: "return"; value: Value };
@@ -151,22 +214,33 @@ function kindOf(v: Value): string {
   return "text";
 }
 
+type Env = { model?: string; decide?: string; fallback?: string[]; temperature?: number };
+
 export class RunbookRunner {
   readonly name: string;
   private ws: Workspace;
   /** The folder the person gave: env.root can only go inside it. */
-  private readonly home: string;
-  /** The mode the person gave: env.mode can only be stricter. */
-  private readonly given: PermissionMode;
-  private env: { model?: string; decide?: string; fallback?: string[]; temperature?: number } = {};
+  private home: string;
+  /** The mode the person gave (or, in an included runbook, the caller's): env.mode can only be stricter. */
+  private given: PermissionMode;
+  /** The master seed of the run, shared with the runbooks it calls. */
+  private seed = "";
+  /** How many from lists were shuffled: each one gets draws of its own from the seed. */
+  private shuffles = { n: 0 };
+  /** The included runbooks and the ones run() read, each a runner of its own, made on first use. */
+  private readonly children = new Map<string, RunbookRunner>();
+  private prepared = false;
+  /** The measures of each line, shared with the runbooks it calls. */
+  private measures = new Map<string, LineMeasure>();
+  private env: Env = {};
   private globals = new Frame();
   private readonly functions = new Map<string, Func>();
   /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): `think` only gives them room. */
-  private readonly reasoners = new Set<string>();
+  private reasoners = new Set<string>();
   private depth = 0;
-  private ticks = 0;
+  private ticks = { n: 0 };
   private line = 0;
-  private readonly totals = { inferences: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  private totals = { inferences: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
 
   constructor(
     private readonly checked: Checked,
@@ -180,6 +254,43 @@ export class RunbookRunner {
     for (const f of checked.program.functions) this.functions.set(f.name, f);
   }
 
+  /** A runbook this one includes or runs: a runner of its own, with this run's seed, totals and measures. */
+  private child(checked: Checked): RunbookRunner {
+    const c: RunbookRunner = new RunbookRunner(checked, { ...this.o, onEvent: this.o.onEvent && ((e) => this.o.onEvent!({ ...e, runbook: e.runbook ?? c.name })) });
+    c.home = this.home;
+    c.seed = this.seed;
+    c.shuffles = this.shuffles;
+    c.totals = this.totals;
+    c.measures = this.measures;
+    c.reasoners = this.reasoners;
+    c.ticks = this.ticks;
+    return c;
+  }
+
+  /**
+   * Calls a function of this runbook for another one: main, or one of the others. It starts from the caller's env
+   * and folder, may change its models for itself, and its permission only restricts the caller's; a problem is said
+   * in this runbook's file.
+   */
+  private async invoke(name: string, args: Value[], env: Env, ws: Workspace, at: Span): Promise<Value> {
+    if (!this.prepared) {
+      this.prepared = true;
+      for (const s of this.checked.program.globals) await this.exec(s, this.globals);
+    }
+    const mode = ws.mode;
+    this.env = { ...env };
+    this.ws = ws;
+    this.given = mode;
+    try {
+      return await this.call(this.functions.get(name)!, args, at);
+    } catch (e) {
+      if (e instanceof RunbookError && !e.where) throw new RunbookError(e.message, e.at, { file: this.checked.program.file, source: this.checked.program.source });
+      throw e;
+    } finally {
+      ws.mode = mode;
+    }
+  }
+
   /** The trace, with this runbook's tags and the line being run. */
   private sink(line = this.line): TaggedTrace {
     return this.o.trace.tagged({ runbook: this.name, line });
@@ -188,10 +299,12 @@ export class RunbookRunner {
   async run(args: Map<string, Value>, raw: Record<string, string> = {}): Promise<RunbookResult> {
     const started = performance.now();
     const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    this.seed = seed;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
     this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed }, { runbook: this.name });
-    const result: RunbookResult = { ok: false, ms: 0, seed, ...this.totals };
+    const result: RunbookResult = { ok: false, ms: 0, seed, ...this.totals, lines: [] };
     try {
+      this.prepared = true;
       for (const s of this.checked.program.globals) await this.exec(s, this.globals);
       const main = this.checked.main!;
       result.value = await this.call(main, main.params.map((p) => args.get(p.name)), main.span, args);
@@ -201,9 +314,13 @@ export class RunbookRunner {
       else if (e instanceof RunbookError) result.error = e;
       else if (e instanceof Error && (e.name === "ConfigError" || e.name === "ProviderError")) result.error = new RunbookError(e.message, this.at());
       else throw e;
+    } finally {
+      // env.mode held for the run: the screen's mode is the person's again
+      this.o.workspace.mode = this.given;
     }
-    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started) });
+    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), lines: [...this.measures.values()] });
     const returned = result.value !== undefined && result.value !== null ? (typeof result.value === "string" ? result.value : JSON.stringify(result.value)) : undefined;
+    const where = result.error?.where ? `${basename(result.error.where.file)} ` : "";
     this.o.trace.record(
       {
         type: "runbook",
@@ -212,12 +329,28 @@ export class RunbookRunner {
         ms: result.ms,
         ok: result.ok,
         ...(result.interrupted && { interrupted: true }),
-        ...(result.error && { error: `${result.error.at ? `line ${result.error.at.line}: ` : ""}${result.error.message}` }),
+        ...(result.error && { error: `${where}${result.error.at ? `line ${result.error.at.line}: ` : ""}${result.error.message}` }),
+        ...(result.lines.length && { lines: result.lines }),
         ...(returned !== undefined && { content: returned }),
       },
       { runbook: this.name },
     );
     return result;
+  }
+
+  /** What a line did, added to its measures. */
+  private measure(line: number, kind: string, what: string, m: { ms: number; inputTokens?: number; outputTokens?: number; costUsd?: number; answer?: string; retried?: boolean; default?: boolean }): void {
+    const key = `${this.name}:${line}`;
+    let x = this.measures.get(key);
+    if (!x) this.measures.set(key, (x = { runbook: this.name, line, kind, what: what.length > 48 ? what.slice(0, 47) + "…" : what, runs: 0, ms: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, answers: {}, retried: 0, defaults: 0 }));
+    x.runs++;
+    x.ms += m.ms;
+    x.inputTokens += m.inputTokens ?? 0;
+    x.outputTokens += m.outputTokens ?? 0;
+    x.costUsd += m.costUsd ?? 0;
+    if (m.answer !== undefined) x.answers[m.answer] = (x.answers[m.answer] ?? 0) + 1;
+    if (m.retried) x.retried++;
+    if (m.default) x.defaults++;
   }
 
   private at(): Span | undefined {
@@ -231,7 +364,7 @@ export class RunbookRunner {
   /** Lets the person's Esc in, now and then, even in a loop that never asks a model. */
   private async tick(): Promise<void> {
     this.o.signal?.throwIfAborted();
-    if (++this.ticks % 256 === 0) await new Promise((r) => setImmediate(r));
+    if (++this.ticks.n % 256 === 0) await new Promise((r) => setImmediate(r));
   }
 
   // ---------------------------------------------------------------- statements
@@ -296,7 +429,9 @@ export class RunbookRunner {
       case "foreach": {
         const list = await this.eval(s.list, frame);
         if (!Array.isArray(list)) this.fail(`foreach goes over a list, and this is ${kindOf(list)}`, s.list.span);
-        for (const item of list as Value[]) {
+        for (const [i, item] of (list as Value[]).entries()) {
+          const shown = show(item);
+          this.o.onEvent?.({ type: "loop", line: s.span.line, name: s.name, index: i + 1, total: (list as Value[]).length, item: shown.length > 60 ? shown.slice(0, 59) + "…" : shown });
           const inner = new Frame(frame);
           inner.define(s.name, { value: s.type ? this.fit(item, s.type, s.list.span) : item, ...(s.type && { type: s.type }) });
           const c = await this.exec(s.body, inner);
@@ -596,7 +731,37 @@ export class RunbookRunner {
       for (const a of e.args) args.push(await this.eval(a, frame));
       return this.call(f, args, e.span);
     }
+    // a function of an included runbook: its main is named after the file
+    const from = this.checked.imported.get(e.callee);
+    if (from) {
+      let c = this.children.get(from);
+      if (!c) this.children.set(from, (c = this.child(this.checked.uses.get(from)!)));
+      const args: Value[] = [];
+      for (const a of e.args) args.push(await this.eval(a, frame));
+      if (e.callee !== from) return c.invoke(e.callee, args, this.env, this.ws, e.span);
+      return this.another(c, args, e.span, e.callee);
+    }
     return this.builtin(e, frame);
+  }
+
+  /** Another runbook's main, called from a line of this one (as `name`): its start and end on screen, and its measures. */
+  private async another(c: RunbookRunner, args: Value[], at: Span, name = c.name): Promise<Value> {
+    const line = at.line;
+    this.line = line;
+    const before = this.totals.inferences;
+    const started = performance.now();
+    this.o.onEvent?.({ type: "call", phase: "start", line, name });
+    try {
+      const value = await c.invoke("main", args, this.env, this.ws, at);
+      this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started) });
+      return value;
+    } catch (e) {
+      if (!this.o.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started), error: (e as Error).message });
+      throw e;
+    } finally {
+      const n = this.totals.inferences - before;
+      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), answer: `${n} inference${n === 1 ? "" : "s"}` });
+    }
   }
 
   /** Calls a function of the runbook: its own frame, over the declarations outside the functions. */
@@ -644,10 +809,24 @@ export class RunbookRunner {
   }
 
   private async ask(e: Ask, frame: Frame): Promise<Value> {
-    const token = this.checked.tokens.get(e)!;
+    let token = this.checked.tokens.get(e)!;
     const line = e.span.line;
     this.line = line;
     const { text: question, vars } = await this.cite(e.parts, frame);
+    // from list: the options are its items, in an order drawn from the run's seed (the order of a list sways a
+    // choice with no right answer: the lab saw a model choose by position)
+    let items: Value[] = [];
+    if (e.from) {
+      const list = await this.eval(e.from, frame);
+      if (!Array.isArray(list) || !list.length) return this.fail(`from takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list)}`, e.from.span);
+      const draw = draws(this.seed, ++this.shuffles.n);
+      items = [...(list as Value[])];
+      for (let i = items.length - 1; i > 0; i--) {
+        const j = Math.floor(draw() * (i + 1));
+        [items[i], items[j]] = [items[j]!, items[i]!];
+      }
+      token = { kind: "choice", options: items.map(show) };
+    }
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
     const cited = vars[0]?.[0];
     const examples = e.examples.map((x): [string, string] => [cited ? question.split(`$${cited}`).join(`"${x.input}"`) : x.input, x.answer]);
@@ -665,8 +844,19 @@ export class RunbookRunner {
     this.totals.outputTokens += d.outputTokens;
     this.totals.costUsd += d.costUsd;
     let value = d.value;
+    // a choice gives the item itself (a struct, a path), not its text
+    if (token.kind === "choice" && typeof value === "string") value = items[token.options!.indexOf(value)] ?? value;
     const fallback = value === undefined && e.orElse !== undefined;
     if (fallback) value = await this.eval(e.orElse!, frame);
+    this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
+      ms: d.ms,
+      inputTokens: d.inputTokens,
+      outputTokens: d.outputTokens,
+      costUsd: d.costUsd,
+      answer: value === undefined ? "✕" : token.kind === "text" ? "text" : token.kind === "json" ? (Array.isArray(value) ? `${value.length} items` : "1 object") : typeof value === "boolean" ? (value ? "yes" : "no") : show(value as Value),
+      retried: d.retried,
+      default: fallback,
+    });
     const why = d.error ?? (d.value === undefined ? `not in the format asked: ${JSON.stringify(d.raw.slice(0, 200))}` : undefined);
     const scalar = typeof value === "boolean" || typeof value === "number" || typeof value === "string";
     this.sink(line).record({
@@ -675,6 +865,7 @@ export class RunbookRunner {
       model: d.model,
       ms: d.ms,
       ...(scalar && token.kind !== "text" && { value: value as boolean | number | string }),
+      ...(token.kind === "choice" && value !== undefined && !scalar && { value: show(value as Value) }),
       ...(token.kind === "text" && typeof value === "string" && { chars: value.length }),
       ...(token.kind === "json" && value !== undefined && value !== null && { items: Array.isArray(value) ? value.length : 1 }),
       retried: d.retried,
@@ -784,9 +975,11 @@ export class RunbookRunner {
       const why = (err as Error).message;
       this.sink(line).record({ type: "task", model, ms, steps: 0, error: why, content: message });
       this.o.onEvent?.({ type: "task", phase: "end", line, text, model, ms, steps: 0, error: why });
+      this.measure(line, "task", text, { ms, answer: "✕" });
       return this.fail(`${model}: ${why}`, e.span);
     }
     const ms = Math.round(performance.now() - started);
+    this.measure(line, "task", text, { ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, answer: changed.size ? "changed files" : "no change" });
     this.totals.inferences += r.steps;
     this.totals.inputTokens += r.inputTokens ?? 0;
     this.totals.outputTokens += r.outputTokens ?? 0;
@@ -904,6 +1097,16 @@ export class RunbookRunner {
       }
       case "stack":
         return this.stack(text(0, "name"), at);
+      case "runbooks": {
+        // with a pattern, the runbooks it matches; without, the ones there are to run by name
+        if (args[0] === undefined) return listRunbooks(this.home).map((r) => relative(this.ws.root, r.path).startsWith("..") ? r.path : relative(this.ws.root, r.path));
+        const pattern = text(0, "pattern");
+        const r = await this.ws.files(pattern);
+        this.tool("Glob", `Glob(${pattern})`, r.result, ms(), at);
+        return r.paths!.filter((p) => p.endsWith(".runbook"));
+      }
+      case "run":
+        return this.runFile(text(0, "path"), args.slice(1), at);
       case "now": {
         const d = new Date();
         const p = (n: number) => String(n).padStart(2, "0");
@@ -911,6 +1114,34 @@ export class RunbookRunner {
       }
     }
     return this.fail(`${e.callee}() is not one of Kli's functions`, at);
+  }
+
+  /**
+   * run(path, args…): a runbook decided as it runs (a model may have chosen it). It is read with the folder's
+   * permission, checked as kli run checks one, and its main gets the arguments in order; its problems stop this line.
+   */
+  private async runFile(path: string, args: Value[], at: Span): Promise<Value> {
+    let c = this.children.get(`run:${path}`);
+    if (!c) {
+      if (!path.endsWith(".runbook")) return this.fail(`run() takes a runbook, a file that ends in .runbook: ${path}`, at);
+      const r = await this.ws.readText(path);
+      this.tool("Read", `Read(${path})`, r.result, 0, at);
+      const file = resolve(this.ws.root, path);
+      let checked: Checked;
+      try {
+        checked = checkRunbook(parseRunbook(r.text!, file), this.o.check?.resolve, this.o.check?.options);
+      } catch (e) {
+        if (e instanceof RunbookError) return this.fail(`${path}${e.at ? `:${e.at.line}` : ""}: ${e.message}`, at);
+        throw e;
+      }
+      const problem = checked.errors[0];
+      if (problem) return this.fail(`${path}${problem.at ? `:${problem.at.line}` : ""}: ${problem.message}${checked.errors.length > 1 ? ` (and ${checked.errors.length - 1} more: kli run --dry ${path})` : ""}`, at);
+      if (!checked.main) return this.fail(`${path} has no main()`, at);
+      this.children.set(`run:${path}`, (c = this.child(checked)));
+    }
+    const main = c.checked.main!;
+    if (args.length > main.params.length) return this.fail(`${c.name}'s main() takes ${main.params.length} argument${main.params.length === 1 ? "" : "s"}, not ${args.length}`, at);
+    return this.another(c, args, at);
   }
 
   private async bash(command: string, at: Span): Promise<Value> {
@@ -968,4 +1199,16 @@ function arithmetic(op: "+" | "-" | "*" | "/" | "%", a: Value, b: Value, at: Spa
   if (typeof a !== "number" || typeof b !== "number") throw new RunbookError(`${op} works on numbers${op === "+" ? ", texts or two lists" : ""}, not ${kindOf(a)} and ${kindOf(b)}`, at);
   if ((op === "/" || op === "%") && b === 0) throw new RunbookError("division by zero", at);
   return op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+}
+
+/**
+ * How a runbook is checked where Kli runs: the models as the config names them, the skills from `dir` up, the stacks
+ * with one answer. What kli run, /runbook and run() use.
+ */
+export function runbookChecks(config: Config, router: Router, dir: string): { resolve: (ref: string) => string; options: CheckOptions } {
+  const folders = skillFolders(dir);
+  return {
+    resolve: (ref) => router.target(ref).ref,
+    options: { skill: (name) => findSkill(name, folders), stack: (name) => void markerStack(config, name) },
+  };
 }

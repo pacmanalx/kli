@@ -1,4 +1,6 @@
-import { RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve as resolvePath } from "node:path";
+import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
 import { skillBody, skillSection, type SkillFile } from "./skills.ts";
 
@@ -14,7 +16,11 @@ export type Token =
   | { kind: "option"; labels: string[] }
   | { kind: "int" | "num"; min?: number; max?: number }
   | { kind: "text" }
-  | { kind: "json"; shape: Shape };
+  | { kind: "json"; shape: Shape }
+  /** `from list`: one of the list's items, known only as it runs (the options are given then). */
+  | { kind: "choice"; options?: string[] };
+
+type CallExpr = Extract<Expr, { kind: "call" }>;
 
 /** What checking can know of a value. */
 type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "struct" | "shell" | "any" | "void";
@@ -24,10 +30,12 @@ type Want = { type: SType; of?: SType; min?: number; max?: number; ref?: TypeRef
 
 /** A point where the runbook asks a model: what --dry lists. */
 export interface Point {
-  /** A question (?{ }) or a task (!{ }). */
-  marker: Ask | Task;
+  /** A question (?{ }), a task (!{ }), or a call to an included runbook. */
+  marker: Ask | Task | CallExpr;
   /** What a question asks for; a task gives its last message. */
   token?: Token;
+  /** A call to an included runbook: its file and how many points it has. */
+  runbook?: { file: string; points: number };
   /** "env.decide", "env.model", or the model variable of a ?name{ } or !name{ }. */
   who: string;
   /** How often it runs: "once", "per idioma · if L7 is yes". */
@@ -56,13 +64,30 @@ export interface Checked {
   calls: Set<string>;
   /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
   models: { model?: string; decide?: string; vars: Record<string, string> };
+  /** The runbooks it includes, by the function their main becomes. */
+  uses: Map<string, Checked>;
+  /** The functions that come from an included runbook: their name → the include's (its main's function). */
+  imported: Map<string, string>;
 }
+
+/** Another runbook's file and text, read by its path as written and the file that names it. */
+export type RunbookLoader = (path: string, from: string) => { file: string; source: string } | undefined;
+
+/** Reads an included runbook from the disk, next to the file that includes it. */
+export const diskRunbook: RunbookLoader = (path, from) => {
+  const file = resolvePath(dirname(from), path);
+  return existsSync(file) ? { file, source: readFileSync(file, "utf8") } : undefined;
+};
 
 export interface CheckOptions {
   /** The SKILL.md of a name, where the runbook looks (skills.ts); without it, #include is not checked. */
   skill?: (name: string) => SkillFile | undefined;
   /** Throws when the config has no such stack, or one that a marker cannot take; without it, stack() is not checked. */
   stack?: (name: string) => void;
+  /** Reads an included runbook (default: from the disk, next to the file). */
+  runbook?: RunbookLoader;
+  /** The files being checked, from the first one: an include of one of them is a cycle. */
+  chain?: string[];
 }
 
 /** A stack as a model's value: "stack:revisao". */
@@ -84,6 +109,8 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   sleep: { min: 1, max: 1, returns: "void" },
   now: { min: 0, max: 0, returns: "text" },
   stack: { min: 1, max: 1, returns: "model" },
+  run: { min: 1, max: 20, returns: "any" },
+  runbooks: { min: 0, max: 1, returns: "list", of: "text" },
 };
 
 /** env's fields and their types. */
@@ -134,6 +161,10 @@ class Checker {
   private readonly functions = new Map<string, Func>();
   private readonly structs = new Map<string, StructDecl>();
   private readonly skills: Skill[] = [];
+  private readonly uses = new Map<string, Checked>();
+  private readonly imported = new Map<string, string>();
+  /** Where a problem of an included runbook goes in the list: at its #include. */
+  private readonly order = new Map<RunbookError, number>();
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
   private readonly context: string[] = [];
   private loops = 0;
@@ -156,13 +187,16 @@ class Checker {
       if (this.structs.has(s.name)) this.err(`struct ${s.name} is declared twice`, s.span);
       else this.structs.set(s.name, s);
     }
+    this.runbooks();
     for (const s of this.structs.values())
       for (const f of s.fields) {
+        if (!this.known(f.type)) continue;
         if (f.type.name === "void" || f.type.name === "model") this.err(`a struct's field is a value: ${f.type.name} cannot be one`, f.type.span);
         else if (!shapeOf(f.type, this.structs, new Set([s.name]))) this.err(`struct ${s.name} contains itself (through ${f.name}): a JSON value has an end`, f.span);
       }
     for (const f of this.program.functions) {
       if (BUILTINS[f.name]) this.err(`${f.name} is one of Kli's functions: give yours another name`, f.span);
+      else if (this.imported.has(f.name)) this.err(`${f.name}() comes from the runbook ${this.imported.get(f.name)} includes: give yours another name`, f.span);
       else if (this.functions.has(f.name)) this.err(`${f.name}() is declared twice`, f.span);
       else this.functions.set(f.name, f);
     }
@@ -187,18 +221,80 @@ class Checker {
         if (named) this.models[field] = named;
       }
     }
-    for (const f of this.functions.values()) this.function(f, globals);
+    for (const f of this.program.functions) if (this.functions.get(f.name) === f) this.function(f, globals);
     return {
       program: this.program,
       main,
-      errors: this.errors.sort((a, b) => a.at!.start - b.at!.start),
+      errors: this.errors.sort((a, b) => (this.order.get(a) ?? a.at!.start) - (this.order.get(b) ?? b.at!.start)),
       points: this.points,
       tokens: this.tokens,
       structs: this.structs,
       skills: this.skills,
       calls: this.calls,
       models: this.models,
+      uses: this.uses,
+      imported: this.imported,
     };
+  }
+
+  /**
+   * The runbooks of `#include "x.runbook"`: each one read, checked on its own (its problems said in its file), and
+   * its functions given to this one: its main as the function named after the file, the others by their names. A
+   * runbook that includes itself, or one that includes it back, is a cycle.
+   */
+  private runbooks(): void {
+    const load = this.options.runbook ?? diskRunbook;
+    const chain = this.options.chain ?? [this.program.file];
+    for (const u of this.program.uses) {
+      if (BUILTINS[u.name]) {
+        this.err(`#include "${u.path}" would be ${u.name}(), one of Kli's functions: rename the file`, u.span);
+        continue;
+      }
+      if (this.uses.has(u.name)) {
+        this.err(`#include "${u.path}": a runbook that is ${u.name}() is included already`, u.span);
+        continue;
+      }
+      const found = load(u.path, this.program.file);
+      if (!found) {
+        this.err(`runbook ${u.path} not found next to ${this.program.file.split("/").pop()}`, u.span);
+        continue;
+      }
+      if (chain.includes(found.file)) {
+        this.err(`#include cycle: ${[...chain.slice(chain.indexOf(found.file)), found.file].map((f) => f.split("/").pop()).join(" → ")}`, u.span);
+        continue;
+      }
+      const theirs = (e: RunbookError) => {
+        const x = e.where ? e : new RunbookError(e.message, e.at, { file: found.file, source: found.source });
+        this.order.set(x, u.span.start);
+        this.errors.push(x);
+      };
+      let child: Checked;
+      try {
+        child = checkRunbook(parseRunbook(found.source, found.file), this.resolve, { ...this.options, chain: [...chain, found.file] });
+      } catch (e) {
+        if (!(e instanceof RunbookError)) throw e;
+        theirs(e);
+        continue;
+      }
+      child.errors.forEach(theirs);
+      if (!child.main) continue;
+      this.uses.set(u.name, child);
+      this.functions.set(u.name, { ...child.main, name: u.name });
+      this.imported.set(u.name, u.name);
+      for (const f of child.program.functions) {
+        if (f.name === "main") continue;
+        if (this.imported.has(f.name)) this.err(`${f.name}() comes from two included runbooks`, u.span);
+        else {
+          this.functions.set(f.name, f);
+          this.imported.set(f.name, u.name);
+        }
+      }
+      for (const [name, s] of child.structs) {
+        const mine = this.structs.get(name);
+        if (mine && mine !== s) this.err(`struct ${name} is declared here and in ${u.path}`, u.span);
+        else this.structs.set(name, s);
+      }
+    }
   }
 
   /** A model written in the text, as the config names it: "location/provider/model", or stack("name"). */
@@ -240,6 +336,14 @@ class Checker {
     }
   }
 
+  /** A struct type that is not declared here nor in an included runbook is said at its place; false then. */
+  private known(t: TypeRef): boolean {
+    if (t.of) return this.known(t.of);
+    if (t.name !== "struct" || this.structs.has(t.struct!)) return true;
+    this.err(`${t.struct} is not a type: declare struct ${t.struct} { … };, or include the runbook that declares it`, t.span);
+    return false;
+  }
+
   /** A text without values in it ("…"), or undefined. */
   private literal(e: Expr): string | undefined {
     return e.kind === "text" && e.parts.every((p) => typeof p === "string") ? (e.parts as string[]).join("") : undefined;
@@ -258,7 +362,9 @@ class Checker {
   private function(f: Func, globals: Scope): void {
     this.func = f;
     const scope = new Scope(globals);
+    this.known(f.returns);
     for (const p of f.params) {
+      this.known(p.type);
       if (scope.has(p.name)) this.err(`${p.name} is a parameter twice`, p.span);
       if (p.default) this.expr(p.default, scope, wantOf(p.type));
       scope.set(p.name, typeOf(p.type));
@@ -282,6 +388,7 @@ class Checker {
     switch (s.kind) {
       case "var": {
         if (s.type.name === "void") this.err("a variable cannot be void", s.type.span);
+        this.known(s.type);
         if (scope.has(s.name)) this.err(`${s.name} is already declared here`, s.span);
         if (s.init) this.expr(s.init, scope, wantOf(s.type));
         scope.set(s.name, typeOf(s.type));
@@ -331,6 +438,7 @@ class Checker {
         const list = this.expr(s.list, scope);
         if (list.type !== "list" && list.type !== "any") this.err(`foreach goes over a list: ${this.shown(s.list)} is ${list.type}`, s.list.span);
         const inner = new Scope(scope);
+        if (s.type) this.known(s.type);
         inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) });
         this.loop(`per ${s.name}`, () => this.stmt(s.body, inner));
         return;
@@ -499,7 +607,7 @@ class Checker {
       this.calls.add(e.callee);
       if (e.args.length < b.min || e.args.length > b.max)
         this.err(`${e.callee}() takes ${b.min === b.max ? b.min : `${b.min} to ${b.max}`} argument${b.max === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
-      e.args.forEach((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : { type: "text" }));
+      e.args.forEach((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : e.callee === "run" && i > 0 ? undefined : { type: "text" }));
       if (e.callee === "stack" && e.args[0] && this.options.stack) {
         const name = this.literal(e.args[0]);
         if (name !== undefined)
@@ -521,6 +629,9 @@ class Checker {
     if (e.args.length < required || e.args.length > f.params.length)
       this.err(`${f.name}() takes ${required === f.params.length ? required : `${required} to ${f.params.length}`} argument${f.params.length === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
     e.args.forEach((a, i) => this.expr(a, scope, f.params[i] ? wantOf(f.params[i]!.type) : undefined));
+    // a call to an included runbook is a point of --dry, with the points it has
+    const child = this.uses.get(e.callee);
+    if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: child.points.length } });
     return typeOf(f.returns);
   }
 
@@ -547,6 +658,7 @@ class Checker {
 
   private ask(e: Ask, scope: Scope, want?: Want): Var {
     for (const p of e.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
+    if (e.from) return this.choice(e, scope);
     let token: Token;
     if (!want || want.type === "text" || want.type === "any") token = { kind: "text" };
     else if (want.type === "option") token = { kind: "option", labels: want.labels };
@@ -570,6 +682,21 @@ class Checker {
     this.points.push({ marker: e, token, who, where: this.context.join(" · ") || "once" });
     if (token.kind === "json") return want && "ref" in want && want.ref ? typeOf(want.ref) : { type: "list", of: "text" };
     return { type: token.kind === "option" || token.kind === "text" ? "text" : token.kind };
+  }
+
+  /**
+   * `?{ … } from list`: env.decide chooses one of the list's items, known only as it runs (files, runbooks); the value
+   * is the item itself.
+   */
+  private choice(e: Ask, scope: Scope): Var {
+    const list = this.expr(e.from!, scope);
+    if (list.type !== "list" && list.type !== "any") this.err(`from takes a list to choose from: ${this.shown(e.from!)} is ${list.type}`, e.from!.span);
+    const token: Token = { kind: "choice" };
+    const who = (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
+    if (e.orElse) this.expr(e.orElse, scope);
+    this.tokens.set(e, token);
+    this.points.push({ marker: e, token, who, where: this.context.join(" · ") || "once" });
+    return { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) };
   }
 
   /** A task: the values it cites, who does it; it gives the model's last message, a text. */

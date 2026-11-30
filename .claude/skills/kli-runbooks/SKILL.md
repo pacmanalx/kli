@@ -20,6 +20,8 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Executar: escopos, laços, `env`, as funções do Kli, as tarefas, a stack num marcador, o rastro | `src/core/runbook/run.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
+| `/runbook` na tela cheia (lista, árvore, Esc, Ctrl+B, `/jobs`) | `src/cli/tui.ts` (`runbookCommand`, `runRunbook`) e o desenho em `runbook-view.ts` (`RunbookView`, `runbookRows`) |
+| Os runbooks que se rodam pelo nome (`runbooks/`, `~/.kli/runbooks/`) | `listRunbooks` (`run.ts`) |
 | Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`; o `examples/*.runbook` passa no `test/examples.test.ts` |
 
 Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcleo não importa nada de `src/cli`.
@@ -41,8 +43,12 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`#include <skill>`, `<skill#seção>` e `<skill#seção> for decisions`** no topo. Um comentário depois da diretiva é
   comentário (o léxico corta a diretiva no `//`). O `for decisions` exige uma seção (seção 3).
 - **`!{ … }` e `!nome{ … }`** são uma expressão que dá um texto; não têm `ex:` nem `??`.
-- **O que vem depois** (`#include "x.runbook"`, `from`, `superpose`, `thread`) é recusado **pelo nome**, com a fatia
-  em que entra (`LATER` no `parser.ts`), e não como erro de sintaxe.
+- **`#include "x.runbook"`** (`Program.uses`): o `main` dele vira a função com o nome do arquivo (`-` e `.` viram
+  `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
+  conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
+- **`?{ … } from lista`** depois do marcador (antes do `??`).
+- **O que vem depois** (`superpose`, `collapse`, `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER`
+  no `parser.ts`), e não como erro de sintaxe.
 
 ## 3. O marcador `?{ }`
 
@@ -106,6 +112,17 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   prompt de sistema é o da configuração mais as skills, e a sessão põe a pasta e o `AGENTS.md`/`CLAUDE.md`. Sem teto de
   passos nem de tempo (decisão de 03/11). Um CLI como agente segue a própria regra de modo (no normal, age sozinho, como
   no `kli -p`). Uma tarefa não vai para uma stack: a stack trabalha em cópias, e aplicar o que ela mudou pede alguém.
+- **Um runbook incluído ou rodado por `run()`** é um `RunbookRunner` filho (`child`, `invoke`), com a semente, os
+  totais, as medidas e o contador do Esc do pai. Ele **começa do `env` de quem chama** (uma cópia: o que ele muda
+  fica com ele), roda no `Workspace` de quem chama e o `env.mode` dele só restringe o de quem chamou (o modo volta no
+  fim da chamada). Um problema dele vira `RunbookError` com `where` (o arquivo e o texto dele), e a tela mostra a
+  linha de lá. O `check` confere o incluído por inteiro (`chain` acha ciclos), e o `run()` confere na hora, com as
+  mesmas opções do `kli run` (`runbookChecks`).
+- **`from lista`** (`choice`): as opções vão uma por linha, como escritas (o formato pede "exactly as written"), numa
+  ordem embaralhada por `draws(semente, n)`: o lab viu um modelo escolher pela posição. O leitor aceita a exata ou a
+  única citada; o valor é o próprio item. O corte de tokens cresce com a opção mais longa (um caminho não cabe em 32).
+- **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
+  com `env.mode = plan` deixaria a tela em plan.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -121,16 +138,24 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   com `think`, vai `think: "cot" | "own"`.
 - **`task`** por tarefa: o modelo, o tempo, os passos, os arquivos que mudou (`changed`, dos Write e Edit que deram
   certo), o tamanho da última mensagem e, no `content`, a mensagem que o modelo recebeu.
+- **Medidas por linha** (`LineMeasure`, `measure`): cada linha que perguntou, fez uma tarefa ou chamou um runbook,
+  com execuções, tempo, tokens, custo, as respostas e quantas vezes cada uma (sim ou não como `yes`/`no`; texto e
+  JSON pelo tipo), os pedidos de novo e os `??`. Vão no `RunbookResult.lines` e no evento `runbook` do fim (`lines`);
+  a tela as mostra (`measuresRows`) no `kli run`, no `/runbook` e no `kli sessions`.
 - **`print`**, e os `prompt`, `request`, `response` e `tool` (também os da tarefa e os da stack de um marcador) com as
-  marcas `runbook` e `line`. O `Trace.tagged()` devolve um rastro que se marca de novo, e é ele que a stack recebe.
+  marcas `runbook` e `line`; um runbook incluído marca com o nome dele e as linhas dele.
+- **Eventos da tela** (`RunbookEvent`): `loop` (a volta de um `foreach`, para a árvore do `/runbook`; o `kli run` não
+  imprime) e `call` (outro runbook começou ou acabou); o de um runbook filho leva `runbook`, e a linha sai como
+  `achar-codigo:L7`. O `Trace.tagged()` devolve um rastro que se marca de novo, e é ele que a stack recebe.
 - **Evento novo** entra no `TraceEvent` e no `describeEvent` do `kli sessions` (o typecheck cobra).
 
 ## 6. Fatias
 
-A primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0) e a segunda (tarefas `!{ }`, skills, JSON, `think` e a stack como
-`model`; Kli 0.5.0) estão feitas. As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15):
-`#include` de runbooks, `/runbook` na tela e medidas por linha (#5); linha livre (#6); incerteza e sementes (#7); motor
-combinatório (#8); replay, `parallel foreach` e voto (#9). A interface vem atrás de cada uma (#10 a #14).
+Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!{ }`, skills, JSON, `think` e a
+stack como `model`; Kli 0.5.0) e a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
+medidas por linha; Kli 0.6.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): linha
+livre (#6); incerteza e sementes (#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay,
+`parallel foreach` e voto (#9). A interface vem atrás de cada uma (#10 a #14).
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.

@@ -168,9 +168,11 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # o andam
 Um `!{ … }` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a
 última mensagem dele é o valor. Uma `list<T>` ou um `struct` pede JSON dessa forma; `#include <skill>` põe uma skill à
 força nas tarefas e no que o modelo escreve; `?{ … } think` pede algumas linhas de raciocínio antes; e uma stack pode
-responder um marcador (`model banca = stack("revisao");`). O `examples/docs-em-dia.runbook` confere se as docs ainda
-dizem o que o código faz e corrige os detalhes. A composição, o `/runbook` na tela e o resto vêm fatia a fatia
-([#15](https://github.com/pacmanalx/kli/issues/15)).
+responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
+"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?{ … } from runbooks("ops/*.runbook"))`). O
+`examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
+`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
+resto vem fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuração
 

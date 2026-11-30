@@ -199,3 +199,39 @@ test("stack(): a model that is a stack, checked by the config", () => {
   expect(c.models.vars).toEqual({ banca: "stack:banca", outra: "stack:nada" });
   expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual(["2: the config has no stack nada"]);
 });
+
+test("#include \"x.runbook\": its functions are checked like ours; a missing file, a cycle and a problem inside it are said, each in its file", () => {
+  const files: Record<string, string> = {
+    "a.runbook": '#include "b.runbook"\ntext main(text x) { return b(x); }',
+    "b.runbook": '#include "a.runbook"\ntext main(text y) { return y; }',
+    "ok.runbook": 'struct R { text t; };\nR main(text s, int n = 1) { return ?{ resuma $s }; }\nint dobro(int n) { return n * 2; }',
+    "ruim.runbook": "text main() {\n  return nada;\n}",
+  };
+  const runbook = (path: string) => (files[path] !== undefined ? { file: path, source: files[path]! } : undefined);
+  const c = checkRunbook(
+    parseRunbook(`#include "ok.runbook"\n#include "falta.runbook"\n#include "ruim.runbook"\n#include "a.runbook"\ntext main() {\n  R r = ok("x");\n  ok();\n  int d = dobro(2);\n  return r.t;\n}`, "main.runbook"),
+    undefined,
+    { runbook },
+  );
+  expect(c.errors.map((e) => `${e.where?.file ?? "main.runbook"}:${e.at!.line}: ${e.message}`)).toEqual([
+    "main.runbook:2: runbook falta.runbook not found next to main.runbook",
+    "ruim.runbook:2: nada is not declared",
+    "b.runbook:1: #include cycle: a.runbook → b.runbook → a.runbook",
+    "main.runbook:7: ok() takes 1 to 2 arguments, not 0",
+  ]);
+  // a call to an included runbook is a point of --dry, with how many points it has
+  expect(c.points.filter((p) => p.runbook).map((p) => [p.marker.span.line, p.runbook])).toEqual([
+    [6, { file: "ok.runbook", points: 1 }],
+    [7, { file: "ok.runbook", points: 1 }],
+  ]);
+  expect([...c.imported]).toEqual([["ok", "ok"], ["dobro", "ok"], ["ruim", "ruim"], ["a", "a"]]);
+});
+
+test("from list: env.decide chooses one of the items; the value has the item's type; a value that is not a list is said", () => {
+  const c = check(`struct P { text n; };\ntext main() {\n  list<P> ps = [];\n  P p = ?{ qual? } from ps;\n  text t = ?{ qual? } from "abc";\n  return p.n;\n}`);
+  expect(c.points.map((p) => [p.marker.span.line, p.token, p.who])).toEqual([
+    [4, { kind: "choice" }, "env.decide"],
+    [5, { kind: "choice" }, "env.decide"],
+  ]);
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual(['5: from takes a list to choose from: "abc" is text']);
+});

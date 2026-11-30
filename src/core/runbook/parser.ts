@@ -18,6 +18,8 @@ export class RunbookError extends Error {
   constructor(
     message: string,
     readonly at?: Span,
+    /** Another runbook's file and text, when the problem is in one it includes or runs. */
+    readonly where?: { file: string; source: string },
   ) {
     super(message);
   }
@@ -74,6 +76,8 @@ export interface Ask {
   parts: QuestionPart[];
   examples: Example[];
   think?: boolean;
+  /** `from list`: the answer is one of the list's items, known only as it runs (files, runbooks). */
+  from?: Expr;
   orElse?: Expr;
   span: Span;
 }
@@ -103,6 +107,20 @@ export interface Include {
   section?: string;
   decisions: boolean;
   span: Span;
+}
+
+/** `#include "achar-codigo.runbook"`: another runbook, whose main becomes a function named after the file (achar_codigo). */
+export interface Uses {
+  /** As written, relative to the file that includes it. */
+  path: string;
+  /** The function its main becomes. */
+  name: string;
+  span: Span;
+}
+
+/** The function a runbook's main becomes when another includes it: its file's name, with - and . as _. */
+export function runbookFunction(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.runbook$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
 }
 
 export type Stmt =
@@ -147,6 +165,8 @@ export interface Program {
   file: string;
   source: string;
   includes: Include[];
+  /** The runbooks it includes. */
+  uses: Uses[];
   structs: StructDecl[];
   functions: Func[];
   /** Declarations outside the functions (`model forte = "…";`), run before main. */
@@ -307,7 +327,6 @@ const LATER: Record<string, string> = {
   superpose: "superpose and collapse come with uncertainty (kli#7)",
   collapse: "superpose and collapse come with uncertainty (kli#7)",
   thread: "a thread between markers is still an open decision",
-  from: "?{ … } from a list comes with uncertainty and the shuffled options (kli#7)",
 };
 
 /** Reads a runbook. `file` is only for the messages. */
@@ -318,11 +337,13 @@ export function parseRunbook(source: string, file = "runbook"): Program {
   const code = tokens.filter((t) => t.kind !== "space" && t.kind !== "comment");
   const structs = new Set(code.flatMap((t, k) => (t.kind === "name" && t.text === "struct" && code[k + 1]?.kind === "name" ? [code[k + 1]!.text] : [])));
   const p = new Parser(source, tokens, lines, structs);
-  const program: Program = { file, source, includes: [], structs: [], functions: [], globals: [], tokens };
+  const program: Program = { file, source, includes: [], uses: [], structs: [], functions: [], globals: [], tokens };
   while (!p.done()) {
     const t = p.peek();
     if (t.kind === "directive") {
-      program.includes.push(p.include(t));
+      const inc = p.include(t);
+      if ("path" in inc) program.uses.push(inc);
+      else program.includes.push(inc);
       continue;
     }
     if (p.eat("struct")) {
@@ -330,7 +351,7 @@ export function parseRunbook(source: string, file = "runbook"): Program {
       continue;
     }
     if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
-    if (!p.isType(t)) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
+    if (!p.declares()) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
     const type = p.type();
     const name = p.name("a name");
     if (p.at("(")) program.functions.push(p.func(type, name));
@@ -355,18 +376,38 @@ class Parser {
     this.tokens = all.filter((t) => t.kind !== "space" && t.kind !== "comment");
   }
 
-  /** A type's name: one of the language's, or a struct's. */
+  /** A type's name: one of the language's, or a struct's (of this file, or of a runbook it includes: the check says). */
   isType(t: Token): boolean {
-    return t.kind === "name" && (TYPES.has(t.text) || this.structs.has(t.text));
+    return t.kind === "name" && (TYPES.has(t.text) || this.structs.has(t.text) || !KEYWORDS.has(t.text));
   }
 
-  /** `#include <skill>`, `#include <skill#section>`, with `for decisions` after it. */
-  include(t: Token): Include {
+  /**
+   * What comes is a declaration: a type of the language, or, as in C, two names in a row (`Divergencia d`, a struct
+   * this file declares or one from a runbook it includes).
+   */
+  declares(): boolean {
+    const t = this.peek();
+    if (t.kind !== "name") return false;
+    if (TYPES.has(t.text)) return true;
+    const next = this.peek(1);
+    return !KEYWORDS.has(t.text) && next.kind === "name" && !KEYWORDS.has(next.text) && next.text !== "in";
+  }
+
+  /** `#include <skill>`, `#include <skill#section>`, with `for decisions` after it; `#include "x.runbook"`. */
+  include(t: Token): Include | Uses {
     this.i++;
     const span = this.lines.span(t.start, t.end);
     const text = t.text.trim();
     if (!/^#include\b/.test(text)) this.fail(`unknown directive ${text.split(/\s/)[0]}: the one there is is #include`, t);
-    if (/^#include\s*"/.test(text)) this.fail('#include "x.runbook" (another runbook as a function) comes with composition (kli#5)', t);
+    if (/^#include\s*"/.test(text)) {
+      const m = /^#include\s*"([^"]+)"$/.exec(text);
+      if (!m) this.fail('#include of a runbook: #include "name.runbook", with the path in quotes', t);
+      const path = m![1]!;
+      if (!path.endsWith(".runbook")) this.fail(`#include "${path}": a runbook's file ends in .runbook (a skill goes in <>: #include <name>)`, t);
+      const name = runbookFunction(path);
+      if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) || KEYWORDS.has(name)) this.fail(`#include "${path}" would be the function ${name}(), which is not a name: rename the file`, t);
+      return { path, name, span };
+    }
     const m = /^#include\s*<\s*([\p{L}\p{N}_.-]+)\s*(?:#\s*([^>]*?)\s*)?>\s*(for\s+decisions)?$/u.exec(text);
     if (!m) this.fail("#include takes a skill: #include <name>, #include <name#section>, #include <name#section> for decisions", t);
     const [, name, section, decisions] = m!;
@@ -445,7 +486,7 @@ class Parser {
     const t = this.peek();
     if (!this.isType(t)) this.fail("expected a type (bool, int, num, text, list, model, or a struct)", t);
     this.i++;
-    if (this.structs.has(t.text)) return { name: "struct", struct: t.text, span: this.spanFrom(t.start) };
+    if (!TYPES.has(t.text)) return { name: "struct", struct: t.text, span: this.spanFrom(t.start) };
     const name = t.text as BaseType;
     const ref: TypeRef = { name, span: this.spanFrom(t.start) };
     if ((name === "int" || name === "num") && this.at("(")) {
@@ -542,7 +583,7 @@ class Parser {
     }
     if (this.eat("foreach")) {
       this.expect("(");
-      const type = this.isType(this.peek()) && this.peek(1).kind === "name" && this.peek(1).text !== "in" ? this.type() : undefined;
+      const type = this.declares() ? this.type() : undefined;
       const name = this.name("the name of each item (foreach (x in list))");
       this.expect("in");
       const list = this.expr();
@@ -624,7 +665,7 @@ class Parser {
   private simple(): Stmt {
     const t = this.peek();
     // a struct's name followed by a name declares (Divergencia d = …); alone, it is a value
-    if (this.isType(t) && (TYPES.has(t.text) || this.peek(1).kind === "name")) {
+    if (this.declares()) {
       const type = this.type();
       return this.declaration(type, this.name("a name for the variable"));
     }
@@ -871,7 +912,10 @@ class Parser {
       node.think = true;
       node.span = this.lines.span(t.start, this.tokens[this.i - 1]!.end);
     }
-    if (this.at("from")) this.fail(LATER.from!);
+    if (this.eat("from")) {
+      node.from = this.unary();
+      node.span = this.lines.span(t.start, node.from.span.end);
+    }
     if (this.eat("??")) {
       node.orElse = this.unary();
       node.span = this.lines.span(t.start, node.orElse.span.end);

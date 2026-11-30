@@ -1,0 +1,12 @@
+// achar-codigo.runbook: the code a text talks about. docs-em-dia.runbook includes it, and calls it as a function:
+// achar_codigo(conteudo, fonte). It also runs alone: kli run examples/achar-codigo.runbook sobre="the --dry flag"
+
+text main(text sobre, text fonte = "src") {
+    // env.model = "gpubox/llama.cpp/qwen2.5-7b";   // finding names in a text does not need the big model
+
+    list<text> termos = ?{ os nomes de função, comando, flag ou arquivo citados em $sobre, no máximo 8 };
+    text achado = "";
+    foreach (t in termos)
+        achado += join(grep(t, fonte, 5), "\n") + "\n";
+    return achado;
+}
