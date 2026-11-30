@@ -1,13 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
 import { askMessages, COT, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
-import { mainArguments, markerStack, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
+import { listRunbooks, mainArguments, markerStack, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { ProviderError, type Config } from "../src/core/types.ts";
@@ -32,6 +32,10 @@ interface Options {
   signal?: AbortSignal;
   /** The skills #include finds, by name. */
   skills?: Record<string, string>;
+  /** The runbooks #include "x.runbook" finds, by path. */
+  runbooks?: Record<string, string>;
+  /** Files put in the folder before it runs. */
+  files?: Record<string, string>;
 }
 
 async function run(source: string, answer: Answerer, o: Options = {}) {
@@ -47,19 +51,26 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
       return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2 } : { outputTokens: 2, ...a, inputTokens: 10 };
     },
   }));
-  const checked = checkRunbook(parseRunbook(source, "t.runbook"), (ref) => router.target(ref).ref, {
-    skill: (name) => (o.skills?.[name] !== undefined ? { path: `/skills/${name}/SKILL.md`, text: o.skills[name]! } : undefined),
-    stack: (name) => void markerStack(config, name),
-  });
+  const resolve = (ref: string) => router.target(ref).ref;
+  const options = {
+    skill: (name: string) => (o.skills?.[name] !== undefined ? { path: `/skills/${name}/SKILL.md`, text: o.skills[name]! } : undefined),
+    stack: (name: string) => void markerStack(config, name),
+    ...(o.runbooks && { runbook: (path: string) => (o.runbooks![path] !== undefined ? { file: path, source: o.runbooks![path]! } : undefined) }),
+  };
+  const checked = checkRunbook(parseRunbook(source, "t.runbook"), resolve, options);
   if (checked.errors.length) throw checked.errors[0];
   const folder = mkdtempSync(join(dir, "folder-"));
+  for (const [name, text] of Object.entries(o.files ?? {})) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
   const workspace = new Workspace(folder);
   workspace.mode = o.mode ?? "default";
   workspace.alone = "no one is asked in this test";
   if (o.ask) workspace.ask = o.ask;
   const trace = new Trace(join(dir, "sessions"), { user: "test", surface: "run" });
   const events: RunbookEvent[] = [];
-  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal });
+  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options } });
   const r = await runner.run(mainArguments(checked.main!, o.args ?? {}), o.args);
   return { r, events, calls, folder, trace: readTrace(join(dir, "sessions"), trace.id) };
 }
@@ -78,7 +89,8 @@ test("the hello world: Kli walks the list, the model only answers the markers, a
   expect(calls.map((c) => [c.model, c.request.maxTokens, c.request.temperature])).toEqual([
     ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0], ["big", undefined, 0], ["big", 32, 0],
   ]);
-  expect(events.filter((e) => e.type !== "decide")).toEqual([
+  expect(events.filter((e) => e.type === "loop").map((e) => e.type === "loop" && `${e.index}/${e.total} ${e.item}`)).toEqual(["1/4 português", "2/4 inglês", "3/4 hebraico", "4/4 klingon"]);
+  expect(events.filter((e) => e.type !== "decide" && e.type !== "loop")).toEqual([
     { type: "print", line: 17, text: "pulei klingon" },
     { type: "tool", line: 20, label: "Write(hello.txt)", ok: true, summary: "Wrote 3 lines to hello.txt" },
   ]);
@@ -430,4 +442,111 @@ text main() {
 test("grep() looks for the text as written, not a pattern: a term a model gave, with parentheses, is found", async () => {
   const { r } = await run(`list<text> main() { write("a.ts", "run(bash())\\nnada\\n"); return grep("bash()", "."); }`, () => "", { mode: "acceptEdits" });
   expect(r).toMatchObject({ ok: true, value: [expect.stringMatching(/a\.ts:1:run\(bash\(\)\)$/)] });
+});
+
+const acharCodigo = `// achar-codigo.runbook
+model pequeno = "laptop/o/small";
+text main(text sobre) {
+    env.model = "laptop/o/small";
+    env.mode = plan;
+    list<text> termos = ?{ os nomes citados em $sobre };
+    return join(termos, "+");
+}
+int dobro(int n) { return n * 2; }`;
+
+test("#include \"x.runbook\": its main is a function named after the file, with its own env for itself; its other functions come too", async () => {
+  const source = `#include "achar-codigo.runbook"
+text main() {
+    text a = achar_codigo("o kli run e o --dry");
+    bool depois = ?{ ok? };
+    return "\${a} \${dobro(21)} \${env.model} \${env.mode} \${depois}";
+}`;
+  const config: Partial<Config> = { locations: { laptop: { type: "machine", providers: { o: { type: "server", port: 1, model: "big" } } } } };
+  const { r, calls, events, trace } = await run(source, (model, last) => (last.includes("nomes citados") ? `["kli run", "--dry"] (${model})`.replace(/ \(.*/, "") : "yes"), {
+    runbooks: { "achar-codigo.runbook": acharCodigo },
+    mode: "acceptEdits",
+    config,
+  });
+  // the included one asked its own model, and its env.model and env.mode stayed with it
+  expect(r).toMatchObject({ ok: true, value: "kli run+--dry 42 laptop/o/big acceptEdits true" });
+  expect(calls.map((c) => c.model)).toEqual(["small", "big"]);
+  expect(events.filter((e) => e.type === "call" || e.runbook).map((e) => [e.type, e.runbook ?? null, e.line])).toEqual([
+    ["call", null, 3],
+    ["decide", "achar-codigo", 6],
+    ["call", null, 3],
+  ]);
+  // its decisions go to the trace with its name and its own lines; the call's line gets a measure of its own
+  expect(trace.find((e) => e.type === "decide")).toMatchObject({ runbook: "achar-codigo", line: 6, token: "json list<text>" });
+  const end = trace.find((e) => e.type === "runbook" && e.phase === "end");
+  expect(end?.type === "runbook" && end.lines?.map((l) => [l.runbook, l.line, l.kind, l.runs])).toEqual([
+    ["achar-codigo", 6, "list<text>", 1],
+    ["t", 3, "runbook", 1],
+    ["t", 4, "bool", 1],
+  ]);
+});
+
+test("a problem inside an included runbook stops at its line there, in its file", async () => {
+  const { r } = await run(`#include "quebra.runbook"\ntext main() { return quebra(); }`, () => "", { runbooks: { "quebra.runbook": "text main() {\n    int x = 1 / 0;\n    return \"\";\n}" } });
+  expect(r.error).toMatchObject({ message: "division by zero", at: { line: 2 }, where: { file: "quebra.runbook" } });
+});
+
+test("run(path, args): a runbook decided as it runs, read with the folder's permission and checked first; runbooks() lists them", async () => {
+  const files = {
+    "runbooks/saudar.runbook": 'text main(text quem = "x") { return "olá, $quem"; }',
+    "runbooks/quebrado.runbook": "text main() { return nada; }",
+    "ops/a.runbook": "text main() { return \"a\"; }",
+    "ops/b.runbook": "text main() { return \"b\"; }",
+    "ops/notas.txt": "",
+  };
+  const source = `text main() {
+    text um = run("runbooks/saudar.runbook", "Ana");
+    list<text> todos = runbooks();
+    list<text> ops = runbooks("ops/*");
+    text escolhido = ?{ qual resolve o pedido? } from ops;
+    return "\${um} | \${join(todos, ",")} | \${join(ops, ",")} | \${run(escolhido)}";
+}`;
+  const { r, calls } = await run(source, () => "acho que ops/b.runbook", { files });
+  expect(r).toMatchObject({ ok: true, value: "olá, Ana | runbooks/quebrado.runbook,runbooks/saudar.runbook | ops/a.runbook,ops/b.runbook | b" });
+  // the options, one per line as written, in an order drawn from the run's seed
+  const asked = calls[0]!.request.messages.at(-1)!.content;
+  expect(asked).toMatch(/<format>one of these, exactly as written, and nothing else:\nops\/[ab]\.runbook\nops\/[ab]\.runbook<\/format>$/);
+  const broken = await run('text main() { return run("runbooks/quebrado.runbook"); }', () => "", { files });
+  expect(broken.r.error?.message).toBe("runbooks/quebrado.runbook:1: nada is not declared");
+});
+
+test("from list: the item itself is the value (a struct too); an answer that names one option is read, one that names none is not", async () => {
+  const source = `struct P { text nome; int n; };
+text main() {
+    list<P> ps = json("[{\\"nome\\": \\"alfa\\", \\"n\\": 1}, {\\"nome\\": \\"beta\\", \\"n\\": 2}]");
+    list<text> nomes = ["alfa", "beta"];
+    text n = ?{ qual? } from nomes;
+    text m = ?{ e agora? } from nomes ?? "nenhum";
+    return n + " " + m;
+}`;
+  const { r } = await run(source, (_, last, request) => (request.messages.some((m) => m.content.includes("agora")) ? "gama" : "**beta**"));
+  expect(r).toMatchObject({ ok: true, value: "beta nenhum" });
+  const struct = await run(`struct P { text nome; int n; };\nint main() { list<P> ps = json("[{\\"nome\\": \\"a\\", \\"n\\": 1}, {\\"nome\\": \\"b\\", \\"n\\": 2}]"); P p = ?{ qual? } from ps; return p.n; }`, (_, last) => last.split("\n").find((l) => l.includes('"b"'))!);
+  expect(struct.r).toMatchObject({ ok: true, value: 2 });
+});
+
+test("the measures of each line: how many times it ran, the time and tokens, and the answers it gave", async () => {
+  const { r } = await run(hello, polyglot, { args: { quem: "Ana" }, mode: "acceptEdits" });
+  expect(r.lines.map(({ runbook, line, kind, runs, answers, inputTokens, retried }) => ({ runbook, line, kind, runs, answers, inputTokens, retried }))).toEqual([
+    { runbook: "t", line: 14, kind: "bool", runs: 4, answers: { yes: 3, no: 1 }, inputTokens: 40, retried: 0 },
+    { runbook: "t", line: 15, kind: "text", runs: 3, answers: { text: 3 }, inputTokens: 30, retried: 0 },
+  ]);
+});
+
+test("listRunbooks: runbooks/ in the folder, then ~/.kli/runbooks; the folder's hides the one of the same name", () => {
+  const root = mkdtempSync(join(dir, "root-"));
+  const home = mkdtempSync(join(dir, "home-"));
+  mkdirSync(join(root, "runbooks"));
+  writeFileSync(join(root, "runbooks", "a.runbook"), "");
+  writeFileSync(join(root, "runbooks", "leia.md"), "");
+  writeFileSync(join(home, "a.runbook"), "");
+  writeFileSync(join(home, "b.runbook"), "");
+  expect(listRunbooks(root, home)).toEqual([
+    { name: "a", path: join(root, "runbooks", "a.runbook") },
+    { name: "b", path: join(home, "b.runbook") },
+  ]);
 });

@@ -587,7 +587,12 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     config: core.config,
     model: args.model,
     signal: controller.signal,
-    onEvent: args.json ? undefined : (e) => process.stderr.write(runbookLine(e, err) + "\n"),
+    onEvent: args.json
+      ? undefined
+      : (e) => {
+          const line = runbookLine(e, err);
+          if (line !== undefined) process.stderr.write(line + "\n");
+        },
   });
   const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
   if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runner.name}${given.length ? ` (${given.join(", ")})` : ""}\n`);

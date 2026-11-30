@@ -32,7 +32,7 @@ test("the run as it goes: a decision with its value, model and time; a tool; the
     '  L3 ?{ x? } → no · c · 0.1s · asked again, ?? value\n      not in the format asked: "hmm"',
   );
   expect(runbookLine({ type: "tool", line: 20, label: "Write(hello.txt)", ok: true, summary: "Wrote 3 lines to hello.txt" }, false)).toBe("  ● Write(hello.txt) ⎿ Wrote 3 lines to hello.txt");
-  const r = { ok: false, error: new RunbookError("x", { start: 0, end: 1, line: 20, col: 5 }), ms: 30_700, seed: "", inferences: 7, inputTokens: 578, outputTokens: 23, costUsd: 0 };
+  const r = { ok: false, error: new RunbookError("x", { start: 0, end: 1, line: 20, col: 5 }), ms: 30_700, seed: "", inferences: 7, inputTokens: 578, outputTokens: 23, costUsd: 0, lines: [] };
   expect(runbookFooter("hello", r, "20261130-073435-ad69", false)).toBe("✕ runbook hello stopped at line 20 · 30.7s · 7 inferences · 578→23 tokens · session 20261130-073435-ad69");
   expect(returned("olá\n")).toBe("olá\n");
   expect(returned(["a", "b"])).toBe('[\n  "a",\n  "b"\n]\n');

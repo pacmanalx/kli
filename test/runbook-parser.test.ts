@@ -119,9 +119,8 @@ test("a problem says where it is and what to write instead", () => {
 });
 
 test("what comes in later slices is said by name, not as a syntax error", () => {
-  expect(problem('#include "achar.runbook"\ntext main() {}').message).toMatch(/^#include "x.runbook" .* comes with composition \(kli#5\)/);
-  expect(problem("text main() { x = ?{ qual? } from lista; }").message).toMatch(/from a list comes with uncertainty/);
   expect(problem("text main() { superpose x; }").message).toMatch(/come with uncertainty \(kli#7\)/);
+  expect(problem("text main() { thread t; }").message).toMatch(/still an open decision/);
 });
 
 test("slice 2: a struct, #include of a skill (a section, for decisions), a task, think after a question", () => {
@@ -168,4 +167,13 @@ test("slice 2's problems say what to write", () => {
   expect(problem('text main() { !{ faça } ?? "x"; }').message).toMatch(/^a task has no \?\? value/);
   expect(problem("text main() { struct D { text a; }; }").message).toMatch(/^a struct is declared at the top of the file/);
   expect(problem("text main() { x = !{   }; }").message).toBe("this task says nothing to do");
+});
+
+test("slice 3: #include of a runbook becomes a function named after the file; from list after a marker", () => {
+  const p = parseRunbook('#include "ops/achar-codigo.runbook"\ntext main() { text r = ?{ qual? } think from opcoes ?? "x"; return r; }');
+  expect(p.uses.map(({ span, ...u }) => u)).toEqual([{ path: "ops/achar-codigo.runbook", name: "achar_codigo" }]);
+  const [decl] = body(p);
+  expect(decl).toMatchObject({ init: { kind: "ask", think: true, from: { kind: "name", name: "opcoes" }, orElse: { kind: "text" } } });
+  expect(problem('#include "notas.txt"\ntext main() {}').message).toMatch(/a runbook's file ends in .runbook/);
+  expect(problem('#include "2-passos.runbook"\ntext main() {}').message).toMatch(/would be the function 2_passos\(\), which is not a name/);
 });

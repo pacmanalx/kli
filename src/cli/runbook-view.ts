@@ -21,6 +21,8 @@ export function runbookProblem(file: string, source: string, e: RunbookError, co
 export function tokenLabel(t: Token | undefined): string {
   if (!t) return "task";
   switch (t.kind) {
+    case "choice":
+      return t.options ? `one of ${t.options.length}` : "one of the list";
     case "json":
       return shapeLabel(t.shape);
     case "option":
@@ -39,9 +41,10 @@ export const shortModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref
 /** A model or a stack, in full: "laptop/ollama/qwen3:14b", "stack revisao". */
 const fullModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref);
 
-/** A marker as one line: ?{ its question, cut }, or !{ its task, cut }. */
+/** A marker as one line: ?{ its question, cut }, or !{ its task, cut }; a call to an included runbook by its name. */
 export function markerLabel(point: Pick<Point, "marker">, source: string, max = 48): string {
   const { marker } = point;
+  if (marker.kind === "call") return `${marker.callee}()`;
   const text = source.slice(marker.span.start, marker.span.end);
   const body = text.slice(text.indexOf("{") + 1, text.lastIndexOf("}")).split("\n")[0]!.replace(/\s+/g, " ").trim();
   const cut = body.length > max ? body.slice(0, max - 1) + "…" : body;
@@ -110,9 +113,18 @@ export function shownValue(v: Value | undefined, max = 60): string {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
-/** A line of the run, as it goes. */
-export function runbookLine(e: RunbookEvent, color: boolean): string {
+/**
+ * A line of the run, as it goes; a loop's round has none (the full screen shows it in the tree). A line of a runbook
+ * this one calls says which: achar-codigo:L4.
+ */
+export function runbookLine(e: RunbookEvent, color: boolean): string | undefined {
+  const at = (line: number) => dim(`${e.runbook ? `${e.runbook}:` : ""}L${line}`, color);
   switch (e.type) {
+    case "loop":
+      return undefined;
+    case "call":
+      if (e.phase === "start") return `  ${at(e.line)} ${e.name}() ${dim("· runbook", color)}`;
+      return `  ${at(e.line)} ${e.name}() → ${e.error ? red("✕", color) : dim(`${((e.ms ?? 0) / 1000).toFixed(1)}s`, color)}`;
     case "decide": {
       const q = e.question.replace(/\s+/g, " ");
       const question = `?{ ${q.length > 48 ? q.slice(0, 47) + "…" : q} }`;
@@ -125,14 +137,14 @@ export function runbookLine(e: RunbookEvent, color: boolean): string {
       // an option is a word, as the case says it
       const value = e.value === undefined ? red("✕", color) : e.token.kind === "option" && typeof e.value === "string" ? e.value : shownValue(e.value);
       const tail = dim(` · ${shortModel(e.model)} · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
-      return `  ${dim(`L${e.line}`, color)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
+      return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "task": {
       const t = e.text.replace(/\s+/g, " ");
       const task = `!{ ${t.length > 48 ? t.slice(0, 47) + "…" : t} }`;
-      if (e.phase === "start") return `  ${dim(`L${e.line}`, color)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
+      if (e.phase === "start") return `  ${at(e.line)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
       const done = [`${e.steps} step${e.steps === 1 ? "" : "s"}`, shortModel(e.model), `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].join(" · ");
-      return `  ${dim(`L${e.line}`, color)} ${task} → ${e.steps ? dim(done, color) : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
+      return `  ${at(e.line)} ${task} → ${e.steps ? dim(done, color) : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "tool":
       return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
