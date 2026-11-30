@@ -13,7 +13,7 @@ jobs:
     # on a Mac, so the macOS binaries come out signed (ad hoc), as Apple silicon needs
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4

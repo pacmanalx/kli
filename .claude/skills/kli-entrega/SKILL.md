@@ -11,9 +11,10 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 ## 1. Antes de dizer que está pronto
 
 - **Verdes:** `bun test`, `bun run typecheck` e `bun run build`, aqui, antes de cada commit: num Mac, essa é a suíte
-  do macOS. O workflow `test` roda os três **só no Linux** em cada PR (~30 s); depois do merge, o `main` roda no
-  macOS e no Linux. Os runners de macOS do GitHub ficavam de 10 a 15 minutos na fila (30/11/2026), e o job de lá só
-  repetia o que já rodou aqui. Um PR só de `docs/`, `landing/`, skills ou READMEs (`.md`) não dispara o CI.
+  do macOS. O workflow `test` roda os três **só no Linux** (~30 s), no PR e no `main`; o macOS roda aqui antes de
+  cada commit e de novo no workflow `release`, a cada tag. Os runners de macOS do GitHub ficavam de 10 a 15 minutos
+  na fila e chegaram a ser cancelados sem rodar (30/11/2026), e o job de lá só repetia o que já rodou aqui. Um PR só
+  de `docs/`, `landing/`, skills ou READMEs (`.md`) não dispara o CI.
 - **O build pode trocar o Kli de quem desenvolve:** quem instalou do código tem o `kli` do PATH apontando para o
   `dist/kli` (link com caminho absoluto). Só compile com os testes verdes, e diga que é preciso reabrir o `kli`.
 - **Mudou a tela:** veja de verdade num terminal falso (pty).
