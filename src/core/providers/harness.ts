@@ -162,24 +162,29 @@ export function harnessPrompt(messages: Message[]): string {
 }
 
 /**
- * The arguments with the prompt and the model in place. With no model, the "{model}" argument and the flag before
- * it are left out, so the CLI uses its own default.
+ * The arguments with the prompt, the model and the system prompt in place, the mode's arguments included. With no
+ * model, the "{model}" argument and the flag before it are left out, so the CLI uses its own default; with no system
+ * (`undefined`: it goes in the prompt), the same for "{system}". An empty system stays: no system prompt at all.
  */
-export function harnessArgs(template: string[], prompt: string, model: string, mode: string[] = []): string[] {
+export function harnessArgs(template: string[], prompt: string, model: string, mode: string[] = [], system?: string): string[] {
   const args: string[] = [];
-  for (const a of template) {
-    if (a === "{mode}") {
-      args.push(...mode);
-      continue;
-    }
-    if (!model && a.includes("{model}")) {
+  for (const a of template.flatMap((a) => (a === "{mode}" ? mode : [a]))) {
+    if ((!model && a.includes("{model}")) || (system === undefined && a.includes("{system}"))) {
       if (args.at(-1)?.startsWith("-")) args.pop();
       continue;
     }
-    args.push(a.replaceAll("{prompt}", prompt).replaceAll("{model}", model));
+    // one pass: a prompt that says "{model}" or "{system}" goes as it is
+    const values: Record<string, string> = { prompt, model, system: system ?? "" };
+    args.push(a.replace(/\{(prompt|model|system)\}/g, (_, k: string) => values[k]!));
   }
   return args;
 }
+
+/**
+ * The longest system prompt that goes as an argument ("{system}"); a longer one goes in the prompt, as for a CLI
+ * that takes none. Linux takes at most 128 KiB in one argument, and on another machine the whole command is one.
+ */
+export const SYSTEM_ARGUMENT_MAX = 64_000;
 
 /** The CLIs' names for their tools, in Claude Code's words, so they look the same on screen. */
 const TOOL_NAMES: Record<string, string> = {
@@ -411,11 +416,14 @@ export class HarnessProvider implements Provider {
   async chat({ messages, signal, onDelta, workspace, onAgentTool, onLater }: ChatRequest): Promise<ChatResponse> {
     const executable = this.executable;
     if (!executable) throw new ProviderError(this.name, `command not found: ${this.config.ssh ? this.config.ssh[0] : this.config.command}`);
-    const prompt = harnessPrompt(messages);
     const template = this.config.args ?? [];
     const viaArg = template.some((a) => a.includes("{prompt}"));
     const run = this.how(workspace);
-    const args = harnessArgs(template, prompt, this.config.model, run.args);
+    // a CLI that takes a system prompt of its own ("{system}") gets Kli's there, and the prompt goes without it
+    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+    const bySystem = [...template, ...run.args].some((a) => a.includes("{system}")) && system.length <= SYSTEM_ARGUMENT_MAX;
+    const prompt = harnessPrompt(bySystem ? messages.filter((m) => m.role !== "system") : messages);
+    const args = harnessArgs(template, prompt, this.config.model, run.args, bySystem ? system : undefined);
     // on another machine: a login shell (for its PATH) in a neutral folder there
     const argv = this.config.ssh
       ? [executable, ...this.config.ssh.slice(1), `bash -lc ${shellQuote(`mkdir -p ~/.kli/harness && cd ~/.kli/harness && exec ${[this.config.command, ...args].map(shellQuote).join(" ")}`)}`]

@@ -88,6 +88,8 @@ Bun.listen({ hostname: "127.0.0.1", port: Number(spec.split(":")[1]), socket: { 
 test("with no model, the {model} argument and its flag are left out", () => {
   expect(harnessArgs(["-p", "{prompt}", "--model", "{model}"], "oi", "")).toEqual(["-p", "oi"]);
   expect(harnessArgs(["-p", "{prompt}", "--model", "{model}"], "it's", "sonnet")).toEqual(["-p", "it's", "--model", "sonnet"]);
+  // what the prompt says is not taken for a placeholder
+  expect(harnessArgs(["-p", "{prompt}", "--model", "{model}"], "what do {model} and {system} do?", "sonnet", [], "S")).toEqual(["-p", "what do {model} and {system} do?", "--model", "sonnet"]);
 });
 
 test("a CLI on another machine runs over ssh, the prompt quoted for the shell there", async () => {

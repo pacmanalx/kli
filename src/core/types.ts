@@ -76,7 +76,10 @@ export interface HarnessProviderConfig extends Omit<ProviderBase, "extra"> {
   type: "harness";
   /** The executable, looked up on the PATH. */
   command: string;
-  /** Arguments; "{prompt}" is replaced by the prompt (without it, the prompt goes to stdin) and "{model}" by the model. */
+  /**
+   * Arguments; "{prompt}" is replaced by the prompt (without it, the prompt goes to stdin), "{model}" by the model and
+   * "{system}" by Kli's system prompt, which then stays out of the prompt.
+   */
   args?: string[];
   /** How to read stdout: plain text, or the stream-json of Claude Code or Antigravity. Default: text. */
   format?: "text" | "claude" | "antigravity" | "opencode" | "kimi";

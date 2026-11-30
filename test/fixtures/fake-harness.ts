@@ -11,6 +11,10 @@ switch (mode) {
     for (const t of ["Hel", "lo"]) out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
     out({ type: "result", subtype: "success", is_error: false, result: "Hello", total_cost_usd: 0.0005, usage: { input_tokens: 2, cache_creation_input_tokens: 2700, cache_read_input_tokens: 10, output_tokens: 4 } });
     break;
+  // what it was given: its arguments and, from stdin, the prompt
+  case "given":
+    process.stdout.write(JSON.stringify({ args: process.argv.slice(3), stdin: arg === undefined ? prompt : await Bun.stdin.text() }));
+    break;
   case "claude-whole":
     out({ type: "result", subtype: "success", is_error: false, result: `got ${prompt.length} chars`, usage: { input_tokens: 5, output_tokens: 3 } });
     break;
