@@ -114,6 +114,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 
 - **Modo isolado:** sem pasta (o `kli check`) ou noutra máquina, o CLI roda isolado em `~/.kli/harness`. O Claude
   Code roda sem ferramentas, sem MCP e sem hooks; o Antigravity, em `--mode plan --sandbox`, sem comandos, MCP nem URL.
+- **Prompt de sistema** (29/11/2026): isolado, o Claude Code recebe o sistema do Kli em `--system-prompt` (`{system}`
+  no preset; vazio se não houver), no lugar do prompt de agente dele. Com o prompt dele, o Haiku acertou 79 de 88
+  decisões curtas; com o do Kli, 84, com 1/6 da entrada. Como agente e no plan, o prompt dele fica (ensina as
+  ferramentas) e o do Kli vai em `<instructions>`. Acima de `SYSTEM_ARGUMENT_MAX` o sistema também vai na mensagem
+  (limite de um argumento no Linux). CLI novo que aceite prompt de sistema: `{system}` no modo isolado.
 - **Antigravity e a recusa** (12/11/2026, decisão do Alexandre): com `-p`, o `agy` recusa o que as regras dele não
   liberam e **encerra a execução**, como sucesso, só com o "Vou ler…". No plan e no isolado, o Kli passa
   `--settings` com `deny` para `command(*)`, `mcp(*)`, `read_url(*)` e `execute_url(*)` (os tipos de regra que

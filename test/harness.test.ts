@@ -3,10 +3,10 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_PRESETS } from "../src/core/presets.ts";
-import { agentTool, CliJob, HarnessProvider, harnessPrompt, LATER, lastMessage } from "../src/core/providers/harness.ts";
+import { agentTool, CliJob, HarnessProvider, harnessPrompt, LATER, lastMessage, SYSTEM_ARGUMENT_MAX } from "../src/core/providers/harness.ts";
 import type { AgentToolEvent, LaterTurn } from "../src/core/providers/provider.ts";
 import { Workspace } from "../src/core/tools.ts";
-import type { HarnessProviderConfig } from "../src/core/types.ts";
+import type { HarnessProviderConfig, Message } from "../src/core/types.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-harness.ts");
 const harness = (mode: string, extra: Partial<HarnessProviderConfig> = {}) =>
@@ -95,6 +95,23 @@ test("a CLI Kli knows works as an agent in the person's folder; in plan mode it 
   // $PWD says the same folder, not where the terminal was
   const pwd = harness("pwd", { args: [fake, "pwd", "{prompt}", "{mode}"], modes });
   expect((await pwd.chat({ messages: ask, workspace: { root, mode: "plan" } })).text).toBe(root);
+});
+
+test("isolated, a CLI that takes a system prompt gets Kli's in place of its own; as an agent it stays in the prompt", async () => {
+  const given = harness("given", { args: [fake, "given", "{mode}"], modes: { isolated: ["--system-prompt", "{system}"], plan: [], agent: ["--yes"] } });
+  const read = async (messages: Message[], workspace?: { root: string; mode: "default" }) => JSON.parse((await given.chat({ messages, workspace })).text);
+  const withSystem: Message[] = [{ role: "system", content: "Be brief." }, ...ask];
+  expect(await read(withSystem)).toEqual({ args: ["--system-prompt", "Be brief."], stdin: "oi" });
+  // with no system, the flag still goes, empty: the CLI's own prompt (a coding agent's) stays out too
+  expect(await read(ask)).toEqual({ args: ["--system-prompt", ""], stdin: "oi" });
+  // one too long for an argument goes in the prompt, and the flag is left out
+  const long = "x".repeat(SYSTEM_ARGUMENT_MAX + 1);
+  expect(await read([{ role: "system", content: long }, ...ask])).toEqual({ args: [], stdin: `<instructions>\n${long}\n</instructions>\n\noi` });
+  // as an agent, with its own tools and the prompt that teaches them, Kli's goes in the prompt
+  expect(await read(withSystem, { root: process.cwd(), mode: "default" })).toEqual({ args: ["--yes"], stdin: "<instructions>\nBe brief.\n</instructions>\n\noi" });
+  // Claude Code isolated runs so; as an agent and in plan mode it keeps its own
+  expect(CLI_PRESETS.claude!.modes.isolated.slice(-2)).toEqual(["--system-prompt", "{system}"]);
+  expect([...CLI_PRESETS.claude!.modes.agent, ...CLI_PRESETS.claude!.modes.plan]).not.toContain("{system}");
 });
 
 /** The tool steps a CLI reported, as Kli shows them. */

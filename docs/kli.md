@@ -326,6 +326,15 @@ Sem pasta (o `kli check`) ou noutra máquina (onde a pasta não existe), o CLI r
 comandos, MCP nem URL. Um CLI com argumentos próprios na configuração roda como eles dizem (o `claude-agent` do exemplo continua
 só lendo).
 
+**Claude Code isolado com o prompt de sistema do Kli.** Isolado, o Claude Code só responde, e o prompt de sistema
+dele (o de um agente de código, ~3,8 mil tokens) só atrapalha. Por isso o Kli passa o seu sistema em
+`--system-prompt` (vazio, se não houver), e a mensagem vai sem o bloco `<instructions>`. Em 29/11/2026, em 88
+decisões curtas (sim ou não, opção, número, lista), o Haiku foi de 79 para 84 acertos, e a entrada caiu de ~4,1 mil
+para ~700 tokens por decisão. Antes, chegou a responder "Não. Observação: 97 é primo, então a resposta correta é
+sim". Como agente e no plan, o Claude Code fica com o prompt dele, que ensina as ferramentas, e o sistema do Kli
+continua na mensagem. Um sistema maior que 64 mil caracteres também vai na mensagem: o Linux não aceita um argumento
+maior que 128 KiB.
+
 **Antigravity sem comandos, MCP nem URL no plan.** Com `-p`, o `agy` recusa o que as regras dele não liberam (um
 comando, uma ferramenta de MCP, uma URL) e **encerra a execução ali**, como sucesso, só com a frase do que ia fazer.
 Em 12/11/2026, a stack de planejamento entregava ao Sonnet "Vou ler o docs/…" no lugar do plano, porque todo
