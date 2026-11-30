@@ -3,6 +3,7 @@ import type { Router } from "../router.ts";
 import type { TraceSink } from "../trace.ts";
 import type { Message } from "../types.ts";
 import type { Token } from "./check.ts";
+import { jsonFormat, readJson } from "./shape.ts";
 
 /**
  * A marker's request and the reading of its answer, as the lab measured them (experiments of 29/11/2026): an
@@ -21,6 +22,13 @@ const SHORT_ANSWER = 32;
  * answers nothing (30/11/2026: gpt-oss-20b on llama.cpp, empty twice). The lab gave such models 2048 to 4096.
  */
 export const THINKING_ROOM = 4096;
+/**
+ * Reasoning asked for (`think`), for a model that does not reason by itself: a few lines, then the answer on a last
+ * line (the lab's "cot": in the 40 hard decisions it took most models to 37–40, and the 1.7B one from 13 to 32). The
+ * room is the lab's, for an answer that closes in a word or a number.
+ */
+export const COT = "First think it through in a few short lines. Then write the answer alone on the last line, as: ANSWER: <the answer, in the format above>";
+export const COT_ROOM = 700;
 
 export type Value = boolean | number | string | Value[] | { [field: string]: Value } | null;
 
@@ -32,6 +40,13 @@ export interface AskRequest {
   /** `ex:` lines: a question with the example's value in place, and its answer. */
   examples: [string, string][];
   token: Token;
+  /** The forced skills that go with this marker, as <skill> blocks before the system line. */
+  skills?: string;
+  /**
+   * Reasoning asked for: "cot" asks for a few lines before an ANSWER: line; "own" is for a model that reasons by
+   * itself (the cot did not help the gpt-oss: 38 to 37, 36 to 33), which only gets room for it.
+   */
+  think?: "cot" | "own";
 }
 
 /** The format line, as measured (v2: "and nothing else" on a number); a text has none. */
@@ -47,6 +62,8 @@ export function formatOf(t: Token): string | undefined {
       return t.min !== undefined ? `only the number, from ${t.min} to ${t.max}, and nothing else` : "only the number, and nothing else";
     case "text":
       return undefined;
+    case "json":
+      return jsonFormat(t.shape);
   }
 }
 
@@ -59,17 +76,20 @@ export function asText(v: Value): string {
   return String(v);
 }
 
+/** A skill as it goes before the system line, as the lab sent it (experiment 3). */
+export const skillBlock = (name: string, text: string) => `<skill name="${name}">\n${text}\n</skill>`;
+
 export function askMessages(r: AskRequest): Message[] {
   const format = formatOf(r.token);
   const tail = format ? `\n<format>${format}</format>` : "";
   const vars = r.vars.map(([k, v]) => `<var name="${k}">${cutMiddle(v, VALUE_MAX)}</var>`).join("\n");
   return [
-    { role: "system", content: SYSTEM },
+    { role: "system", content: r.skills ? `${r.skills}\n${SYSTEM}` : SYSTEM },
     ...r.examples.flatMap(([q, a]): Message[] => [
       { role: "user", content: `<question>${q}</question>${tail}` },
       { role: "assistant", content: a },
     ]),
-    { role: "user", content: `${vars ? vars + "\n" : ""}<question>${r.question}</question>${tail}` },
+    { role: "user", content: `${vars ? vars + "\n" : ""}<question>${r.question}</question>${tail}${r.think === "cot" ? `\n${COT}` : ""}` },
   ];
 }
 
@@ -94,6 +114,7 @@ const NO = new Set(["no", "não", "nao", "false"]);
 
 /** The value in an answer, read by the token's type; undefined when it is not there. */
 export function readAnswer(t: Token, text: string): Value | undefined {
+  if (t.kind === "json") return readJson(t.shape, text);
   if (t.kind === "text") {
     // a text keeps its markdown; only quotes around the whole of it go ("Olá, mundo")
     const s = text.trim();
@@ -133,6 +154,21 @@ export function readAnswer(t: Token, text: string): Value | undefined {
   }
 }
 
+/** The answer after reasoning: what follows the last ANSWER:, else the last line (JSON: else the whole of it). */
+export function readReasoned(t: Token, text: string): Value | undefined {
+  const i = text.toUpperCase().lastIndexOf("ANSWER:");
+  if (i >= 0) return readAnswer(t, text.slice(i + 7));
+  if (t.kind === "json") return readAnswer(t, text);
+  return readAnswer(t, text.trim().split("\n").at(-1) ?? "");
+}
+
+/** What the one retry says: the phrase the lab measured, or, after reasoning, the one its cot design used. */
+export function again(r: AskRequest): string {
+  const format = formatOf(r.token);
+  if (!format) return "The answer was empty. Answer the question.";
+  return r.think === "cot" ? `End with one last line, ANSWER: followed by the answer in the format asked (${format}).` : `That is not in the format asked (${format}). Answer again, only in that format.`;
+}
+
 export interface Decision {
   value?: Value;
   /** The message the model got: the values, the question and the format, exactly. */
@@ -145,8 +181,12 @@ export interface Decision {
   retried: boolean;
   /** It thought through the cut and was asked again with room to think. */
   thought?: boolean;
+  /** How it was asked to reason (`think`). */
+  think?: "cot" | "own";
   inputTokens: number;
   outputTokens: number;
+  /** Of the output, how many were the model's own thinking (when the provider says): a model that reasons by itself. */
+  thinkingTokens: number;
   costUsd: number;
   /** The model could not be asked (a failure, not an answer out of format). */
   error?: string;
@@ -165,32 +205,34 @@ export interface AskOptions {
  */
 export async function decide(router: Router, trace: TraceSink, r: AskRequest, o: AskOptions): Promise<Decision> {
   const messages = askMessages(r);
-  let maxTokens = r.token.kind === "text" ? undefined : SHORT_ANSWER;
-  const d: Decision = { asked: messages.at(-1)!.content, raw: "", model: o.model, ms: 0, retried: false, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  // a text and JSON are written out, not cut; a word or a number is cut short, unless reasoning comes before it
+  const written = r.token.kind === "text" || r.token.kind === "json";
+  let maxTokens = written ? undefined : r.think === "cot" ? COT_ROOM : r.think === "own" ? SHORT_ANSWER + THINKING_ROOM : SHORT_ANSWER;
+  const read = r.think === "cot" ? readReasoned : readAnswer;
+  const d: Decision = { asked: messages.at(-1)!.content, raw: "", model: o.model, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
   let thinking = false;
   const call = async (m: Message[]) => {
     const a = await router.chat(m, { model: o.model, fallback: o.fallback ?? [], temperature: o.temperature ?? 0, ...(maxTokens && { maxTokens }), signal: o.signal }, trace);
     d.ms += a.ms;
     d.inputTokens += a.inputTokens ?? 0;
     d.outputTokens += a.outputTokens ?? 0;
+    d.thinkingTokens += a.thinkingTokens ?? 0;
     d.costUsd += a.costUsd ?? 0;
     d.model = a.ref;
     d.raw = a.text;
     thinking = !a.text.trim() && !!maxTokens && ((a.outputTokens ?? 0) >= maxTokens || (a.thinkingTokens ?? 0) > 0);
-    return readAnswer(r.token, a.text);
+    return read(r.token, a.text);
   };
   try {
     let value = await call(messages);
-    if (value === undefined && thinking) {
+    if (value === undefined && thinking && maxTokens! < THINKING_ROOM) {
       d.thought = true;
-      maxTokens = SHORT_ANSWER + THINKING_ROOM;
+      maxTokens = maxTokens! + THINKING_ROOM;
       value = await call(messages);
     }
     if (value === undefined) {
       d.retried = true;
-      const format = formatOf(r.token);
-      const again = format ? `That is not in the format asked (${format}). Answer again, only in that format.` : "The answer was empty. Answer the question.";
-      value = await call([...messages, { role: "assistant", content: d.raw }, { role: "user", content: again }]);
+      value = await call([...messages, { role: "assistant", content: d.raw }, { role: "user", content: again(r) }]);
     }
     if (value !== undefined) d.value = value;
   } catch (e) {

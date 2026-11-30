@@ -85,7 +85,7 @@ kli models [onde]                  # os modelos que um local ou provedor oferece
 kli check [onde]                   # manda "ok" para o modelo padrão de cada provedor (ou de um) e mede
 kli sessions [id]                  # as últimas sessões, ou o rastro de uma
 kli stats [--days N]               # gráficos do rastro: desfechos, latência e tokens por modelo, respostas por dia
-kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura, um modelo responde cada ?{ } (ver Runbooks)
+kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?{ } e faz cada !{ } (ver Runbooks)
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
 kli golem                          # o mascote e as poses
 ```
@@ -820,7 +820,7 @@ kli run --dry examples/hello.runbook               # confere e lista onde pergun
 kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
 ```
 
-**A primeira fatia** (30/11/2026; o desenho inteiro tem sete, e as próximas estão em "Próximas fatias"):
+**A primeira fatia** (30/11/2026, Kli 0.4.0; o desenho inteiro tem sete, e as próximas estão em "Próximas fatias"):
 
 - **A linguagem:** `main` com argumentos; `bool`, `int`, `num`, `text`, `list` e `model`, com faixa (`int(0..10)`);
   `if`/`else`, `while`, `do`, `for`, `foreach (x in lista)`, `switch` com `case` e `default` (sem `break`, segue para
@@ -855,7 +855,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   pensar (o lab deu de 2.048 a 4.096 a esses modelos), e a linha mostra `thought: asked with room`. Uma resposta vazia
   que não gastou o corte é só fora do formato.
 - **As funções do Kli** usam a mesma permissão das ferramentas: `read`, `write`, `append`, `glob` (em ordem de nome),
-  `grep` (linhas `caminho:linha:texto`), `bash` (devolve `code` e `out`, e espera o comando acabar, sem o limite de
+  `grep` (linhas `caminho:linha:texto`; procura o texto como escrito, não um padrão: um termo que um modelo deu, como
+  `bash()`, quebraria o `rg`), `bash` (devolve `code` e `out`, e espera o comando acabar, sem o limite de
   120 s do Bash do modelo), `print`, `json`, `len`, `split`, `join`, `sleep` e `now`. O que vai para dentro de um
   comando (`$t` em `bash("rg $t")`) entra com aspas de shell, sempre: um valor que um modelo escreveu nunca vira outro
   comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
@@ -870,8 +871,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   continua sendo um pedido ao modelo.
 - **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
   nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, uma linha `ex:`
-  cuja resposta não é um dos `case`. O que vem nas próximas fatias (`#include`, `!{ }`, `struct`, `from`) é dito pelo
-  nome, não como erro de sintaxe.
+  cuja resposta não é um dos `case`. O que vem nas próximas fatias (`#include "x.runbook"`, `from`, `superpose`) é dito
+  pelo nome, não como erro de sintaxe.
 - **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
   perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
   pergunta nada.
@@ -883,8 +884,81 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
 - **O texto volta igual:** o leitor guarda espaços e comentários como peças, e juntá-las dá o arquivo de volta. É o
   que o editor e a página das próximas fatias vão usar.
 
-O código está em `src/core/runbook/` (`parser.ts`, `check.ts`, `ask.ts`, `run.ts`) e a tela do `kli run` em
-`src/cli/runbook-view.ts`. As regras estão na skill `kli-runbooks`.
+**A segunda fatia** (30/11/2026, Kli 0.5.0), com o `examples/docs-em-dia.runbook`, que confere se as docs ainda dizem
+o que o código faz:
+
+```c
+struct Divergencia { text trecho; text codigo; };
+…
+list<Divergencia> achadas = ?{ onde $conteudo contradiz $codigo? } think;
+foreach (d in achadas)
+    switch (?{ $d é um detalhe ou muda o sentido do texto? }) {
+        case detalhe: !{ em $doc, corrija $d.trecho para dizer o que $d.codigo faz }; break;
+        case sentido: relatorio += "- $doc: $d.trecho\n"; break;
+    }
+```
+
+- **A tarefa `!{ … }`:** o modelo trabalha na pasta com as ferramentas, pelo laço do Kli (Read, Edit, Bash…) ou como
+  um CLI agente, com a permissão do runbook e sem teto de passos nem de tempo (o Esc para). Vai para o `env.model`, ou
+  para o modelo de `!forte{ … }`. O valor é a última mensagem do modelo (`text r = !{ … };`), e os valores citados vão
+  em blocos `<var>`, como numa pergunta. O prompt de sistema é o de uma sessão do Kli: as instruções da configuração,
+  as skills, a pasta e o `AGENTS.md`/`CLAUDE.md` do projeto. No `kli run` sem `acceptEdits`, o laço do Kli tem o Write
+  e o Edit recusados, e o modelo ouve o motivo. Um CLI agente segue a regra dele: no modo normal, age sozinho, como no
+  `kli -p`. A tela mostra a tarefa trabalhando e as ferramentas dela, recuadas. O rastro ganha o evento `task` (o
+  modelo, os passos, o tempo e os arquivos que ela mudou), e os pedidos e as ferramentas dela vão com as marcas
+  `runbook` e `line`. Uma tarefa não tem `??`: quando o modelo falha, o runbook para na linha.
+- **`struct` e `list<T>` em JSON:** um marcador numa variável `list<T>` ou de um `struct` pede JSON ao `env.model`. O
+  formato diz a forma:
+  - a lista de textos vai como o lab mediu: "a list of strings, [] when there is none, and nothing else". Sem o `[]`,
+    "nenhum arquivo foi alterado" voltava como item;
+  - cada objeto vai com os campos do `struct` (`{"trecho": text, "codigo": text}`), porque o erro que mais sobrou no
+    lab era do pedido, não do modelo: as "portas abertas" voltavam `22/tcp`.
+
+  O leitor tira as cercas de código e o texto em volta. Ele aceita um número escrito como texto e um `{"itens": […]}` no
+  lugar da lista, deixa de fora o campo que não foi pedido e confere o resto. Um campo que falta, um item fora da forma
+  ou um número fora da faixa faz o Kli pedir de novo, uma vez. O JSON não tem corte de tokens. `$d.trecho` cita um
+  campo, `d.n = 3;` muda um, e um `json()` guardado numa variável de `struct` confere a forma.
+- **`#include <skill>`:** as skills que valem à força. O corpo do `SKILL.md`, sem o cabeçalho YAML, vai antes da linha
+  de sistema, num bloco `<skill name="…">`, como o lab mediu. O Kli procura em `~/.kli/skills/<nome>/`,
+  `~/.claude/skills/<nome>/` e `.claude/skills/<nome>/` em cada pasta de `/` até a do runbook, e a mais perto vence. Só o
+  `SKILL.md` entra; o que ele cita, uma tarefa lê com as ferramentas, se precisar. **Onde ela entra** segue o escopo que
+  o lab mediu em 29/11:
+  - nas tarefas e no que o `env.model` escreve (texto e JSON);
+  - nas decisões do `env.decide` (sim ou não, opção, número), só o que se pede com `#include <nome#seção> for
+    decisions`, e só a seção. A skill inteira derrubou os pequenos nas outras decisões (o `qwen2.5-7b` de 61 para 53
+    em 70), e a seção certa acertou como a skill inteira, com um quinto dos tokens. Por isso o `for decisions` exige
+    uma seção.
+
+  O `#seção` acha o título sem o número, as marcas e os acentos: `#juncao` acha `## 3. Junção`. Um título que não
+  existe, ou que vale para mais de um, é dito na linha com a lista dos títulos que há. O `--dry` mostra cada skill com o
+  tamanho. Ele também avisa quando mais de ~1.500 tokens de skill vão para um modelo do Ollama, que corta o prompt no
+  `num_ctx` sem avisar: no lab, 12.854 tokens viraram 2.050.
+- **Raciocínio pedido: `?{ … } think`.** Para um modelo que não raciocina sozinho, o pedido ganha a linha do `cot` do
+  lab ("First think it through in a few short lines. Then write the answer alone on the last line, as: ANSWER: …"),
+  com 700 tokens. O Kli lê o que vem depois do último `ANSWER:` e, fora do formato, pede de novo com a frase do mesmo
+  desenho. Nas 40 decisões difíceis, isso levou quase todos os modelos para 37 a 40 acertos, e o de 1,7B de 13 para 32.
+  Um modelo que já mostrou nesta rodada que pensa sozinho (com tokens de raciocínio, ou com a resposta vazia que gastou
+  o corte) recebe o pedido normal, com folga para pensar, porque o `cot` não ajudou os gpt-oss (38 para 37 e 36 para
+  33). O `think` não vale num texto, que já é escrito por extenso. **Limite:** pelo `/v1`, o Ollama não diz que o
+  `gpt-oss` pensou, e lá ele recebe o `cot` (no teste, acertou do mesmo jeito).
+- **Uma stack também é um `model`:** `model banca = stack("revisao");` e `?banca{ … }`. O pedido vai como uma mensagem
+  só: a linha de sistema e as skills em cima, e as linhas `ex:` como exemplos dentro dela. Cada marcador usa uma stack
+  nova, e a resposta é lida como a de um modelo. Só vale uma stack com uma resposta (uma junção, um verificador ou um nó
+  só no fim). Uma stack que dá várias respostas para comparar precisa de alguém que escolha, e o Kli a recusa na linha.
+  Uma tarefa não vai para uma stack.
+- **`--dry`** mostra também as skills, as tarefas (`task`), o tipo JSON (`list<Divergencia>`) e uma stack como
+  `stack revisao`.
+
+**Fora destas fatias, por enquanto:**
+
+- **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
+  não sabe o tamanho de um modelo.
+- **O raciocínio próprio de quem tem chave:** o qwen3 com o raciocínio ligado chegou a 38, mas o Kli ainda não sabe
+  quais modelos têm essa chave, e por isso o qwen3 recebe o `cot`.
+- **A versão compacta de uma skill.**
+
+O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON) e
+`skills.ts`. A tela do `kli run` está em `src/cli/runbook-view.ts`, e as regras na skill `kli-runbooks`.
 
 ## Peças
 
@@ -966,8 +1040,7 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia** (acompanhadas em
-   [#15](https://github.com/pacmanalx/kli/issues/15)): as tarefas `!{ }`, as skills, o JSON e o raciocínio por passo
-   ([#4](https://github.com/pacmanalx/kli/issues/4)); o `#include` de outros runbooks, o `/runbook` na tela e as
+   [#15](https://github.com/pacmanalx/kli/issues/15)): o `#include` de outros runbooks, o `/runbook` na tela e as
    medidas por linha ([#5](https://github.com/pacmanalx/kli/issues/5)); a linha livre
    ([#6](https://github.com/pacmanalx/kli/issues/6)); a incerteza e as sementes auditáveis
    ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório

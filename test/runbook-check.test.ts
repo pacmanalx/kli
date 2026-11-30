@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
+import type { Shape } from "../src/core/runbook/shape.ts";
 
 const check = (source: string, resolve?: (ref: string) => string) => checkRunbook(parseRunbook(source, "t.runbook"), resolve);
 const errors = (source: string, resolve?: (ref: string) => string) => check(source, resolve).errors.map((e) => `${e.at!.line}: ${e.message}`);
@@ -22,7 +23,7 @@ test("the token comes from where the marker is, and with it who answers", () => 
     return ?{ fim };
   }`);
   expect(c.errors).toEqual([]);
-  expect(c.points.map((p) => [p.ask.span.line, p.token, p.who])).toEqual([
+  expect(c.points.map((p) => [p.marker.span.line, p.token, p.who])).toEqual([
     [3, { kind: "bool" }, "env.decide"],
     [4, { kind: "bool" }, "env.decide"],
     [4, { kind: "bool" }, "env.decide"],
@@ -85,7 +86,7 @@ test("names, calls, break and return are checked, every problem at once", () => 
     "7: continue goes inside a loop",
     "9: z is already declared here",
     "10: env has no color: it has root, mode, model, decide, fallback, temperature",
-    "11: only env's fields take a value (env.model = …)",
+    "11: q is not declared",
     "12: main() returns text: return needs a value",
     "14: f() is void: it returns no value",
     "15: read is one of Kli's functions: give yours another name",
@@ -93,7 +94,7 @@ test("names, calls, break and return are checked, every problem at once", () => 
   expect(errors("void f() {}")).toEqual(["1: a runbook needs a main(): text main() { … }"]);
 });
 
-test("a marker's problems: an unknown model, a list (next slice), ex: lines that do not fit", () => {
+test("a marker's problems: an unknown model, ex: lines that do not fit, a switch on numbers", () => {
   expect(
     errors(`text main() {
     bool a = ?forte{ x };
@@ -109,7 +110,6 @@ test("a marker's problems: an unknown model, a list (next slice), ex: lines that
   }`).map((e) => e.replace(/^\d+: /, "")),
   ).toEqual([
     "?forte{ }: forte is not declared (model forte = \"location/provider/model\";)",
-    "a list from a ?{ } comes with JSON, in the next slice (kli#4)",
     "x is not declared",
     "y is not declared",
     "an ex: line puts one value in the question, and this one cites 2 ($x, $y)",
@@ -117,4 +117,85 @@ test("a marker's problems: an unknown model, a list (next slice), ex: lines that
     "this ex: answers 7, but the marker asks a number from 1 to 3",
     "a switch on a ?{ } chooses between words: its cases are words or texts",
   ]);
+});
+
+test("slice 2: a list or a struct asks env.model for JSON of its form; a task is a point of env.model; a struct's fields are checked", () => {
+  const c = check(`struct D { text trecho; int(0..5) n; };
+model forte = "x";
+text main() {
+    list<D> ds = ?{ quais? } think;
+    D um = ?{ qual? };
+    list<text> termos = ?{ quais termos? };
+    list nomes = ?{ quais nomes? };
+    foreach (d in ds) print(d.trecho + "\${d.n}");
+    um.n = ?{ quantos? };
+    text r = !{ corrija $um.trecho };
+    !forte{ revise };
+    bool b = ?{ ok? } think;
+    return r;
+}`);
+  expect(c.errors).toEqual([]);
+  const D: Shape = { kind: "struct", name: "D", fields: [["trecho", { kind: "text" }], ["n", { kind: "int", min: 0, max: 5 }]] };
+  expect(c.points.map((p) => [p.marker.span.line, p.marker.kind, p.token, p.who])).toEqual([
+    [4, "ask", { kind: "json", shape: { kind: "list", of: D } }, "env.model"],
+    [5, "ask", { kind: "json", shape: D }, "env.model"],
+    [6, "ask", { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, "env.model"],
+    [7, "ask", { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, "env.model"],
+    [9, "ask", { kind: "int", min: 0, max: 5 }, "env.decide"],
+    [10, "task", undefined, "env.model"],
+    [11, "task", undefined, "forte"],
+    [12, "ask", { kind: "bool" }, "env.decide"],
+  ]);
+});
+
+test("slice 2's problems: a field that is not there, think on a text, a struct in itself, an ex: that is not the JSON asked", () => {
+  expect(
+    errors(`struct A { text x; A a; };
+struct D { text t; };
+text main() {
+    D d = ?{ qual? };
+    print(d.nada);
+    text s = ?{ escreva } think;
+    list<D> l = ?{ quais em $s?
+      ex: "a" -> [{"t": 1}]
+      ex: "b" -> nada };
+    !nao{ faça };
+    3.x = 1;
+    return "";
+}`),
+  ).toEqual([
+    "1: struct A contains itself (through a): a JSON value has an end",
+    "5: d is a D: it has t, not nada",
+    "6: think asks for reasoning before an answer that closes in a word, a number or JSON; a text is written out already",
+    "9: this ex: answers nada, but the marker asks JSON of a list<D>",
+    "10: !nao{ }: nao is not declared (model nao = \"location/provider/model\";)",
+    "11: only env's fields and a struct's take a value: 3 is int",
+  ]);
+});
+
+test("#include: the skill found, without its front matter, whole or a section; a missing one or section is said at its line", () => {
+  const files: Record<string, string> = {
+    tom: "---\nname: tom\ndescription: o tom\n---\n\n# Tom\n\nSeja breve.\n",
+    regras: "# Regras\n\n## 1. Junção\n\nJunte tudo.\n\n### Detalhe\n\nMais.\n\n## 2. Saídas\n\nVárias.\n",
+  };
+  const skill = (name: string) => (files[name] ? { path: `/s/${name}/SKILL.md`, text: files[name]! } : undefined);
+  const c = checkRunbook(parseRunbook(`#include <tom>\n#include <regras#juncao> for decisions\n#include <regras#saida>\n#include <falta>\n#include <regras#nenhuma>\ntext main() { return ""; }`), undefined, { skill });
+  expect(c.skills).toEqual([
+    { name: "tom", decisions: false, path: "/s/tom/SKILL.md", text: "# Tom\n\nSeja breve." },
+    { name: "regras", section: "juncao", decisions: true, path: "/s/regras/SKILL.md", text: "## 1. Junção\n\nJunte tudo.\n\n### Detalhe\n\nMais." },
+    { name: "regras", section: "saida", decisions: false, path: "/s/regras/SKILL.md", text: "## 2. Saídas\n\nVárias." },
+  ]);
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
+    "4: skill falta not found: looked for falta/SKILL.md in ~/.kli/skills, ~/.claude/skills and .claude/skills from / to the runbook's folder",
+    "5: skill regras (/s/regras/SKILL.md): no section is \"nenhuma\": the sections are Regras, 1. Junção, Detalhe, 2. Saídas",
+  ]);
+});
+
+test("stack(): a model that is a stack, checked by the config", () => {
+  const stack = (name: string) => {
+    if (name !== "banca") throw new Error(`the config has no stack ${name}`);
+  };
+  const c = checkRunbook(parseRunbook(`model banca = stack("banca");\nmodel outra = stack("nada");\ntext main() { bool b = ?banca{ ok? }; return ""; }`), undefined, { stack });
+  expect(c.models.vars).toEqual({ banca: "stack:banca", outra: "stack:nada" });
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual(["2: the config has no stack nada"]);
 });

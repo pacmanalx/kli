@@ -2,12 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
+import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
-import { askMessages, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
+import { askMessages, COT, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
-import { mainArguments, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
+import { mainArguments, markerStack, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { ProviderError, type Config } from "../src/core/types.ts";
@@ -21,8 +21,8 @@ const base: Config = {
   sessions: { dir: join(dir, "sessions") },
 };
 
-/** The model's answer to each request: its name, and the last thing it was asked; with the tokens it spent, when it matters. */
-type Answerer = (model: string, last: string, request: ChatRequest) => string | { text: string; outputTokens: number };
+/** The model's answer to each request: its name, and the last thing it was asked; with the tokens it spent, or the tools it asks for, when it matters. */
+type Answerer = (model: string, last: string, request: ChatRequest) => string | (Partial<ChatResponse> & { text: string });
 
 interface Options {
   args?: Record<string, string>;
@@ -30,6 +30,8 @@ interface Options {
   ask?: () => Promise<Answer>;
   config?: Partial<Config>;
   signal?: AbortSignal;
+  /** The skills #include finds, by name. */
+  skills?: Record<string, string>;
 }
 
 async function run(source: string, answer: Answerer, o: Options = {}) {
@@ -42,10 +44,13 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
       calls.push({ model: cfg.model, request });
       if (cfg.model === "down") throw new ProviderError(name, "cannot connect");
       const a = answer(cfg.model, request.messages.at(-1)!.content, request);
-      return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2 } : { ...a, inputTokens: 10 };
+      return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2 } : { outputTokens: 2, ...a, inputTokens: 10 };
     },
   }));
-  const checked = checkRunbook(parseRunbook(source, "t.runbook"), (ref) => router.target(ref).ref);
+  const checked = checkRunbook(parseRunbook(source, "t.runbook"), (ref) => router.target(ref).ref, {
+    skill: (name) => (o.skills?.[name] !== undefined ? { path: `/skills/${name}/SKILL.md`, text: o.skills[name]! } : undefined),
+    stack: (name) => void markerStack(config, name),
+  });
   if (checked.errors.length) throw checked.errors[0];
   const folder = mkdtempSync(join(dir, "folder-"));
   const workspace = new Workspace(folder);
@@ -272,4 +277,157 @@ test("main's arguments come from the command line by their type, and a wrong one
   expect(() => mainArguments(main, {})).toThrow("main() needs a: kli run <file> a=…");
   expect(() => mainArguments(main, { a: "x", n: "três" })).toThrow("n=três: n is a whole number");
   expect(() => mainArguments(main, { a: "x", z: "1" })).toThrow("main() has no argument z: it takes a, n, b, l, x");
+});
+
+test("a list or a struct is asked as JSON of its form, read out of what wraps it, and asked again once when it does not fit", async () => {
+  const source = `struct Porta { int numero; text servico; };
+list<Porta> main(text log) {
+    list<Porta> abertas = ?{ quais portas estão abertas em $log? };
+    list<text> nomes = ?{ os serviços em $log };
+    Porta uma = ?{ a primeira porta de $log };
+    print("\${uma.numero} \${len(nomes)} \${abertas == [uma]}");
+    return abertas;
+}`;
+  const answers: Record<string, string[]> = {
+    portas: ['```json\n[{"numero": "22", "servico": "ssh", "extra": 1}]\n```'],
+    servicos: ["Os serviços: [ssh, http]", '{"servicos": ["ssh", "http"]}'],
+    primeira: ['{"numero": 22, "servico": "ssh"}'],
+  };
+  const { r, events, calls, trace } = await run(source, (_, last) => {
+    const key = last.includes("portas estão") ? "portas" : last.includes("serviços") || last.includes("not in the format") ? "servicos" : "primeira";
+    return answers[key]!.shift()!;
+  }, { args: { log: "22/tcp open ssh" } });
+  expect(r).toMatchObject({ ok: true, value: [{ numero: 22, servico: "ssh" }] });
+  expect(events.filter((e) => e.type === "print")).toEqual([{ type: "print", line: 6, text: "22 2 true" }]);
+  // written out, not cut; the form of an item is said, as the lab found it needed to be
+  expect(calls[0]!.request.maxTokens).toBeUndefined();
+  expect(calls[0]!.request.messages.at(-1)!.content).toEndWith('<format>JSON: a list of objects of this form, [] when there is none, and nothing else:\n{"numero": integer, "servico": text}</format>');
+  expect(calls[1]!.request.messages.at(-1)!.content).toEndWith("<format>JSON: a list of strings, [] when there is none, and nothing else</format>");
+  expect(calls[2]!.request.messages.at(-1)!.content).toBe("That is not in the format asked (JSON: a list of strings, [] when there is none, and nothing else). Answer again, only in that format.");
+  expect(calls[3]!.request.messages.at(-1)!.content).toEndWith('<format>JSON: an object of this form, and nothing else:\n{"numero": integer, "servico": text}</format>');
+  const decided = trace.filter((e) => e.type === "decide");
+  expect(decided.map((e) => e.type === "decide" && [e.token, e.items, e.retried])).toEqual([
+    ["json list<Porta>", 1, false],
+    ["json list<text>", 2, true],
+    ["json Porta", 1, false],
+  ]);
+});
+
+test("think: a few lines of reasoning before an ANSWER: line; a model that reasons by itself only gets room for it", async () => {
+  const source = `text main() {
+    bool a = ?{ é primo? } think;
+    bool b = ?{ é par? } think;
+    int(0..9) n = ?{ quantos? } think;
+    return "\${a} \${b} \${n}";
+}`;
+  let i = 0;
+  const { r, calls, trace } = await run(source, (_, last) => {
+    i++;
+    if (i === 1) return { text: "7 só se divide por 1 e 7.\nANSWER: yes", thinkingTokens: 40, outputTokens: 60 };
+    return i === 2 ? "no" : "3";
+  });
+  expect(r).toMatchObject({ ok: true, value: "true false 3" });
+  // the first asks for the reasoning (the lab's cot); the model then showed it reasons by itself: room, no cot
+  expect(calls[0]!.request.messages.at(-1)!.content).toEndWith(`<format>one word: yes or no</format>\n${COT}`);
+  expect(calls[0]!.request.maxTokens).toBe(700);
+  expect(calls[1]!.request.messages.at(-1)!.content).toEndWith("<format>one word: yes or no</format>");
+  expect(calls[1]!.request.maxTokens).toBe(32 + 4096);
+  expect(trace.filter((e) => e.type === "decide").map((e) => e.type === "decide" && e.think)).toEqual(["cot", "own", "own"]);
+});
+
+test("think: an answer without the ANSWER: line is asked again with the cot's own retry", async () => {
+  const { r, calls } = await run('text main() { switch (?{ qual? } think) { case a: return "a"; case b: return "b"; } return "x"; }', (_, last) =>
+    last.startsWith("End with") ? "ANSWER: b" : "hmm, não sei",
+  );
+  expect(r).toMatchObject({ ok: true, value: "b" });
+  expect(calls[1]!.request.messages.at(-1)!.content).toBe("End with one last line, ANSWER: followed by the answer in the format asked (one word, one of: a, b).");
+});
+
+test("#include: a whole skill goes with what env.model writes and with the tasks; a decision gets only the sections for decisions", async () => {
+  const source = `#include <tom>
+#include <regras#juncao> for decisions
+text main() {
+    bool ok = ?{ junta? };
+    text t = ?{ escreva };
+    return !{ faça };
+}`;
+  const skills = { tom: "---\nname: tom\n---\n# Tom\nSeja breve.", regras: "# Regras\n## Junção\nJunte tudo.\n## Outra\nNão." };
+  const { r, calls } = await run(source, (_, last) => (last.includes("junta") ? "yes" : "feito"), { skills, config: { instructions: "Responda em português." } });
+  expect(r).toMatchObject({ ok: true, value: "feito" });
+  const juncao = '<skill name="regras">\n## Junção\nJunte tudo.\n</skill>';
+  const tom = '<skill name="tom">\n# Tom\nSeja breve.\n</skill>';
+  expect(calls[0]!.request.messages[0]!.content).toBe(`${juncao}\n${SYSTEM}`);
+  expect(calls[1]!.request.messages[0]!.content).toBe(`${tom}\n${juncao}\n${SYSTEM}`);
+  // a task's system prompt: the config's instructions, the skills, then what every session gets (the folder, the tools)
+  const task = calls[2]!.request.messages[0]!.content;
+  expect(task.startsWith(`Responda em português.\n\n${tom}\n${juncao}\n\n<env>`)).toBe(true);
+});
+
+test("a task works in the folder with the tools, with the runbook's permission; its last message is the value, and the trace keeps what it changed", async () => {
+  const source = `text main(text arquivo = "notas.txt") {
+    text r = !{ crie $arquivo com uma linha };
+    print(r);
+    return read(arquivo);
+}`;
+  const worker: Answerer = (_, last, request) =>
+    request.messages.at(-1)!.role === "tool" ? (last.startsWith("Not allowed") ? "Não pude gravar." : "Criei notas.txt.") : { text: "", toolCalls: [{ id: "c1", name: "Write", input: { file_path: "notas.txt", content: "uma linha\n" } }] };
+  const { r, events, calls, folder, trace } = await run(source, worker, { mode: "acceptEdits" });
+  expect(r).toMatchObject({ ok: true, value: "uma linha\n", inferences: 2 });
+  expect(readFileSync(join(folder, "notas.txt"), "utf8")).toBe("uma linha\n");
+  // the values go in <var> blocks, as a question's; the model gets the tools
+  expect(calls[0]!.request.messages.find((m) => m.role === "user")!.content).toBe('<var name="arquivo">notas.txt</var>\ncrie $arquivo com uma linha');
+  expect(calls[0]!.request.tools!.map((t) => t.name)).toContain("Edit");
+  expect(events.map((e) => e.type === "task" ? [e.type, e.phase, e.changed ?? null] : e.type === "tool" ? [e.type, e.label, e.inTask ?? false] : [e.type])).toEqual([
+    ["task", "start", null],
+    ["tool", "Write(notas.txt)", true],
+    ["task", "end", ["notas.txt"]],
+    ["print"],
+    ["tool", "Read(notas.txt)", false],
+  ]);
+  const done = trace.find((e) => e.type === "task");
+  expect(done).toMatchObject({ type: "task", runbook: "t", line: 2, model: "laptop/o/big", steps: 2, changed: ["notas.txt"] });
+  expect(trace.find((e) => e.type === "tool" && e.name === "Write")).toMatchObject({ runbook: "t", line: 2, ok: true });
+
+  // without acceptEdits, kli run has no one to ask: the model hears it, and the runbook goes on with what it said
+  const denied = await run(source.replace("return read(arquivo);", "return r;"), worker);
+  expect(denied.r).toMatchObject({ ok: true, value: "Não pude gravar." });
+  expect(existsSync(join(denied.folder, "notas.txt"))).toBe(false);
+});
+
+test("a stack is a model too: one answer, read as a model's; a stack with several answers, or a task given to one, is refused", async () => {
+  const stacks = {
+    banca: { nodes: { a: { model: "laptop/o/big" } } },
+    lado: { nodes: { a: { model: "laptop/o/big" }, b: { model: "laptop/o/big" } } },
+  };
+  const { r, calls, trace } = await run(`model banca = stack("banca");\ntext main() { bool ok = ?banca{ está certo? }; return "\${ok}"; }`, () => "yes", { config: { stacks } });
+  expect(r).toMatchObject({ ok: true, value: "true" });
+  // one message: the system line on top, the values, the question and the format
+  expect(calls[0]!.request.messages.find((m) => m.role === "user")!.content).toBe(`${SYSTEM}\n\n<question>está certo?</question>\n<format>one word: yes or no</format>`);
+  expect(trace.find((e) => e.type === "decide")).toMatchObject({ model: "stack banca", value: true, runbook: "t", line: 2 });
+  expect(trace.some((e) => e.type === "stack" && e.runbook === "t")).toBe(true);
+  expect(() => markerStack({ ...base, stacks }, "lado")).toThrow("stack lado gives 2 answers to compare (a, b): a marker takes a stack with one answer, a join or a judge at the end");
+  const task = await run(`model banca = stack("banca");\ntext main() { return !banca{ faça }; }`, () => "x", { config: { stacks } });
+  expect(task.r.error?.message).toBe("a task goes to one model, and banca is a stack: a stack answers ?{ } markers");
+});
+
+test("a struct holds what its declaration says: from json(), with C's zero, its fields assigned and compared", async () => {
+  const { r } = await run(
+    `struct D { text t; int n; };
+text main() {
+    D a = json("{\\"t\\": \\"x\\", \\"n\\": 2.7, \\"extra\\": 1}");
+    D z;
+    z.t = "x";
+    z.n = 2.9;
+    return "\${a.n} \${z.n} \${a == z} \${json("[1]")}";
+}`,
+    () => "",
+  );
+  expect(r).toMatchObject({ ok: true, value: "2 2 true 1" });
+  const missing = await run(`struct D { text t; int n; };\ntext main() { D a = json("{\\"t\\": \\"x\\"}"); return a.t; }`, () => "");
+  expect(missing.r.error?.message).toBe("this D has no n");
+});
+
+test("grep() looks for the text as written, not a pattern: a term a model gave, with parentheses, is found", async () => {
+  const { r } = await run(`list<text> main() { write("a.ts", "run(bash())\\nnada\\n"); return grep("bash()", "."); }`, () => "", { mode: "acceptEdits" });
+  expect(r).toMatchObject({ ok: true, value: [expect.stringMatching(/a\.ts:1:run\(bash\(\)\)$/)] });
 });

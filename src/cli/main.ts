@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import {
   collectStats,
@@ -25,8 +25,11 @@ import {
   stackOutputs,
   Workspace,
   checkRunbook,
+  findSkill,
   mainArguments,
+  markerStack,
   parseRunbook,
+  skillFolders,
   RunbookError,
   RunbookRunner,
   type NodeResult,
@@ -361,9 +364,22 @@ function describeEvent(e: StoredEvent): string {
         ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed?.slice(0, 12)}…`
         : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.content ? `  ${short(e.content)}` : ""}`;
     case "decide": {
-      const value = e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value)) : e.chars !== undefined ? `${e.chars} characters` : "—";
-      return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${e.thought ? " · thought: asked with room" : ""}${e.retried ? " · asked again" : ""}${e.default ? " · ?? value" : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
+      const value =
+        e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))
+        : e.chars !== undefined ? `${e.chars} characters`
+        : e.items !== undefined ? `${e.items} item${e.items === 1 ? "" : "s"}`
+        : "—";
+      const flags = [
+        ...(e.think ? [e.think === "cot" ? "reasoned first" : "its own reasoning"] : []),
+        ...(e.thought ? ["thought: asked with room"] : []),
+        ...(e.retried ? ["asked again"] : []),
+        ...(e.default ? ["?? value"] : []),
+        ...(e.error ? [e.error] : []),
+      ];
+      return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${flags.map((f) => ` · ${f}`).join("")}  ${short(e.content)}`;
     }
+    case "task":
+      return `${time}  task         L${e.line ?? "?"} · ${e.model} · ${secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
     case "print":
       return `${time}  print        ${short(e.content)}`;
   }
@@ -525,8 +541,13 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   };
   if (args.model) core.router.target(args.model);
   let checked;
+  // the skills are looked for from the runbook's folder up; the stacks are the config's, with one answer
+  const folders = skillFolders(dirname(resolve(file)));
   try {
-    checked = checkRunbook(parseRunbook(source, file), (ref) => core.router.target(ref).ref);
+    checked = checkRunbook(parseRunbook(source, file), (ref) => core.router.target(ref).ref, {
+      skill: (name) => findSkill(name, folders),
+      stack: (name) => void markerStack(core.config, name),
+    });
   } catch (e) {
     if (e instanceof RunbookError) return problems([e]);
     throw e;
@@ -542,7 +563,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
       model = `(no model: ${(e as Error).message})`;
     }
     const decide = checked.models.decide ?? core.config.triage?.model ?? model;
-    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout)));
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref)));
     return EXIT.ok;
   }
 
@@ -582,6 +603,19 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     if (r.ok && out) process.stdout.write(out);
   }
   return r.interrupted ? EXIT.interrupted : r.ok ? EXIT.ok : EXIT.failure;
+}
+
+/** Whether a model is served by Ollama, which cuts a prompt longer than the model's num_ctx without saying (the lab, 29/11). */
+function servedByOllama(core: Core, ref: string): boolean {
+  try {
+    const t = core.router.target(ref);
+    const location = core.config.locations[t.location];
+    if (!t.provider || !location || !isMachine(location)) return false;
+    const provider = location.providers[t.provider];
+    return /ollama/i.test(t.provider) || (!!provider && "port" in provider && provider.port === 11434);
+  } catch {
+    return false;
+  }
 }
 
 main(process.argv.slice(2)).then(

@@ -165,8 +165,12 @@ kli run --dry examples/hello.runbook                                   # onde pe
 kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # o andamento no stderr, o return no stdout
 ```
 
-Esta é a primeira fatia: a linguagem, o `?{ }`, o `kli run` e o `--dry`. As tarefas (`!{ }`), as skills, o JSON e o
-resto vêm fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+Um `!{ … }` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a
+última mensagem dele é o valor. Uma `list<T>` ou um `struct` pede JSON dessa forma; `#include <skill>` põe uma skill à
+força nas tarefas e no que o modelo escreve; `?{ … } think` pede algumas linhas de raciocínio antes; e uma stack pode
+responder um marcador (`model banca = stack("revisao");`). O `examples/docs-em-dia.runbook` confere se as docs ainda
+dizem o que o código faz e corrige os detalhes. A composição, o `/runbook` na tela e o resto vêm fatia a fatia
+([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuração
 
