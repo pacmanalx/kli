@@ -113,7 +113,9 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 | Kimi Code | `-p` já age sozinho (recusa `--auto` e `--yolo` com `-p`) | não há plan com `-p`: roda isolado |
 
 - **Modo isolado:** sem pasta (o `kli check`) ou noutra máquina, o CLI roda isolado em `~/.kli/harness`. O Claude
-  Code roda sem ferramentas, sem MCP e sem hooks; o Antigravity, em `--mode plan --sandbox`, sem comandos, MCP nem URL.
+  Code roda sem ferramentas, sem MCP, sem hooks e sem `CLAUDE.md` (`--safe-mode`: em `~/.kli/harness` ele achava o
+  `~/.claude/CLAUDE.md` da pessoa subindo as pastas); o Antigravity, em `--mode plan --sandbox`, sem comandos, MCP nem
+  URL.
 - **Prompt de sistema** (29/11/2026): isolado, o Claude Code recebe o sistema do Kli em `--system-prompt` (`{system}`
   no preset; vazio se não houver), no lugar do prompt de agente dele. Com o prompt dele, o Haiku acertou 79 de 88
   decisões curtas; com o do Kli, 84, com 1/6 da entrada. Como agente e no plan, o prompt dele fica (ensina as

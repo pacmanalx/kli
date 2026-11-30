@@ -111,6 +111,8 @@ test("isolated, a CLI that takes a system prompt gets Kli's in place of its own;
   expect(await read(withSystem, { root: process.cwd(), mode: "default" })).toEqual({ args: ["--yes"], stdin: "<instructions>\nBe brief.\n</instructions>\n\noi" });
   // Claude Code isolated runs so; as an agent and in plan mode it keeps its own
   expect(CLI_PRESETS.claude!.modes.isolated.slice(-2)).toEqual(["--system-prompt", "{system}"]);
+  // and without the person's CLAUDE.md, which it finds walking up from ~/.kli/harness
+  expect(CLI_PRESETS.claude!.modes.isolated).toContain("--safe-mode");
   expect([...CLI_PRESETS.claude!.modes.agent, ...CLI_PRESETS.claude!.modes.plan]).not.toContain("{system}");
 });
 

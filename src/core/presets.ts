@@ -31,9 +31,11 @@ export const CLI_PRESETS: Record<
     format: "claude",
     // isolated: no tools, no MCP servers, none of the person's settings or hooks, and Kli's system prompt in place of
     // its own (a coding agent's, ~3.8k tokens), which an answer with no tools does not need: with it, Haiku answered 79
-    // of 88 decisions of a runbook and "No. Note: 97 is prime, so the right answer is yes"; without, 84 (29/11/2026)
+    // of 88 decisions of a runbook and "No. Note: 97 is prime, so the right answer is yes"; without, 84 (29/11/2026).
+    // --safe-mode leaves out the CLAUDE.md files too: in ~/.kli/harness, Claude Code walked up to the person's home and
+    // took ~/.claude/CLAUDE.md for a project's, and answered in the language it asks for ("Sim." for a yes or no).
     modes: {
-      isolated: ["--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--system-prompt", "{system}"],
+      isolated: ["--safe-mode", "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--system-prompt", "{system}"],
       plan: ["--permission-mode", "plan", ...CLAUDE_NO_SCHEDULE],
       agent: ["--dangerously-skip-permissions", ...CLAUDE_NO_SCHEDULE],
     },

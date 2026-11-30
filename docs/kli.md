@@ -322,7 +322,7 @@ isso, como agente e no plan, o Kli passa `--disallowedTools CronCreate,CronDelet
 roda um comando em segundo plano (`sleep 60 && date`), espera, e responde quando ele termina, o que o Kli mostra.
 
 Sem pasta (o `kli check`) ou noutra máquina (onde a pasta não existe), o CLI roda isolado na pasta neutra
-`~/.kli/harness`: Claude Code sem ferramentas, sem MCP e sem os hooks; Antigravity em `plan` e `sandbox`, sem
+`~/.kli/harness`: Claude Code sem ferramentas, sem MCP, sem os hooks e sem os `CLAUDE.md` (`--safe-mode`); Antigravity em `plan` e `sandbox`, sem
 comandos, MCP nem URL. Um CLI com argumentos próprios na configuração roda como eles dizem (o `claude-agent` do exemplo continua
 só lendo).
 
@@ -334,6 +334,11 @@ para ~700 tokens por decisão. Antes, chegou a responder "Não. Observação: 97
 sim". Como agente e no plan, o Claude Code fica com o prompt dele, que ensina as ferramentas, e o sistema do Kli
 continua na mensagem. Um sistema maior que 64 mil caracteres também vai na mensagem: o Linux não aceita um argumento
 maior que 128 KiB.
+
+O `--safe-mode` entrou pelo mesmo teste: rodando em `~/.kli/harness`, o Claude Code subia as pastas até a pasta
+pessoal, tomava o `~/.claude/CLAUDE.md` por instrução de projeto (o `--setting-sources project` não o barra) e
+respondia na língua que ele pede ("Sim." para um sim ou não), com ~300 tokens a mais. Com o `--safe-mode`, sem
+`CLAUDE.md`, skills, plugins nem hooks, e com o login de sempre (o `--bare` exigiria uma chave de API).
 
 **Antigravity sem comandos, MCP nem URL no plan.** Com `-p`, o `agy` recusa o que as regras dele não liberam (um
 comando, uma ferramenta de MCP, uma URL) e **encerra a execução ali**, como sucesso, só com a frase do que ia fazer.
