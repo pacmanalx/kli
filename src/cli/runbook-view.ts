@@ -46,15 +46,17 @@ export const shortModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref
 /** A model or a stack, in full: "laptop/ollama/qwen3:14b", "stack revisao". */
 const fullModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref);
 
-/** A marker as one line: ?{ its question, cut }, or !{ its task, cut }; a call to an included runbook by its name. */
+/** A marker as one line: ?("its question, cut"), or !("its task, cut"); a call to an included runbook by its name. */
 export function markerLabel(point: Pick<Point, "marker">, source: string, max = 48): string {
   const { marker } = point;
   if (marker.kind === "call") return `${marker.callee}()`;
-  const text = source.slice(marker.span.start, marker.span.end);
-  const body = text.slice(text.indexOf("{") + 1, text.lastIndexOf("}")).split("\n")[0]!.replace(/\s+/g, " ").trim();
-  const cut = body.length > max ? body.slice(0, max - 1) + "…" : body;
-  return `${marker.kind === "task" ? "!" : "?"}${marker.model ?? ""}{ ${cut} }`;
+  // the text as written: its words, $name where it cites a value, ${…} as it is
+  const text = marker.parts.map((p) => ("text" in p ? p.text : "ref" in p ? `$${p.ref}` : source.slice(p.inline.span.start, p.inline.span.end))).join("").replace(/\s+/g, " ");
+  return `${marker.kind === "task" ? "!" : "?"}${marker.model ?? ""}("${cutText(text, max)}")`;
 }
+
+/** A text cut to `max` characters, with … at the end. */
+const cutText = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 
 /** The skills that go with a point: all of them with a task and with what env.model writes; with a decision, those for decisions. */
 export function pointSkills(point: Pick<Point, "token">, skills: Skill[]): Skill[] {
@@ -135,7 +137,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       return `  ${at(e.line)} ${e.name}() → ${e.error ? red("✕", color) : dim(`${((e.ms ?? 0) / 1000).toFixed(1)}s`, color)}`;
     case "decide": {
       const q = e.question.replace(/\s+/g, " ");
-      const question = `?{ ${q.length > 48 ? q.slice(0, 47) + "…" : q} }`;
+      const question = `?("${cutText(q, 48)}")`;
       const flags = [
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
@@ -149,7 +151,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
     }
     case "task": {
       const t = e.text.replace(/\s+/g, " ");
-      const task = `!{ ${t.length > 48 ? t.slice(0, 47) + "…" : t} }`;
+      const task = `!("${cutText(t, 48)}")`;
       if (e.phase === "start") return `  ${at(e.line)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
       const done = [`${e.steps} step${e.steps === 1 ? "" : "s"}`, shortModel(e.model), `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].join(" · ");
       return `  ${at(e.line)} ${task} → ${e.steps ? dim(done, color) : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;

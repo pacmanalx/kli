@@ -11,16 +11,16 @@ const errors = (source: string, resolve?: (ref: string) => string) => check(sour
 test("the token comes from where the marker is, and with it who answers", () => {
   const c = check(`model forte = "x";
   text main() {
-    if (?{ a? }) print("1");
-    while (not ?{ b? } and ?{ c? }) break;
-    int(0..10) n = ?{ quantos? };
-    num m = ?{ quanto? } ?? 0.5;
-    switch (?{ qual? }) { case detalhe: case sentido: break; default: break; }
-    text t = ?{ escreva };
-    t += ?{ mais } + "\\n";
-    if (?{ quantos? } > 3) print("x");
-    bool b = ?forte{ difícil? };
-    return ?{ fim };
+    if (?("a?")) print("1");
+    while (not ?("b?") and ?("c?")) break;
+    int(0..10) n = ?("quantos?");
+    num m = ?("quanto?") ?? 0.5;
+    switch (?("qual?")) { case "detalhe": case "sentido": break; default: break; }
+    text t = ?("escreva");
+    t += ?("mais") + "\\n";
+    if (?("quantos?") > 3) print("x");
+    bool b = ?forte("difícil?");
+    return ?("fim");
   }`);
   expect(c.errors).toEqual([]);
   expect(c.points.map((p) => [p.marker.span.line, p.token, p.who])).toEqual([
@@ -43,7 +43,7 @@ test("--dry's how often: per item of a foreach, inside an if's yes or no, in a f
   expect(c.errors).toEqual([]);
   expect(c.points.map((p) => p.where)).toEqual(["per idioma", "per idioma · if L14 is yes"]);
   expect([...c.calls].sort()).toEqual(["print", "write"]);
-  const f = check(`text pergunta(text x) { return ?{ $x? }; }
+  const f = check(`text pergunta(text x) { return ?("$x?"); }
   text main() { for (int i = 0; i < 2; i++) { if (len("a") > 0) print("x"); else pergunta("a"); } return ""; }`);
   expect(f.points.map((p) => p.where)).toEqual(["in pergunta()"]);
 });
@@ -54,7 +54,7 @@ test("the models written in the text are named as the config names them, and che
     if (!known[ref]) throw new Error(`location "${ref}" is not declared`);
     return known[ref]!;
   };
-  const c = check(`model forte = "big"; text main() { env.decide = "small"; env.model = "nope"; return ?forte{ x }; }`, resolve);
+  const c = check(`model forte = "big"; text main() { env.decide = "small"; env.model = "nope"; return ?forte("x"); }`, resolve);
   expect(c.models).toEqual({ decide: "laptop/o/small", vars: { forte: "laptop/o/big" } });
   expect(c.errors.map((e) => [e.at!.line, e.message])).toEqual([[1, 'location "nope" is not declared']]);
 });
@@ -97,25 +97,22 @@ test("names, calls, break and return are checked, every problem at once", () => 
 test("a marker's problems: an unknown model, ex: lines that do not fit, a switch on numbers", () => {
   expect(
     errors(`text main() {
-    bool a = ?forte{ x };
-    list<text> l = ?{ quais? };
-    bool b = ?{ $x e $y?
-      ex: "a" -> yes };
-    switch (?{ qual?
-      ex: "a" -> outro }) { case um: break; }
-    int(1..3) n = ?{ quantos?
-      ex: "x" -> 7 };
-    switch (?{ qual? }) { case 1: break; }
+    bool a = ?forte("x");
+    list<text> l = ?("quais?");
+    bool b = ?("$x e $y?", ex("a", "yes"));
+    switch (?("qual?", ex("a", "outro"))) { case "um": break; }
+    int(1..3) n = ?("quantos?", ex("x", "7"));
+    switch (?("qual?")) { case 1: break; }
     return "";
   }`).map((e) => e.replace(/^\d+: /, "")),
   ).toEqual([
-    "?forte{ }: forte is not declared (model forte = \"location/provider/model\";)",
+    "?forte(…): forte is not declared (model forte = \"location/provider/model\";)",
     "x is not declared",
     "y is not declared",
     "an ex: line puts one value in the question, and this one cites 2 ($x, $y)",
     "this ex: answers outro, but the marker asks one of: um",
     "this ex: answers 7, but the marker asks a number from 1 to 3",
-    "a switch on a ?{ } chooses between words: its cases are words or texts",
+    'a switch on a question chooses between words: its cases are texts (case "detalhe":)',
   ]);
 });
 
@@ -123,15 +120,15 @@ test("slice 2: a list or a struct asks env.model for JSON of its form; a task is
   const c = check(`struct D { text trecho; int(0..5) n; };
 model forte = "x";
 text main() {
-    list<D> ds = ?{ quais? } think;
-    D um = ?{ qual? };
-    list<text> termos = ?{ quais termos? };
-    list nomes = ?{ quais nomes? };
+    list<D> ds = ?("quais?") think;
+    D um = ?("qual?");
+    list<text> termos = ?("quais termos?");
+    list nomes = ?("quais nomes?");
     foreach (d in ds) print(d.trecho + "\${d.n}");
-    um.n = ?{ quantos? };
-    text r = !{ corrija $um.trecho };
-    !forte{ revise };
-    bool b = ?{ ok? } think;
+    um.n = ?("quantos?");
+    text r = !("corrija $um.trecho");
+    !forte("revise");
+    bool b = ?("ok?") think;
     return r;
 }`);
   expect(c.errors).toEqual([]);
@@ -153,13 +150,11 @@ test("slice 2's problems: a field that is not there, think on a text, a struct i
     errors(`struct A { text x; A a; };
 struct D { text t; };
 text main() {
-    D d = ?{ qual? };
+    D d = ?("qual?");
     print(d.nada);
-    text s = ?{ escreva } think;
-    list<D> l = ?{ quais em $s?
-      ex: "a" -> [{"t": 1}]
-      ex: "b" -> nada };
-    !nao{ faça };
+    text s = ?("escreva") think;
+    list<D> l = ?("quais em $s?", ex("a", "[{\\"t\\": 1}]"), ex("b", "nada"));
+    !nao("faça");
     3.x = 1;
     return "";
 }`),
@@ -167,9 +162,9 @@ text main() {
     "1: struct A contains itself (through a): a JSON value has an end",
     "5: d is a D: it has t, not nada",
     "6: think asks for reasoning before an answer that closes in a word, a number or JSON; a text is written out already",
-    "9: this ex: answers nada, but the marker asks JSON of a list<D>",
-    "10: !nao{ }: nao is not declared (model nao = \"location/provider/model\";)",
-    "11: only env's fields and a struct's take a value: 3 is int",
+    "7: this ex: answers nada, but the marker asks JSON of a list<D>",
+    "8: !nao(…): nao is not declared (model nao = \"location/provider/model\";)",
+    "9: only env's fields and a struct's take a value: 3 is int",
   ]);
 });
 
@@ -195,7 +190,7 @@ test("stack(): a model that is a stack, checked by the config", () => {
   const stack = (name: string) => {
     if (name !== "banca") throw new Error(`the config has no stack ${name}`);
   };
-  const c = checkRunbook(parseRunbook(`model banca = stack("banca");\nmodel outra = stack("nada");\ntext main() { bool b = ?banca{ ok? }; return ""; }`), undefined, { stack });
+  const c = checkRunbook(parseRunbook(`model banca = stack("banca");\nmodel outra = stack("nada");\ntext main() { bool b = ?banca("ok?"); return ""; }`), undefined, { stack });
   expect(c.models.vars).toEqual({ banca: "stack:banca", outra: "stack:nada" });
   expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual(["2: the config has no stack nada"]);
 });
@@ -204,7 +199,7 @@ test("#include \"x.runbook\": its functions are checked like ours; a missing fil
   const files: Record<string, string> = {
     "a.runbook": '#include "b.runbook"\ntext main(text x) { return b(x); }',
     "b.runbook": '#include "a.runbook"\ntext main(text y) { return y; }',
-    "ok.runbook": 'struct R { text t; };\nR main(text s, int n = 1) { return ?{ resuma $s }; }\nint dobro(int n) { return n * 2; }',
+    "ok.runbook": 'struct R { text t; };\nR main(text s, int n = 1) { return ?("resuma $s"); }\nint dobro(int n) { return n * 2; }',
     "ruim.runbook": "text main() {\n  return nada;\n}",
   };
   const runbook = (path: string) => (files[path] !== undefined ? { file: path, source: files[path]! } : undefined);
@@ -228,10 +223,15 @@ test("#include \"x.runbook\": its functions are checked like ours; a missing fil
 });
 
 test("from list: env.decide chooses one of the items; the value has the item's type; a value that is not a list is said", () => {
-  const c = check(`struct P { text n; };\ntext main() {\n  list<P> ps = [];\n  P p = ?{ qual? } from ps;\n  text t = ?{ qual? } from "abc";\n  return p.n;\n}`);
+  const c = check(`struct P { text n; };\ntext main() {\n  list<P> ps = [];\n  P p = ?("qual?") from ps;\n  text t = ?("qual?") from "abc";\n  return p.n;\n}`);
   expect(c.points.map((p) => [p.marker.span.line, p.token, p.who])).toEqual([
     [4, { kind: "choice" }, "env.decide"],
     [5, { kind: "choice" }, "env.decide"],
   ]);
   expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual(['5: from takes a list to choose from: "abc" is text']);
+});
+
+test("env.mode takes a text: the word alone is said, with how to write it", () => {
+  expect(errors('text main() { env.mode = plan; return ""; }')).toEqual(['1: env.mode takes a text: env.mode = "plan";']);
+  expect(errors('text main() { env.mode = "acceptEdits"; return ""; }')).toEqual([]);
 });

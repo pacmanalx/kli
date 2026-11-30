@@ -46,10 +46,7 @@ test("the hello world: main with an argument, a list, a foreach, an if with a ma
 
 test("a marker: its question in one paragraph, $name and $name.field cited, ${…} inline, ex: lines and ??", () => {
   const p = parseRunbook(`text main() {
-    x = ?{ por que o CI
-           falhou, pela saída $saida e $d.trecho (\${len(itens)} itens), custa \\$5?
-           ex: "ECONNRESET while downloading bun" -> instavel
-           ex: no space left -> infraestrutura } ?? "codigo";
+    x = ?("por que o CI falhou, pela saída $saida e $d.trecho (\${len(itens)} itens), custa \\$5?", ex("ECONNRESET while downloading bun", "instavel"), ex("no space left", "infraestrutura")) ?? "codigo";
     return x;
   }`);
   const ask = (body(p)[0] as Extract<Stmt, { kind: "assign" }>).value as Ask;
@@ -72,13 +69,13 @@ test("a marker: its question in one paragraph, $name and $name.field cited, ${�
 test("a marker with a model of its own, ranges, durations, switch cases that share a body, for and do", () => {
   const p = parseRunbook(`model forte = "vertex/google/gemini-3.1-pro-preview";
   void main() {
-    int(0..10) n = ?forte{ quantos? };
+    int(0..10) n = ?forte("quantos?");
     num(-1..1) z = 0.5;
     sleep(10min);
     for (int i = 0; i < 3; i++) { continue; }
     do { n--; } while (n > 0);
-    switch (?{ qual? }) {
-      case a: case "b c":
+    switch (?("qual?")) {
+      case "a": case "b c":
         break;
       case -1:
       default:
@@ -108,12 +105,12 @@ test("precedence: not before and before or; comparison before and; * before +; e
 
 test("a problem says where it is and what to write instead", () => {
   expect(problem("text main() {\n  if (a && b) x();\n}")).toEqual({ line: 2, col: 9, message: "write and instead of &&" });
-  expect(problem("text main() { x = !y; }").message).toBe("write not instead of ! (the ! is for tasks, !{ … })");
+  expect(problem("text main() { x = !y; }").message).toBe("write not instead of ! (the ! is for tasks, !(\"…\"))");
   expect(problem('text main() { x = "a\nb"; }').message).toBe("this text has no closing quote on its line");
   expect(problem("text main() { sleep(10seg); }").message).toMatch(/a duration is written 10s, 5min/);
   expect(problem("text main() { return 1 }")).toEqual({ line: 1, col: 24, message: "expected ; before }" });
   expect(problem("text main() { return 1")).toMatchObject({ message: "expected ; at the end" });
-  expect(problem("text main() {\n  x = ?{ sem fim;\n")).toMatchObject({ line: 2, col: 7, message: "this ?{ has no closing }" });
+  expect(problem("text main() {\n  x = ?{ sem fim };\n}")).toMatchObject({ line: 2, col: 7, message: 'write ?("…"): a marker\'s text goes in quotes, as any text (the ?{ } form changed in Kli 0.7)' });
   expect(problem("text main() { int(5..1) x = 3; }").message).toBe("the range 5..1 is empty");
   expect(problem("main() {}").message).toMatch(/expected a function/);
 });
@@ -132,12 +129,12 @@ struct Divergencia {
     list<int(1..4)> aulas;
 };
 
-Divergencia uma(text t) { return ?{ onde $t? }; }
+Divergencia uma(text t) { return ?("onde $t?"); }
 
 int main() {
-    list<Divergencia> achadas = ?{ onde? } think ?? [];
-    foreach (Divergencia d in achadas) !forte{ corrija $d.trecho };
-    text r = !{ resuma };
+    list<Divergencia> achadas = ?("onde?") think ?? [];
+    foreach (Divergencia d in achadas) !forte("corrija $d.trecho");
+    text r = !("resuma");
     return 0;
 }
 `;
@@ -164,16 +161,45 @@ test("slice 2's problems say what to write", () => {
   expect(problem("#define X 1\ntext main() {}").message).toMatch(/^unknown directive #define/);
   expect(problem("struct D { text a; }\ntext main() {}").message).toMatch(/^expected ; after the \} of struct D, as in C/);
   expect(problem("struct D { };").message).toBe("struct D has no fields");
-  expect(problem('text main() { !{ faça } ?? "x"; }').message).toMatch(/^a task has no \?\? value/);
+  expect(problem('text main() { !("faça") ?? "x"; }').message).toMatch(/^a task has no \?\? value/);
   expect(problem("text main() { struct D { text a; }; }").message).toMatch(/^a struct is declared at the top of the file/);
-  expect(problem("text main() { x = !{   }; }").message).toBe("this task says nothing to do");
+  expect(problem('text main() { x = !("   "); }').message).toBe("this task says nothing to do");
 });
 
 test("slice 3: #include of a runbook becomes a function named after the file; from list after a marker", () => {
-  const p = parseRunbook('#include "ops/achar-codigo.runbook"\ntext main() { text r = ?{ qual? } think from opcoes ?? "x"; return r; }');
+  const p = parseRunbook('#include "ops/achar-codigo.runbook"\ntext main() { text r = ?("qual?") think from opcoes ?? "x"; return r; }');
   expect(p.uses.map(({ span, ...u }) => u)).toEqual([{ path: "ops/achar-codigo.runbook", name: "achar_codigo" }]);
   const [decl] = body(p);
   expect(decl).toMatchObject({ init: { kind: "ask", think: true, from: { kind: "name", name: "opcoes" }, orElse: { kind: "text" } } });
   expect(problem('#include "notas.txt"\ntext main() {}').message).toMatch(/a runbook's file ends in .runbook/);
   expect(problem('#include "2-passos.runbook"\ntext main() {}').message).toMatch(/would be the function 2_passos\(\), which is not a name/);
+});
+
+test("texts in quotes: a marker's text is a text, texts side by side are one, examples are ex(…), and the old forms are said", () => {
+  const p = parseRunbook(`text main() {
+    text a = ?forte("onde $c contradiz "
+                    "\${len(c)} linhas?", ex("um 'valor'", "nada"), ex("dois", "tudo"));
+    !("corrija $d.trecho");
+    text q = "uma pergunta pronta";
+    text b = ?(q) think;
+    return "um " "texto";
+}`);
+  const [a, task, , b, ret] = body(p);
+  expect(a).toMatchObject({
+    init: {
+      kind: "ask",
+      model: "forte",
+      parts: [{ text: "onde " }, { ref: "c" }, { text: " contradiz " }, { inline: { kind: "call", callee: "len" } }, { text: " linhas?" }],
+      examples: [{ input: "um 'valor'", answer: "nada" }, { input: "dois", answer: "tudo" }],
+    },
+  });
+  expect(task).toMatchObject({ expr: { kind: "task", parts: [{ text: "corrija " }, { ref: "d.trecho" }] } });
+  // a text kept in a variable goes as it is
+  expect(b).toMatchObject({ init: { kind: "ask", think: true, parts: [{ inline: { kind: "name", name: "q" } }] } });
+  expect(ret).toMatchObject({ value: { kind: "text", parts: ["um ", "texto"] } });
+  expect(problem('text main() { x = ?{ qual? }; }').message).toMatch(/^write \?\("…"\): a marker's text goes in quotes/);
+  expect(problem('text main() { switch (x) { case detalhe: break; } }').message).toBe('write case "detalhe": a text goes in quotes');
+  expect(problem('text main() { !("faça", ex("a", "b")); }').message).toBe("a task takes only its text");
+  expect(problem('text main() { x = ?("qual?", "outro"); }').message).toMatch(/^after the text, a question takes examples: ex\("a value", "its answer"\)/);
+  expect(problem('text main() { x = ?("qual?", ex("$a", "b")); }').message).toMatch(/^the example's value is a plain text, without \$/);
 });

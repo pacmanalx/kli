@@ -30,13 +30,13 @@ type Want = { type: SType; of?: SType; min?: number; max?: number; ref?: TypeRef
 
 /** A point where the runbook asks a model: what --dry lists. */
 export interface Point {
-  /** A question (?{ }), a task (!{ }), or a call to an included runbook. */
+  /** A question (?("…")), a task (!("…")), or a call to an included runbook. */
   marker: Ask | Task | CallExpr;
   /** What a question asks for; a task gives its last message. */
   token?: Token;
   /** A call to an included runbook: its file and how many points it has. */
   runbook?: { file: string; points: number };
-  /** "env.decide", "env.model", or the model variable of a ?name{ } or !name{ }. */
+  /** "env.decide", "env.model", or the model variable of a ?name("…") or !name("…"). */
   who: string;
   /** How often it runs: "once", "per idioma · if L7 is yes". */
   where: string;
@@ -446,7 +446,7 @@ class Checker {
       case "switch": {
         const labels = s.cases.flatMap((c) => c.labels);
         const asked = s.subject.kind === "ask";
-        if (asked && labels.some((l) => typeof l === "number")) this.err("a switch on a ?{ } chooses between words: its cases are words or texts", s.span);
+        if (asked && labels.some((l) => typeof l === "number")) this.err('a switch on a question chooses between words: its cases are texts (case "detalhe":)', s.span);
         const words = labels.map(String);
         const seen = new Set<string>();
         for (const w of words) {
@@ -506,7 +506,8 @@ class Checker {
       this.expr(s.value, scope);
       return;
     }
-    if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && (s.value.name === "acceptEdits" || s.value.name === "plan")) return;
+    if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && ["default", "acceptEdits", "plan"].includes(s.value.name))
+      return this.err(`env.mode takes a text: env.mode = "${s.value.name}";`, s.value.span);
     const want: Want =
       s.op === "=" && target.ref ? wantOf(target.ref)
       : s.op === "+=" && target.type === "text" ? { type: "text" }
@@ -642,7 +643,7 @@ class Checker {
       this.expr(right, scope, { type: "bool" });
       return { type: "bool" };
     }
-    // a marker on one side takes its type from the other side (?{ quantos? } > 3 asks a number)
+    // a marker on one side takes its type from the other side (?("quantos?") > 3 asks a number)
     const [a, b] = left.kind === "ask" && right.kind !== "ask" ? [right, left] : [left, right];
     const ta = this.expr(a, scope);
     const want: Want | undefined =
@@ -668,7 +669,7 @@ class Checker {
       const shape = shapeOf(want.ref ?? { name: "list", span: e.span }, this.structs);
       token = shape ? { kind: "json", shape } : { kind: "text" };
     } else {
-      this.err(`a ?{ } cannot give a ${want.type}`, e.span);
+      this.err(`a question cannot give a ${want.type}`, e.span);
       token = { kind: "text" };
     }
     if (token.kind === "option" && !token.labels.length) this.err("this switch has no case to choose from", e.span);
@@ -685,7 +686,7 @@ class Checker {
   }
 
   /**
-   * `?{ … } from list`: env.decide chooses one of the list's items, known only as it runs (files, runbooks); the value
+   * `?("…") from list`: env.decide chooses one of the list's items, known only as it runs (files, runbooks); the value
    * is the item itself.
    */
   private choice(e: Ask, scope: Scope): Var {
@@ -707,11 +708,11 @@ class Checker {
     return { type: "text" };
   }
 
-  /** The model variable of a ?name{ } or !name{ }. */
+  /** The model variable of a ?name("…") or !name("…"). */
   private named(sign: string, name: string, scope: Scope, at: Span): string | undefined {
     const v = scope.find(name);
-    if (!v) this.err(`${sign}${name}{ }: ${name} is not declared (model ${name} = "location/provider/model";)`, at);
-    else if (v.type !== "model") this.err(`${sign}${name}{ }: ${name} is ${v.type}, not a model`, at);
+    if (!v) this.err(`${sign}${name}(…): ${name} is not declared (model ${name} = "location/provider/model";)`, at);
+    else if (v.type !== "model") this.err(`${sign}${name}(…): ${name} is ${v.type}, not a model`, at);
     else return name;
     return undefined;
   }

@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?{ } (o token decisório) e faz as tarefas !{ }. Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -30,7 +30,15 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 
 - **C:** `;` obrigatório; `int` corta o que vem depois do ponto ao ser guardado; `switch` sem `break` segue para o
   próximo `case`; o que é zero, texto vazio ou lista vazia é falso. Escopos de bloco, como no C.
-- **`and`, `or`, `not`:** o `!` é das tarefas (`!{ }`); `&&`, `||` e `!` dão erro dizendo o que escrever.
+- **Texto sempre entre aspas** (decisão do Alexandre, 30/11/2026, Kli 0.7.0): o texto de um marcador (`?("…")`,
+  `!("…")`), os rótulos do `case` (`case "detalhe":`) e o `env.mode` (`env.mode = "plan";`). Uma palavra sem aspas é
+  sempre um nome da linguagem ou uma variável. A forma antiga (`?{ … }`, `case detalhe:`, `env.mode = plan`) é
+  recusada com a mensagem que diz como escrever. Aspas dentro do texto: as simples (`'olá, $quem'`) ou `\"`. Um texto
+  longo vai em **textos lado a lado**, que são um só, como no C (`"a" "b"`), em qualquer lugar.
+- **O marcador:** o sinal, o modelo opcional e os parênteses: `?("…")`, `?forte("…")`, `!("…")`. Dentro, o texto (um
+  ou mais textos lado a lado; ou uma variável de texto, que vai como está, sem blocos `<var>`) e, numa pergunta, os
+  exemplos `ex("o valor", "a resposta")`, textos sem `$`. Depois do `)`: `think`, `from lista`, `?? valor`.
+- **`and`, `or`, `not`:** o `!` é das tarefas (`!("…")`); `&&`, `||` e `!` dão erro dizendo o que escrever.
 - **`x = valor` declara** `x` no escopo em que está, se ainda não existir.
 - **Textos:** `$nome`, `$nome.campo` e `${expressão}`, que pode ter textos dentro (`"${join(l, "+")}"`). `\$` é um `$`.
 - **Durações:** `300ms`, `10s`, `5min`, `2h` viram milissegundos.
@@ -42,15 +50,15 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `d.campo = x;` muda um campo, com o tipo dele; `==` compara campo a campo; sem valor, cada campo tem o zero do C.
 - **`#include <skill>`, `<skill#seção>` e `<skill#seção> for decisions`** no topo. Um comentário depois da diretiva é
   comentário (o léxico corta a diretiva no `//`). O `for decisions` exige uma seção (seção 3).
-- **`!{ … }` e `!nome{ … }`** são uma expressão que dá um texto; não têm `ex:` nem `??`.
+- **`!("…")` e `!nome("…")`** são uma expressão que dá um texto; não têm `ex(…)` nem `??`.
 - **`#include "x.runbook"`** (`Program.uses`): o `main` dele vira a função com o nome do arquivo (`-` e `.` viram
   `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
   conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
-- **`?{ … } from lista`** depois do marcador (antes do `??`).
+- **`?("…") from lista`** depois do marcador (antes do `??`).
 - **O que vem depois** (`superpose`, `collapse`, `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER`
   no `parser.ts`), e não como erro de sintaxe.
 
-## 3. O marcador `?{ }`
+## 3. O marcador `?("…")`
 
 - **O tipo do token vem do lugar** (`check.ts`, `Want`): `if`, `while`, `do`, `for` e os lados de `and`, `or` e
   `not` pedem sim ou não; um `switch`, um dos `case` (palavras ou textos, nunca números); uma variável `int` ou `num`,
@@ -69,7 +77,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   else"); a lista de objetos e o objeto com a forma do `struct` (`{"trecho": text, "n": integer from 0 to 5}`, como o
   experimento 9 escreveu). O leitor (`readJson`) tira cercas e texto em volta, aceita número em texto, `"yes"` num
   `bool` e `{"itens": […]}` por uma lista, e larga o campo não pedido; campo que falta, item fora da forma ou número
-  fora da faixa é fora do formato (nova tentativa, depois `??`). O `ex:` de um JSON precisa ser JSON da forma.
+  fora da faixa é fora do formato (nova tentativa, depois `??`). O `ex(…)` de um JSON precisa ser JSON da forma.
 - **Skills (`#include`), o escopo medido** (29/11, experimento 3 e "modelos e prompt"): os blocos `<skill name="x">`
   vão antes da linha `SYSTEM` (como o lab mandou), **em tudo o que o `env.model` escreve (texto, JSON) e nas
   tarefas**; nas decisões do `env.decide`, **só** as incluídas `for decisions`, e só a seção. Não ponha a skill inteira
@@ -77,12 +85,12 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   (`skills.ts`): `~/.kli/skills`, `~/.claude/skills`, `.claude/skills` de `/` até a pasta do runbook, a mais perto
   vence; só o `SKILL.md`, sem o cabeçalho YAML. A seção é achada sem número, marcas e acentos; ambígua ou ausente é
   erro do `check` com a lista dos títulos.
-- **`think`** (`?{ … } think`): para quem não raciocina sozinho, o `cot` do lab (`COT`: "First think it through…
+- **`think`** (`?("…") think`): para quem não raciocina sozinho, o `cot` do lab (`COT`: "First think it through…
   ANSWER: …"), 700 tokens, lido depois do último `ANSWER:`, e a nova tentativa do mesmo desenho ("End with one last
   line, ANSWER: …"). Um modelo visto nesta rodada pensando sozinho (`thinkingTokens` ou `thought`) recebe o pedido
   normal com 32 + 4.096: o `cot` não ajudou os gpt-oss. Não vale num texto. O Ollama pelo `/v1` não diz que o modelo
   pensou: lá o gpt-oss recebe o `cot`.
-- **`ex:`** vira um par de turnos antes da pergunta, com o valor do exemplo **entre aspas no lugar do `$nome`** (como
+- **`ex("valor", "resposta")`** vira um par de turnos antes da pergunta, com o valor do exemplo **entre aspas no lugar do `$nome`** (como
   o lab mediu). Só com um valor citado; a resposta do exemplo precisa caber no token (um dos `case`, um número na
   faixa), e o `check` confere.
 - **O leitor** (`readAnswer`) tira tags, crases, negrito, aspas e o formato repetido na frente; o sim ou não vale pela
@@ -108,7 +116,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **O `bash()` espera o comando acabar** (sem o limite de 120 s do Bash do modelo); o Esc para.
 - **O Esc também para um laço que nunca pergunta a um modelo:** o `tick()` cede a vez a cada 256 passos.
 - **`kli run` não tem a quem perguntar**, como o `kli -p`: o que pede permissão é recusado, com a linha e o motivo.
-- **Uma tarefa `!{ }`** é uma `Session` do Kli no `Workspace` do runbook (a mesma permissão, o mesmo `env.mode`): o
+- **Uma tarefa `!("…")`** é uma `Session` do Kli no `Workspace` do runbook (a mesma permissão, o mesmo `env.mode`): o
   prompt de sistema é o da configuração mais as skills, e a sessão põe a pasta e o `AGENTS.md`/`CLAUDE.md`. Sem teto de
   passos nem de tempo (decisão de 03/11). Um CLI como agente segue a própria regra de modo (no normal, age sozinho, como
   no `kli -p`). Uma tarefa não vai para uma stack: a stack trabalha em cópias, e aplicar o que ela mudou pede alguém.
@@ -122,7 +130,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   ordem embaralhada por `draws(semente, n)`: o lab viu um modelo escolher pela posição. O leitor aceita a exata ou a
   única citada; o valor é o próprio item. O corte de tokens cresce com a opção mais longa (um caminho não cabe em 32).
 - **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
-  com `env.mode = plan` deixaria a tela em plan.
+  com `env.mode = "plan"` deixaria a tela em plan.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -151,7 +159,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 
 ## 6. Fatias
 
-Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!{ }`, skills, JSON, `think` e a
+Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0) e a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): linha
 livre (#6); incerteza e sementes (#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay,
