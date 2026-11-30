@@ -114,7 +114,7 @@ Usage:
   kli sessions [id]       list recent sessions, or show one session's trace
   kli stats [--days N]    charts from the traces: outcomes, latency and tokens by model, answers per day
   kli stackbuilder        a page in the browser to draw the stacks as graphs, test them and save them
-  kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?{ }
+  kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")
   kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
   kli golem               show the mascot and its poses
 

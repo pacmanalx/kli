@@ -25,21 +25,21 @@ int main(text pasta = "docs", text fonte = "src") {
 
     foreach (doc in docs) {
         text conteudo = read(doc);
-        if (not ?{ $conteudo descreve como um programa se comporta (e não só história ou planos)? })
+        if (not ?("$conteudo descreve como um programa se comporta (e não só história ou planos)?"))
             continue;
 
         text codigo = achar_codigo(conteudo, fonte);
 
         // the extraction that cannot be wrong: reasoning first (think), and the form of each item from the struct
-        list<Divergencia> achadas = ?{ onde $conteudo contradiz $codigo? Só o que o código contradiz de fato. } think;
+        list<Divergencia> achadas = ?("onde $conteudo contradiz $codigo? Só o que o código contradiz de fato.") think;
 
         foreach (d in achadas) {
-            switch (?{ $d é um detalhe (um número, um nome, uma flag) ou muda o sentido do texto? }) {
-                case detalhe:
-                    !{ em $doc, corrija $d.trecho para dizer o que $d.codigo faz; não mexa no resto };
+            switch (?("$d é um detalhe (um número, um nome, uma flag) ou muda o sentido do texto?")) {
+                case "detalhe":
+                    !("em $doc, corrija $d.trecho para dizer o que $d.codigo faz; não mexa no resto");
                     corrigidas++;
                     break;
-                case sentido:
+                case "sentido":
                     relatorio += "- **$doc**: $d.trecho (o código: $d.codigo)\n";
                     break;
             }

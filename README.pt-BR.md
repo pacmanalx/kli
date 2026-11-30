@@ -141,7 +141,7 @@ Mais:
 ## Runbooks
 
 Um runbook é um programa com a estrutura de C e linguagem natural dentro dos marcadores. O Kli roda as variáveis, os
-laços e as contas; um modelo só responde cada `?{ … }`, e o lugar do marcador diz o que ele responde: sim ou não num
+laços e as contas; um modelo só responde cada `?("…")`, e o lugar do marcador diz o que ele responde: sim ou não num
 `if`, um dos casos num `switch`, um número num `int`, um texto no resto. Cada decisão vai para o rastro, com a
 mensagem exata que o modelo recebeu.
 
@@ -150,8 +150,8 @@ text main(text quem = "mundo") {
     list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
     text saida = "";
     foreach (idioma in idiomas) {
-        if (?{ $idioma é uma língua de um povo de verdade? })
-            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        if (?("$idioma é uma língua de um povo de verdade?"))
+            saida += ?("escreva 'olá, $quem' em $idioma, só a frase") + "\n";
         else
             print("pulei $idioma");
     }
@@ -165,11 +165,11 @@ kli run --dry examples/hello.runbook                                   # onde pe
 kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # o andamento no stderr, o return no stdout
 ```
 
-Um `!{ … }` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a
+Um `!("…")` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a
 última mensagem dele é o valor. Uma `list<T>` ou um `struct` pede JSON dessa forma; `#include <skill>` põe uma skill à
-força nas tarefas e no que o modelo escreve; `?{ … } think` pede algumas linhas de raciocínio antes; e uma stack pode
+força nas tarefas e no que o modelo escreve; `?("…") think` pede algumas linhas de raciocínio antes; e uma stack pode
 responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
-"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?{ … } from runbooks("ops/*.runbook"))`). O
+"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
 `/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
 resto vem fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).

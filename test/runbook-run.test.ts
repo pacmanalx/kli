@@ -139,12 +139,10 @@ test("ex: lines become turns, with the example's value in the place of the cited
   const { r, calls } = await run(
     `text main(text saida = "TypeError at lista.ts:40") {
       text r = "";
-      switch (?{ por que o CI falhou, pela saída $saida?
-                 ex: "ECONNRESET while downloading bun" -> instavel
-                 ex: "no space left on device" -> infraestrutura }) {
-        case codigo: r += "codigo ";
-        case instavel: r += "instavel"; break;
-        case infraestrutura:
+      switch (?("por que o CI falhou, pela saída $saida?", ex("ECONNRESET while downloading bun", "instavel"), ex("no space left on device", "infraestrutura"))) {
+        case "codigo": r += "codigo ";
+        case "instavel": r += "instavel"; break;
+        case "infraestrutura":
         default: r = "outro";
       }
       return r;
@@ -159,23 +157,23 @@ test("ex: lines become turns, with the example's value in the place of the cited
 });
 
 test("an answer out of format is asked again once, saying what came wrong; then ?? gives its value, or the runbook stops at the line", async () => {
-  const again = await run(`text main() { int(0..10) n = ?{ quantos? }; return "\${n}"; }`, (_, last) => (last.startsWith("That is not") ? "7" : "eleven"));
+  const again = await run(`text main() { int(0..10) n = ?("quantos?"); return "\${n}"; }`, (_, last) => (last.startsWith("That is not") ? "7" : "eleven"));
   expect(again.r).toMatchObject({ ok: true, value: "7", inferences: 1 });
   expect(again.calls.at(-1)!.request.messages.at(-1)!.content).toBe("That is not in the format asked (only the number, an integer from 0 to 10, and nothing else). Answer again, only in that format.");
   expect(again.events[0]).toMatchObject({ type: "decide", retried: true, value: 7 });
 
-  const fallback = await run(`text main() { bool b = ?{ x? } ?? false; return b ? "s" : "n"; }`.replace('b ? "s" : "n"', '"${b}"'), () => "hmm");
+  const fallback = await run(`text main() { bool b = ?("x?") ?? false; return b ? "s" : "n"; }`.replace('b ? "s" : "n"', '"${b}"'), () => "hmm");
   expect(fallback.r).toMatchObject({ ok: true, value: "false" });
   expect(fallback.trace.find((e) => e.type === "decide")).toMatchObject({ default: true, retried: true, error: 'not in the format asked: "hmm"' });
 
-  const stops = await run(`text main() {\n  bool b = ?{ x? };\n  return "";\n}`, () => "hmm");
+  const stops = await run(`text main() {\n  bool b = ?("x?");\n  return "";\n}`, () => "hmm");
   expect(stops.r.ok).toBe(false);
   expect(stops.r.error!.at!.line).toBe(2);
   expect(stops.r.error!.message).toMatch(/^laptop\/o\/big did not answer in the format asked \(one word: yes or no\), even when asked again; it said "hmm"\. With \?\? and a value/);
   expect(stops.trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", ok: false, error: expect.stringMatching(/^line 2: /) });
 
   // a model that cannot be asked: ?? too, or the runbook stops with why
-  const down = await run(`text main() { env.decide = "laptop/o/down"; bool b = ?{ x? } ?? true; return "\${b}"; }`, () => "yes");
+  const down = await run(`text main() { env.decide = "laptop/o/down"; bool b = ?("x?") ?? true; return "\${b}"; }`, () => "yes");
   expect(down.r).toMatchObject({ ok: true, value: "true" });
   expect(down.trace.find((e) => e.type === "decide")).toMatchObject({ default: true, error: "cannot connect" });
 });
@@ -183,7 +181,7 @@ test("an answer out of format is asked again once, saying what came wrong; then 
 test("a model that thinks before it answers spent the cut and said nothing: asked the same again, with room to think", async () => {
   // gpt-oss-20b on llama.cpp, 30/11/2026: 32 tokens of thinking and an empty answer, twice, before the room
   const thinker: Answerer = (_, __, request) => (request.maxTokens! > 32 ? { text: "yes", outputTokens: 77 } : { text: "", outputTokens: 32 });
-  const { r, calls, events, trace } = await run(`text main() { bool b = ?{ x? }; return "$b"; }`, thinker);
+  const { r, calls, events, trace } = await run(`text main() { bool b = ?("x?"); return "$b"; }`, thinker);
   expect(r.value).toBe("true");
   expect(calls.map((c) => [c.request.maxTokens, c.request.messages.length])).toEqual([
     [32, 2],
@@ -192,16 +190,16 @@ test("a model that thinks before it answers spent the cut and said nothing: aske
   expect(events[0]).toMatchObject({ type: "decide", thought: true, retried: false, value: true });
   expect(trace.find((e) => e.type === "decide")).toMatchObject({ thought: true, retried: false });
   // an empty answer that did not spend the cut is out of format: asked again, saying so
-  const empty = await run(`text main() { bool b = ?{ x? } ?? false; return "$b"; }`, () => ({ text: "", outputTokens: 1 }));
+  const empty = await run(`text main() { bool b = ?("x?") ?? false; return "$b"; }`, () => ({ text: "", outputTokens: 1 }));
   expect(empty.calls.map((c) => c.request.maxTokens)).toEqual([32, 32]);
   expect(empty.events[0]).toMatchObject({ retried: true, default: true });
 });
 
 test("who answers: env.decide, else the triage's model, else env.model; a ?name{ } its own; a fallback is env's or the config's", async () => {
   const answered = (source: string, config?: Partial<Config>) => run(source, (m) => (m === "t" || m === "small" || m === "x" ? "yes" : `${m} wrote`), { config }).then((x) => x.calls.map((c) => c.model));
-  expect(await answered(`text main() { bool a = ?{ a? }; return ?{ b }; }`, { triage: { model: "laptop/o/t" } })).toEqual(["t", "big"]);
-  expect(await answered(`model forte = "laptop/o/x"; text main() { env.decide = "laptop/o/small"; bool a = ?{ a? }; bool b = ?forte{ b? }; env.model = "laptop/o/m"; return ?{ c }; }`)).toEqual(["small", "x", "m"]);
-  const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?{ a? }; return "$a"; }`, () => "yes", { config: { fallback: ["laptop/o/small"] } });
+  expect(await answered(`text main() { bool a = ?("a?"); return ?("b"); }`, { triage: { model: "laptop/o/t" } })).toEqual(["t", "big"]);
+  expect(await answered(`model forte = "laptop/o/x"; text main() { env.decide = "laptop/o/small"; bool a = ?("a?"); bool b = ?forte("b?"); env.model = "laptop/o/m"; return ?("c"); }`)).toEqual(["small", "x", "m"]);
+  const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?("a?"); return "$a"; }`, () => "yes", { config: { fallback: ["laptop/o/small"] } });
   expect(r.calls.map((c) => c.model)).toEqual(["down", "small"]);
   expect(r.r.value).toBe("true");
 });
@@ -244,10 +242,10 @@ test("permission: write asks as the Write tool, env.mode only ever restricts, an
   expect(refused.r.error!.message).toMatch(/^Write\(a\.txt\): Not allowed: Create a\.txt needs the person's permission, and no one is asked in this test/);
   expect(existsSync(join(refused.folder, "a.txt"))).toBe(false);
   // a runbook that declares acceptEdits does not get it
-  const loosen = await run(`text main() { env.mode = acceptEdits; write("a.txt", "x"); return env.mode; }`, () => "");
+  const loosen = await run(`text main() { env.mode = "acceptEdits"; write("a.txt", "x"); return env.mode; }`, () => "");
   expect(loosen.r.ok).toBe(false);
   // one that declares plan gets plan, even when the person gave acceptEdits
-  const plan = await run(`text main() { env.mode = plan; return env.mode; }`, () => "", { mode: "acceptEdits" });
+  const plan = await run(`text main() { env.mode = "plan"; return env.mode; }`, () => "", { mode: "acceptEdits" });
   expect(plan.r.value).toBe("plan");
   const asked: string[] = [];
   const yes = await run(`text main() { write("sub/a.txt", "1"); append("sub/a.txt", "2"); return read("sub/a.txt"); }`, () => "", { ask: async () => (asked.push("ask"), "yes") });
@@ -271,7 +269,7 @@ test("what goes into a command goes in shell quotes: a value never becomes anoth
 test("Esc stops it: the run ends as interrupted, with what it did in the trace", async () => {
   const controller = new AbortController();
   const { r, trace } = await run(
-    `text main() { int n = 0; while (true) { n++; if (n == 5) bool b = ?{ x? }; } return ""; }`.replace("if (n == 5) bool b = ?{ x? };", "if (n == 5) { bool b = ?{ x? }; }"),
+    `text main() { int n = 0; while (true) { n++; if (n == 5) bool b = ?("x?"); } return ""; }`.replace("if (n == 5) bool b = ?(\"x?\");", "if (n == 5) { bool b = ?(\"x?\"); }"),
     () => {
       controller.abort();
       return "yes";
@@ -294,9 +292,9 @@ test("main's arguments come from the command line by their type, and a wrong one
 test("a list or a struct is asked as JSON of its form, read out of what wraps it, and asked again once when it does not fit", async () => {
   const source = `struct Porta { int numero; text servico; };
 list<Porta> main(text log) {
-    list<Porta> abertas = ?{ quais portas estão abertas em $log? };
-    list<text> nomes = ?{ os serviços em $log };
-    Porta uma = ?{ a primeira porta de $log };
+    list<Porta> abertas = ?("quais portas estão abertas em $log?");
+    list<text> nomes = ?("os serviços em $log");
+    Porta uma = ?("a primeira porta de $log");
     print("\${uma.numero} \${len(nomes)} \${abertas == [uma]}");
     return abertas;
 }`;
@@ -327,9 +325,9 @@ list<Porta> main(text log) {
 
 test("think: a few lines of reasoning before an ANSWER: line; a model that reasons by itself only gets room for it", async () => {
   const source = `text main() {
-    bool a = ?{ é primo? } think;
-    bool b = ?{ é par? } think;
-    int(0..9) n = ?{ quantos? } think;
+    bool a = ?("é primo?") think;
+    bool b = ?("é par?") think;
+    int(0..9) n = ?("quantos?") think;
     return "\${a} \${b} \${n}";
 }`;
   let i = 0;
@@ -348,7 +346,7 @@ test("think: a few lines of reasoning before an ANSWER: line; a model that reaso
 });
 
 test("think: an answer without the ANSWER: line is asked again with the cot's own retry", async () => {
-  const { r, calls } = await run('text main() { switch (?{ qual? } think) { case a: return "a"; case b: return "b"; } return "x"; }', (_, last) =>
+  const { r, calls } = await run('text main() { switch (?("qual?") think) { case "a": return "a"; case "b": return "b"; } return "x"; }', (_, last) =>
     last.startsWith("End with") ? "ANSWER: b" : "hmm, não sei",
   );
   expect(r).toMatchObject({ ok: true, value: "b" });
@@ -359,9 +357,9 @@ test("#include: a whole skill goes with what env.model writes and with the tasks
   const source = `#include <tom>
 #include <regras#juncao> for decisions
 text main() {
-    bool ok = ?{ junta? };
-    text t = ?{ escreva };
-    return !{ faça };
+    bool ok = ?("junta?");
+    text t = ?("escreva");
+    return !("faça");
 }`;
   const skills = { tom: "---\nname: tom\n---\n# Tom\nSeja breve.", regras: "# Regras\n## Junção\nJunte tudo.\n## Outra\nNão." };
   const { r, calls } = await run(source, (_, last) => (last.includes("junta") ? "yes" : "feito"), { skills, config: { instructions: "Responda em português." } });
@@ -377,7 +375,7 @@ text main() {
 
 test("a task works in the folder with the tools, with the runbook's permission; its last message is the value, and the trace keeps what it changed", async () => {
   const source = `text main(text arquivo = "notas.txt") {
-    text r = !{ crie $arquivo com uma linha };
+    text r = !("crie $arquivo com uma linha");
     print(r);
     return read(arquivo);
 }`;
@@ -411,15 +409,15 @@ test("a stack is a model too: one answer, read as a model's; a stack with severa
     banca: { nodes: { a: { model: "laptop/o/big" } } },
     lado: { nodes: { a: { model: "laptop/o/big" }, b: { model: "laptop/o/big" } } },
   };
-  const { r, calls, trace } = await run(`model banca = stack("banca");\ntext main() { bool ok = ?banca{ está certo? }; return "\${ok}"; }`, () => "yes", { config: { stacks } });
+  const { r, calls, trace } = await run(`model banca = stack("banca");\ntext main() { bool ok = ?banca("está certo?"); return "\${ok}"; }`, () => "yes", { config: { stacks } });
   expect(r).toMatchObject({ ok: true, value: "true" });
   // one message: the system line on top, the values, the question and the format
   expect(calls[0]!.request.messages.find((m) => m.role === "user")!.content).toBe(`${SYSTEM}\n\n<question>está certo?</question>\n<format>one word: yes or no</format>`);
   expect(trace.find((e) => e.type === "decide")).toMatchObject({ model: "stack banca", value: true, runbook: "t", line: 2 });
   expect(trace.some((e) => e.type === "stack" && e.runbook === "t")).toBe(true);
   expect(() => markerStack({ ...base, stacks }, "lado")).toThrow("stack lado gives 2 answers to compare (a, b): a marker takes a stack with one answer, a join or a judge at the end");
-  const task = await run(`model banca = stack("banca");\ntext main() { return !banca{ faça }; }`, () => "x", { config: { stacks } });
-  expect(task.r.error?.message).toBe("a task goes to one model, and banca is a stack: a stack answers ?{ } markers");
+  const task = await run(`model banca = stack("banca");\ntext main() { return !banca("faça"); }`, () => "x", { config: { stacks } });
+  expect(task.r.error?.message).toBe('a task goes to one model, and banca is a stack: a stack answers questions, ?("…")');
 });
 
 test("a struct holds what its declaration says: from json(), with C's zero, its fields assigned and compared", async () => {
@@ -448,8 +446,8 @@ const acharCodigo = `// achar-codigo.runbook
 model pequeno = "laptop/o/small";
 text main(text sobre) {
     env.model = "laptop/o/small";
-    env.mode = plan;
-    list<text> termos = ?{ os nomes citados em $sobre };
+    env.mode = "plan";
+    list<text> termos = ?("os nomes citados em $sobre");
     return join(termos, "+");
 }
 int dobro(int n) { return n * 2; }`;
@@ -458,7 +456,7 @@ test("#include \"x.runbook\": its main is a function named after the file, with 
   const source = `#include "achar-codigo.runbook"
 text main() {
     text a = achar_codigo("o kli run e o --dry");
-    bool depois = ?{ ok? };
+    bool depois = ?("ok?");
     return "\${a} \${dobro(21)} \${env.model} \${env.mode} \${depois}";
 }`;
   const config: Partial<Config> = { locations: { laptop: { type: "machine", providers: { o: { type: "server", port: 1, model: "big" } } } } };
@@ -502,7 +500,7 @@ test("run(path, args): a runbook decided as it runs, read with the folder's perm
     text um = run("runbooks/saudar.runbook", "Ana");
     list<text> todos = runbooks();
     list<text> ops = runbooks("ops/*");
-    text escolhido = ?{ qual resolve o pedido? } from ops;
+    text escolhido = ?("qual resolve o pedido?") from ops;
     return "\${um} | \${join(todos, ",")} | \${join(ops, ",")} | \${run(escolhido)}";
 }`;
   const { r, calls } = await run(source, () => "acho que ops/b.runbook", { files });
@@ -519,13 +517,13 @@ test("from list: the item itself is the value (a struct too); an answer that nam
 text main() {
     list<P> ps = json("[{\\"nome\\": \\"alfa\\", \\"n\\": 1}, {\\"nome\\": \\"beta\\", \\"n\\": 2}]");
     list<text> nomes = ["alfa", "beta"];
-    text n = ?{ qual? } from nomes;
-    text m = ?{ e agora? } from nomes ?? "nenhum";
+    text n = ?("qual?") from nomes;
+    text m = ?("e agora?") from nomes ?? "nenhum";
     return n + " " + m;
 }`;
   const { r } = await run(source, (_, last, request) => (request.messages.some((m) => m.content.includes("agora")) ? "gama" : "**beta**"));
   expect(r).toMatchObject({ ok: true, value: "beta nenhum" });
-  const struct = await run(`struct P { text nome; int n; };\nint main() { list<P> ps = json("[{\\"nome\\": \\"a\\", \\"n\\": 1}, {\\"nome\\": \\"b\\", \\"n\\": 2}]"); P p = ?{ qual? } from ps; return p.n; }`, (_, last) => last.split("\n").find((l) => l.includes('"b"'))!);
+  const struct = await run(`struct P { text nome; int n; };\nint main() { list<P> ps = json("[{\\"nome\\": \\"a\\", \\"n\\": 1}, {\\"nome\\": \\"b\\", \\"n\\": 2}]"); P p = ?("qual?") from ps; return p.n; }`, (_, last) => last.split("\n").find((l) => l.includes('"b"'))!);
   expect(struct.r).toMatchObject({ ok: true, value: 2 });
 });
 
@@ -554,7 +552,7 @@ test("listRunbooks: runbooks/ in the folder, then ~/.kli/runbooks; the folder's 
 test("env.mode holds for the run only: the workspace's mode is the person's again when it ends", async () => {
   const config: Config = { ...base };
   const router = new Router(config, (name, cfg): Provider => ({ name, model: cfg.model, chat: async () => ({ text: "" }) }));
-  const checked = checkRunbook(parseRunbook("text main() { env.mode = plan; return env.mode; }", "t.runbook"));
+  const checked = checkRunbook(parseRunbook('text main() { env.mode = "plan"; return env.mode; }', "t.runbook"));
   const workspace = new Workspace(mkdtempSync(join(dir, "mode-")));
   workspace.mode = "acceptEdits";
   const runner = new RunbookRunner(checked, { router, trace: new Trace(join(dir, "sessions"), { user: "test", surface: "run" }), workspace, config });

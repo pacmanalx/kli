@@ -85,7 +85,7 @@ kli models [onde]                  # os modelos que um local ou provedor oferece
 kli check [onde]                   # manda "ok" para o modelo padrão de cada provedor (ou de um) e mede
 kli sessions [id]                  # as últimas sessões, ou o rastro de uma
 kli stats [--days N]               # gráficos do rastro: desfechos, latência e tokens por modelo, respostas por dia
-kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?{ } e faz cada !{ } (ver Runbooks)
+kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?("…") e faz cada !("…") (ver Runbooks)
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
 kli golem                          # o mascote e as poses
 ```
@@ -806,8 +806,8 @@ text main(text quem = "mundo") {
     list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
     text saida = "";
     foreach (idioma in idiomas) {
-        if (?{ $idioma é uma língua de um povo de verdade? })
-            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        if (?("$idioma é uma língua de um povo de verdade?"))
+            saida += ?("escreva 'olá, $quem' em $idioma, só a frase") + "\n";
         else
             print("pulei $idioma");
     }
@@ -828,12 +828,19 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   o próximo, como no C); `break`, `continue`, `return`; `and`, `or` e `not` (o `!` fica para as tarefas); funções
   próprias; textos com `$nome`, `$nome.campo` e `${expressão}`; durações (`10s`, `5min`, `2h`). O `;` é obrigatório,
   como no C. O `int` corta o que vem depois do ponto, como no C.
-- **O marcador `?{ … }`:** uma inferência sem ferramentas. O **tipo do token vem do lugar**: sim ou não num `if`, num
+- **Texto sempre entre aspas** (desde a 0.7.0, a pedido do Alexandre: um texto sem aspas não parece um texto): o
+  texto de um marcador (`?("…")`, `!("…")`), os rótulos do `case` (`case "detalhe":`) e o `env.mode`
+  (`env.mode = "plan";`). Uma palavra sem aspas é sempre um nome da linguagem ou uma variável. Dentro do texto, aspas
+  simples (`'olá, $quem'`) ou `\"`. Um texto longo vai em **textos lado a lado**, que são um só, como no C:
+  `?("onde $conteudo contradiz $codigo? " "Só o que o código contradiz de fato.")`. Os exemplos de uma pergunta vêm
+  depois do texto: `?("por que o CI falhou, pela saída $saida?", ex("ECONNRESET while downloading bun", "instavel"))`.
+  A forma antiga (`?{ … }`, `case detalhe:`, `env.mode = plan`) é recusada com a mensagem que diz como escrever.
+- **O marcador `?("…")`:** uma inferência sem ferramentas. O **tipo do token vem do lugar**: sim ou não num `if`, num
   `while` e ao lado de `and`/`or`/`not`; um dos `case` num `switch`; um número numa variável `int` ou `num` (e ao lado
-  de um número: `?{ quantos? } > 3`); um texto no resto.
+  de um número: `?("quantos?") > 3`); um texto no resto.
 - **Quem responde:** o sim ou não, a opção e o número vão para o `env.decide`; o texto, para o `env.model`. O
   `env.decide` padrão é o modelo da triagem, que já foi escolhido para decidir uma palavra; sem triagem, é o
-  `env.model`, que por padrão é o `-m` ou o modelo da configuração. `?forte{ … }` pergunta ao modelo de uma variável
+  `env.model`, que por padrão é o `-m` ou o modelo da configuração. `?forte("…")` pergunta ao modelo de uma variável
   `model forte = "local/provedor/modelo";`.
 - **O pedido é o que foi medido** em 29/11/2026, com 50 modelos: uma linha de sistema em inglês ("You are one step of
   a runbook…"), os valores citados em blocos `<var>` (cortados no meio acima de 30 mil caracteres), a pergunta como foi
@@ -841,14 +848,14 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   primeiro número, `2+5+1 = 8\n\n8` dava 2). O sim ou não, a opção e o número são cortados em 32 tokens, a
   temperatura 0 (`env.temperature` muda). Tudo em português piorou os modelos pequenos (de 59 para 46 em 88, num de
   1,7B), e um sistema que explicava as marcas fez um modelo responder dentro delas.
-- **Linhas `ex:`** viram pares de pergunta e resposta antes da pergunta de verdade, com o valor do exemplo no lugar do
-  citado: `ex: "ECONNRESET while downloading bun" -> instavel`. São o lugar das convenções de quem escreve: os casos
+- **Exemplos `ex("…", "…")`** viram pares de pergunta e resposta antes da pergunta de verdade, com o valor do exemplo
+  no lugar do citado: `ex("ECONNRESET while downloading bun", "instavel")`. São o lugar das convenções de quem escreve: os casos
   mais errados das 88 eram de convenção, não de capacidade.
 - **O leitor tolera embrulho:** `<var>no</var>`, crases, negrito, aspas e o formato repetido na frente (`one word:
   yes`). Um texto só perde as aspas em volta.
 - **Fora do formato,** o Kli pede de novo uma vez, dizendo o que veio errado. A nova tentativa fica mesmo nos modelos
   grandes: um servidor cortou respostas no meio e as deu por terminadas. Na segunda falha, vale o `??`
-  (`?{ … } ?? false`), e o rastro marca; sem ele, o runbook para e mostra a linha, o modelo e a resposta crua. O `??`
+  (`?("…") ?? false`), e o rastro marca; sem ele, o runbook para e mostra a linha, o modelo e a resposta crua. O `??`
   também cobre um modelo que não respondeu (sem conexão).
 - **Um modelo que pensa antes de responder** (gpt-oss, Gemini 2.5) gasta os 32 tokens pensando e responde vazio. Em
   30/11/2026, o `gpt-oss-20b` num `llama-server` respondeu vazio duas vezes, e o runbook parou. Agora, uma resposta
@@ -863,7 +870,7 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
   um comando só roda se só lê.
 - **`env`:** `model`, `decide`, `fallback` (padrão: o da configuração), `temperature`, `root` e `mode`. Um runbook
-  nunca afrouxa a permissão: `env.mode = acceptEdits` não vale se a pessoa deu `default`, e `env.mode = plan` vale
+  nunca afrouxa a permissão: `env.mode = "acceptEdits"` não vale se a pessoa deu `default`, e `env.mode = "plan"` vale
   sempre. O `env.root` só vai para uma pasta dentro da pasta do `kli`.
 - **`kli run`** funciona como o `kli -p`: o andamento (cada decisão com o valor, o modelo e o tempo; cada função que
   mexe em arquivo ou roda comando) vai para o stderr, e o `return` para o stdout (texto como está; lista em JSON, para
@@ -871,8 +878,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   no texto, um argumento errado), 130 no Ctrl+C. O `kli run` só vale com um arquivo `.runbook`: `kli run the tests`
   continua sendo um pedido ao modelo.
 - **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
-  nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, uma linha `ex:`
-  cuja resposta não é um dos `case`. O que vem nas próximas fatias (`#include "x.runbook"`, `from`, `superpose`) é dito
+  nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, um exemplo
+  `ex(…)` cuja resposta não é um dos `case`. O que vem nas próximas fatias (`superpose`, `thread`) é dito
   pelo nome, não como erro de sintaxe.
 - **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
   perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
@@ -891,17 +898,17 @@ o que o código faz:
 ```c
 struct Divergencia { text trecho; text codigo; };
 …
-list<Divergencia> achadas = ?{ onde $conteudo contradiz $codigo? } think;
+list<Divergencia> achadas = ?("onde $conteudo contradiz $codigo?") think;
 foreach (d in achadas)
-    switch (?{ $d é um detalhe ou muda o sentido do texto? }) {
-        case detalhe: !{ em $doc, corrija $d.trecho para dizer o que $d.codigo faz }; break;
-        case sentido: relatorio += "- $doc: $d.trecho\n"; break;
+    switch (?("$d é um detalhe ou muda o sentido do texto?")) {
+        case "detalhe": !("em $doc, corrija $d.trecho para dizer o que $d.codigo faz"); break;
+        case "sentido": relatorio += "- $doc: $d.trecho\n"; break;
     }
 ```
 
-- **A tarefa `!{ … }`:** o modelo trabalha na pasta com as ferramentas, pelo laço do Kli (Read, Edit, Bash…) ou como
+- **A tarefa `!("…")`:** o modelo trabalha na pasta com as ferramentas, pelo laço do Kli (Read, Edit, Bash…) ou como
   um CLI agente, com a permissão do runbook e sem teto de passos nem de tempo (o Esc para). Vai para o `env.model`, ou
-  para o modelo de `!forte{ … }`. O valor é a última mensagem do modelo (`text r = !{ … };`), e os valores citados vão
+  para o modelo de `!forte("…")`. O valor é a última mensagem do modelo (`text r = !("…");`), e os valores citados vão
   em blocos `<var>`, como numa pergunta. O prompt de sistema é o de uma sessão do Kli: as instruções da configuração,
   as skills, a pasta e o `AGENTS.md`/`CLAUDE.md` do projeto. No `kli run` sem `acceptEdits`, o laço do Kli tem o Write
   e o Edit recusados, e o modelo ouve o motivo. Um CLI agente segue a regra dele: no modo normal, age sozinho, como no
@@ -934,7 +941,7 @@ foreach (d in achadas)
   existe, ou que vale para mais de um, é dito na linha com a lista dos títulos que há. O `--dry` mostra cada skill com o
   tamanho. Ele também avisa quando mais de ~1.500 tokens de skill vão para um modelo do Ollama, que corta o prompt no
   `num_ctx` sem avisar: no lab, 12.854 tokens viraram 2.050.
-- **Raciocínio pedido: `?{ … } think`.** Para um modelo que não raciocina sozinho, o pedido ganha a linha do `cot` do
+- **Raciocínio pedido: `?("…") think`.** Para um modelo que não raciocina sozinho, o pedido ganha a linha do `cot` do
   lab ("First think it through in a few short lines. Then write the answer alone on the last line, as: ANSWER: …"),
   com 700 tokens. O Kli lê o que vem depois do último `ANSWER:` e, fora do formato, pede de novo com a frase do mesmo
   desenho. Nas 40 decisões difíceis, isso levou quase todos os modelos para 37 a 40 acertos, e o de 1,7B de 13 para 32.
@@ -942,8 +949,8 @@ foreach (d in achadas)
   o corte) recebe o pedido normal, com folga para pensar, porque o `cot` não ajudou os gpt-oss (38 para 37 e 36 para
   33). O `think` não vale num texto, que já é escrito por extenso. **Limite:** pelo `/v1`, o Ollama não diz que o
   `gpt-oss` pensou, e lá ele recebe o `cot` (no teste, acertou do mesmo jeito).
-- **Uma stack também é um `model`:** `model banca = stack("revisao");` e `?banca{ … }`. O pedido vai como uma mensagem
-  só: a linha de sistema e as skills em cima, e as linhas `ex:` como exemplos dentro dela. Cada marcador usa uma stack
+- **Uma stack também é um `model`:** `model banca = stack("revisao");` e `?banca("…")`. O pedido vai como uma mensagem
+  só: a linha de sistema e as skills em cima, e os exemplos `ex(…)` dentro dela. Cada marcador usa uma stack
   nova, e a resposta é lida como a de um modelo. Só vale uma stack com uma resposta (uma junção, um verificador ou um nó
   só no fim). Uma stack que dá várias respostas para comparar precisa de alguém que escolha, e o Kli a recusa na linha.
   Uma tarefa não vai para uma stack.
@@ -963,13 +970,13 @@ foreach (d in achadas)
   a linha do `run()`, dizendo o arquivo e a linha.
 - **`runbooks()`** lista os runbooks que se rodam pelo nome: os de `runbooks/` na pasta e os de `~/.kli/runbooks/` (o
   da pasta esconde o de mesmo nome em casa). `runbooks("ops/*.runbook")` lista os que casam com o padrão.
-- **`?{ … } from lista`:** o `env.decide` escolhe um dos itens da lista, que só se sabem na hora (arquivos,
+- **`?("…") from lista`:** o `env.decide` escolhe um dos itens da lista, que só se sabem na hora (arquivos,
   runbooks), e o valor é o próprio item (um `struct` também). As opções vão uma por linha, como estão escritas, **numa
   ordem tirada da semente mestra da rodada**: numa escolha sem resposta certa, o Haiku escolheu pela posição no lab.
   O leitor aceita a opção exata ou a única que a resposta cita.
 
   ```c
-  text escolhido = ?{ qual destes runbooks faz o que $pedido pede? } from runbooks("ops/*.runbook");
+  text escolhido = ?("qual destes runbooks faz o que $pedido pede?") from runbooks("ops/*.runbook");
   return run(escolhido, pedido);
   ```
 - **`/runbook` na tela cheia:**

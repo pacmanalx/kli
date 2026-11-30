@@ -89,7 +89,7 @@ export type TraceEvent =
       content?: string;
     }
   /**
-   * A runbook's `?{ }` (with its runbook and line tags): the token's type, who answered, the value (left out of a
+   * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;
    * `content` is the message the model got: the values, the question and the format, exactly.
    */
@@ -111,7 +111,7 @@ export type TraceEvent =
       content?: string;
     }
   /**
-   * A runbook's `!{ }` (with its runbook and line tags; its requests and tools carry them too): who did it, how many
+   * A runbook's `!("…")` (with its runbook and line tags; its requests and tools carry them too): who did it, how many
    * steps, the files it changed and how its last message ended; `content` is the message the model got.
    */
   | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; error?: string; content?: string }

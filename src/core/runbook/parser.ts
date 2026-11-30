@@ -67,7 +67,7 @@ export type Expr =
 export type BinaryOp = "or" | "and" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%";
 
 /**
- * `?{ … }`, or `?name{ … }` with a model of its own; `think` after it asks for reasoning first; `?? value` is what it
+ * `?("…")`, or `?name("…")` with a model of its own; `think` after it asks for reasoning first; `?? value` is what it
  * is worth when no answer can be read.
  */
 export interface Ask {
@@ -82,7 +82,7 @@ export interface Ask {
   span: Span;
 }
 
-/** `!{ … }`, or `!name{ … }`: a task, done with the tools in the folder; its value is the model's last message. */
+/** `!("…")`, or `!name("…")`: a task, done with the tools in the folder; its value is the model's last message. */
 export interface Task {
   kind: "task";
   model?: string;
@@ -138,7 +138,7 @@ export type Stmt =
   | { kind: "break" | "continue"; span: Span }
   | { kind: "return"; value?: Expr; span: Span };
 
-/** `case a: case b:` share a body; a body without `break` goes on into the next, as in C. */
+/** `case "a": case "b":` share a body; a body without `break` goes on into the next, as in C. */
 export interface Case {
   labels: (string | number)[];
   isDefault: boolean;
@@ -184,9 +184,8 @@ export interface Token {
   text: string;
   start: number;
   end: number;
-  /** A marker's model (`?forte{`) and where its text is, between the braces. */
+  /** A marker's model (`?forte(`): its text comes in the parentheses after it. */
   model?: string;
-  body?: { start: number; end: number };
   /** A duration's value in milliseconds. */
   ms?: number;
 }
@@ -228,22 +227,13 @@ export function lex(source: string, from = 0, to = source.length, lines = new Li
     tokens.push({ kind, text: source.slice(i, end), start: i, end, ...extra });
     i = end;
   };
-  /** Where the brace that opens at `open` closes (pairs of braces inside count), or -1. */
-  const closing = (open: number): number => {
-    let depth = 0;
-    for (let k = open; k < to; k++) {
-      if (source[k] === "{") depth++;
-      else if (source[k] === "}" && --depth === 0) return k;
-    }
-    return -1;
-  };
+  /** A marker: the sign and the model's name (`?`, `?forte`); its text comes in the parentheses after it. */
   const marker = (kind: "ask" | "task", sign: string) => {
     NAME.lastIndex = i + 1;
-    const name = source[i + 1] === "{" ? undefined : NAME.exec(source)?.[0];
-    const open = i + 1 + (name?.length ?? 0);
-    const close = closing(open);
-    if (close < 0 || close >= to) fail(`this ${sign}${name ?? ""}{ has no closing }`, i, open + 1);
-    push(kind, close + 1, { ...(name && { model: name }), body: { start: open + 1, end: close } });
+    const name = source[i + 1] === "(" || source[i + 1] === "{" ? undefined : NAME.exec(source)?.[0];
+    const after = i + 1 + (name?.length ?? 0);
+    if (source[after] === "{") fail(`write ${sign}${name ?? ""}("…"): a marker's text goes in quotes, as any text (the ${sign}{ } form changed in Kli 0.7)`, i, after + 1);
+    push(kind, after, { ...(name && { model: name }) });
   };
   while (i < to) {
     const c = source[i]!;
@@ -272,8 +262,8 @@ export function lex(source: string, from = 0, to = source.length, lines = new Li
       const unit = m![1];
       push(unit ? "duration" : "number", i + m![0].length, unit ? { ms: Number(m![0].slice(0, -unit.length)) * UNITS[unit]! } : {});
     } else if (c === '"') push("string", textEnd(source, i, to, fail));
-    else if (c === "?" && next !== "?" && (next === "{" || /[\p{L}_]/u.test(next ?? "")) && isMarker(source, i + 1)) marker("ask", "?");
-    else if (c === "!" && (next === "{" || /[\p{L}_]/u.test(next ?? "")) && isMarker(source, i + 1)) marker("task", "!");
+    else if (c === "?" && next !== "?" && isMarker(source, i + 1)) marker("ask", "?");
+    else if (c === "!" && isMarker(source, i + 1)) marker("task", "!");
     else if (/[\p{L}_]/u.test(c)) {
       NAME.lastIndex = i;
       push("name", i + NAME.exec(source)![0].length);
@@ -310,12 +300,12 @@ function textEnd(source: string, open: number, to: number, fail: (message: strin
   return k + 1;
 }
 
-/** After a ? or a !: a brace, or a name right before one (`?forte{`). */
+/** After a ? or a !: a parenthesis, or a name right before one (`?forte(`); a brace is the old form, said as such. */
 function isMarker(source: string, at: number): boolean {
-  if (source[at] === "{") return true;
+  if (source[at] === "(" || source[at] === "{") return true;
   NAME.lastIndex = at;
   const name = NAME.exec(source);
-  return !!name && source[at + name[0].length] === "{";
+  return !!name && (source[at + name[0].length] === "(" || source[at + name[0].length] === "{");
 }
 
 // ------------------------------------------------------------------ the parser
@@ -644,13 +634,10 @@ class Parser {
     return { kind: "switch", subject, cases, span: this.spanFrom(start) };
   }
 
-  /** A case's label: a word (`case detalhe:`), a text or a number. */
+  /** A case's label: a text (`case "detalhe":`) or a number. */
   private label(): string | number {
     const t = this.peek();
-    if (t.kind === "name" && !KEYWORDS.has(t.text)) {
-      this.i++;
-      return t.text;
-    }
+    if (t.kind === "name" && !KEYWORDS.has(t.text)) this.fail(`write case "${t.text}": a text goes in quotes`, t);
     if (t.kind === "number" || (this.at("-") && this.peek(1).kind === "number")) return this.signedNumber();
     if (t.kind === "string") {
       this.i++;
@@ -658,7 +645,7 @@ class Parser {
       if (text.kind !== "text" || text.parts.some((p) => typeof p !== "string")) this.fail("a case's label is a plain text, without $", t);
       return (text as { parts: string[] }).parts.join("");
     }
-    return this.fail("expected the case's label: a word, a text or a number", t);
+    return this.fail('expected the case\'s label: a text ("detalhe") or a number', t);
   }
 
   /** A declaration, an assignment, a ++ or --, or an expression: what goes before a ; or in a for's parentheses. */
@@ -714,7 +701,7 @@ class Parser {
       const operand = this.unary();
       return { kind: "unary", op: t.text as "not", operand, span: this.lines.span(t.start, operand.span.end) };
     }
-    if (this.at("!")) this.fail("write not instead of ! (the ! is for tasks, !{ … })", t);
+    if (this.at("!")) this.fail('write not instead of ! (the ! is for tasks, !("…"))', t);
     return this.postfix();
   }
 
@@ -745,9 +732,18 @@ class Parser {
       case "duration":
         this.i++;
         return { kind: "literal", value: t.ms!, span: this.spanFrom(t.start) };
-      case "string":
+      case "string": {
         this.i++;
-        return this.text(t);
+        // texts side by side are one, as in C: a long text over several lines
+        const parts = (this.text(t) as { parts: (string | Expr)[] }).parts;
+        let end = t.end;
+        while (this.peek().kind === "string") {
+          const n = this.tokens[this.i++]!;
+          parts.push(...(this.text(n) as { parts: (string | Expr)[] }).parts);
+          end = n.end;
+        }
+        return { kind: "text", parts, span: this.lines.span(t.start, end) };
+      }
       case "ask":
         this.i++;
         return this.ask(t);
@@ -863,50 +859,78 @@ class Parser {
     return { expr, ref, end: k };
   }
 
-  /** A task's text, with the values it cites. */
+  /** A task: !("…") or !name("…"), with the values its text cites. */
   private task(t: Token): Expr {
-    const { parts } = this.markerText(t, false);
+    const { parts } = this.markerArgs(t, false);
     if (this.at("??")) this.fail("a task has no ?? value: when it cannot be done, the runbook stops at its line", this.peek());
-    return { kind: "task", ...(t.model && { model: t.model }), parts, span: this.lines.span(t.start, t.end) };
+    return { kind: "task", ...(t.model && { model: t.model }), parts, span: this.spanFrom(t.start) };
   }
 
-  /** A marker's text: its `ex:` lines (only a question has them) and the text, with the values it cites. */
-  private markerText(t: Token, withExamples: boolean): { parts: QuestionPart[]; examples: Example[] } {
-    const { start, end } = t.body!;
-    const parts: QuestionPart[] = [];
+  /**
+   * A marker's parentheses: its text (texts side by side are one, as in C), then, for a question, its examples
+   * (ex("a value", "its answer")). In the text, $name cites a value (it goes apart, in a <var> block) and ${…} goes in
+   * place; a text kept in a variable goes as it is.
+   */
+  private markerArgs(t: Token, withExamples: boolean): { parts: QuestionPart[]; examples: Example[] } {
+    this.expect("(", `after ${t.text}: ${t.text}("the text, in quotes")`);
+    let parts: QuestionPart[] = [];
+    if (this.peek().kind === "string") while (this.peek().kind === "string") this.stringParts(this.tokens[this.i++]!, parts);
+    else if (!this.at(")")) parts = [{ inline: this.expr() }];
     const examples: Example[] = [];
-    let k = start;
-    while (k < end) {
-      const nl = this.source.indexOf("\n", k);
-      const lineEnd = nl < 0 || nl > end ? end : nl;
-      const line = this.source.slice(k, lineEnd);
-      const ex = withExamples ? /^\s*ex:/.exec(line) : null;
-      if (ex) examples.push(this.example(k + ex[0].length, lineEnd));
-      else this.question(k, lineEnd, parts);
-      if (lineEnd < end) parts.push({ text: "\n" });
-      k = lineEnd + 1;
+    while (this.eat(",")) {
+      const e = this.peek();
+      if (!withExamples) this.fail("a task takes only its text", e);
+      if (e.kind !== "name" || e.text !== "ex" || this.peek(1).text !== "(") this.fail('after the text, a question takes examples: ex("a value", "its answer")', e);
+      this.i++;
+      examples.push(this.example(e));
     }
-    // the text as one paragraph: the line breaks and the indentation of a long question are layout
+    this.expect(")", `to close ${t.text}(`);
     const even: QuestionPart[] = [];
     for (const p of parts) {
       const last = even.at(-1);
       if ("text" in p && last && "text" in last) last.text += p.text;
       else even.push("text" in p ? { text: p.text } : p);
     }
-    for (const p of even) if ("text" in p) p.text = p.text.replace(/\s+/g, " ");
-    const first = even[0];
-    if (first && "text" in first) first.text = first.text.trimStart();
-    const last = even.at(-1);
-    if (last && "text" in last) last.text = last.text.trimEnd();
     const kept = even.filter((p) => !("text" in p) || p.text);
-    if (!kept.length) this.fail(withExamples ? "this marker has no question" : "this task says nothing to do", t);
+    if (kept.every((p) => "text" in p && !p.text.trim())) this.fail(withExamples ? "this question is empty" : "this task says nothing to do", t);
+    // the spaces at the ends are layout
+    const first = kept[0];
+    if (first && "text" in first) first.text = first.text.trimStart();
+    const last = kept.at(-1);
+    if (last && "text" in last) last.text = last.text.trimEnd();
     return { parts: kept, examples };
   }
 
-  /** A question: its text and `ex:` lines, then `think`, then `?? value`. */
+  /** One text's pieces, for a marker: as text() reads it, but $name is cited apart and ${…} goes in place. */
+  private stringParts(t: Token, parts: QuestionPart[]): void {
+    let buf = "";
+    const end = t.end - 1;
+    for (let k = t.start + 1; k < end; ) {
+      const c = this.source[k]!;
+      if (c === "\\") {
+        const e = this.source[k + 1]!;
+        buf += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e;
+        k += 2;
+        continue;
+      }
+      const value = c === "$" ? this.dollar(k, end) : undefined;
+      if (!value) {
+        buf += c;
+        k++;
+        continue;
+      }
+      if (buf) parts.push({ text: buf });
+      buf = "";
+      parts.push(value.inline ? { inline: value.expr } : { ref: value.ref!, expr: value.expr });
+      k = value.end;
+    }
+    if (buf) parts.push({ text: buf });
+  }
+
+  /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `?? value`. */
   private ask(t: Token): Expr {
-    const { parts, examples } = this.markerText(t, true);
-    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts, examples, span: this.lines.span(t.start, t.end) };
+    const { parts, examples } = this.markerArgs(t, true);
+    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts, examples, span: this.spanFrom(t.start) };
     if (this.peek().kind === "name" && this.peek().text === "think") {
       this.i++;
       node.think = true;
@@ -923,39 +947,27 @@ class Parser {
     return node;
   }
 
-  private question(from: number, to: number, parts: QuestionPart[]): void {
-    let buf = "";
-    for (let k = from; k < to; ) {
-      const c = this.source[k]!;
-      if (c === "\\" && this.source[k + 1] === "$") {
-        buf += "$";
-        k += 2;
-        continue;
-      }
-      const value = c === "$" ? this.dollar(k, to) : undefined;
-      if (!value) {
-        buf += c;
-        k++;
-        continue;
-      }
-      if (buf) parts.push({ text: buf });
-      buf = "";
-      parts.push(value.inline ? { inline: value.expr } : { ref: value.ref!, expr: value.expr });
-      k = value.end;
-    }
-    if (buf) parts.push({ text: buf });
+  /** ex("the value", "its answer"): two plain texts. */
+  private example(e: Token): Example {
+    this.expect("(", 'after ex: ex("a value", "its answer")');
+    const input = this.plain("the example's value");
+    this.expect(",", 'between the example\'s value and its answer: ex("a value", "its answer")');
+    const answer = this.plain("the example's answer").trim();
+    this.expect(")", "to close ex(");
+    if (!answer) this.fail("this example has no answer", e);
+    return { input, answer, span: this.spanFrom(e.start) };
   }
 
-  /** `ex: "the value" -> answer`. */
-  private example(from: number, to: number): Example {
-    const raw = this.source.slice(from, to);
-    const arrow = raw.lastIndexOf("->");
-    const span = this.lines.span(from, to);
-    if (arrow < 0) throw new RunbookError('an ex: line is ex: "a value" -> its answer', span);
-    let input = raw.slice(0, arrow).trim();
-    if (input.length >= 2 && input.startsWith('"') && input.endsWith('"')) input = input.slice(1, -1);
-    const answer = raw.slice(arrow + 2).trim();
-    if (!answer) throw new RunbookError("this ex: line has no answer after ->", span);
-    return { input, answer, span };
+  /** A text without values in it (texts side by side are one). */
+  private plain(what: string): string {
+    if (this.peek().kind !== "string") this.fail(`expected ${what}, a text in quotes`);
+    let out = "";
+    while (this.peek().kind === "string") {
+      const s = this.tokens[this.i++]!;
+      const x = this.text(s) as { parts: (string | Expr)[] };
+      if (x.parts.some((p) => typeof p !== "string")) this.fail(`${what} is a plain text, without $ (write \\$ for a dollar sign)`, s);
+      out += x.parts.join("");
+    }
+    return out;
   }
 }

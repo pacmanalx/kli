@@ -467,8 +467,7 @@ export class RunbookRunner {
   private async assign(s: Extract<Stmt, { kind: "assign" }>, frame: Frame): Promise<void> {
     const t = s.target;
     if (t.kind === "member" && t.object.kind === "name" && t.object.name === "env" && !frame.find("env")) {
-      // env.mode = acceptEdits: the modes are words, as in the screen
-      const value = t.field === "mode" && s.value.kind === "name" && MODES.has(s.value.name) ? s.value.name : await this.eval(s.value, frame);
+      const value = await this.eval(s.value, frame);
       return this.setEnv(t.field, value, s.value.span);
     }
     const value = await this.eval(s.value, frame);
@@ -592,7 +591,7 @@ export class RunbookRunner {
         this.env.temperature = v as number;
         return;
       case "mode": {
-        if (typeof v !== "string" || !MODES.has(v)) this.fail('env.mode is default, acceptEdits or plan ("default" in quotes: default is a word of the switch)', at);
+        if (typeof v !== "string" || !MODES.has(v)) this.fail('env.mode is "default", "acceptEdits" or "plan"', at);
         // a runbook only restricts: the mode the person gave, or a stricter one
         const asked = v as PermissionMode;
         this.ws.mode = LOOSENESS[asked] < LOOSENESS[this.given] ? asked : this.given;
@@ -900,7 +899,7 @@ export class RunbookRunner {
   }
 
   /**
-   * A ?{ } that a stack answers: the request goes to it as one message (the system line and the skills on top, the
+   * A ?( ) that a stack answers: the request goes to it as one message (the system line and the skills on top, the
    * ex: lines as examples in it: a stack takes a message, not turns), and its one answer is read as a model's. A new
    * stack each time, as each marker is an inference of its own; asked again in the same conversation when the answer
    * is not in the format.
@@ -949,7 +948,7 @@ export class RunbookRunner {
     this.line = line;
     const { text, vars } = await this.cite(e.parts, frame);
     const model = e.model ? this.named(e.model, frame, e.span) : this.model(e.span);
-    if (model.startsWith(STACK)) this.fail(`a task goes to one model, and ${model.slice(STACK.length)} is a stack: a stack answers ?{ } markers`, e.span);
+    if (model.startsWith(STACK)) this.fail(`a task goes to one model, and ${model.slice(STACK.length)} is a stack: a stack answers questions, ?("…")`, e.span);
     const message = [...vars.map(([k, v]) => `<var name="${k}">${cutMiddle(v, VALUE_MAX)}</var>`), text].join("\n");
     const instructions = [this.o.config.instructions, this.skillsFor()].filter(Boolean).join("\n\n");
     const session = new Session(this.o.router, this.sink(line), instructions || undefined, this.ws);
@@ -990,7 +989,7 @@ export class RunbookRunner {
     return r.text;
   }
 
-  /** The model of a ?name{ } or a !name{ }: a model variable. */
+  /** The model of a ?name("…") or a !name("…"): a model variable. */
   private named(name: string, frame: Frame, at: Span): string {
     const slot = frame.find(name) ?? this.globals.find(name);
     if (!slot || typeof slot.value !== "string") return this.fail(`${name} has no model`, at);

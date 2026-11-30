@@ -140,7 +140,7 @@ More:
 ## Runbooks
 
 A runbook is a program with C's structure and plain language inside its markers. Kli runs the variables, the loops
-and the counting; a model only answers each `?{ … }`, and the place of the marker says what it answers: yes or no in
+and the counting; a model only answers each `?("…")`, and the place of the marker says what it answers: yes or no in
 an `if`, one of the cases in a `switch`, a number in an `int`, a text elsewhere. Every decision goes to the trace,
 with the exact message the model got.
 
@@ -149,8 +149,8 @@ text main(text quem = "mundo") {
     list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
     text saida = "";
     foreach (idioma in idiomas) {
-        if (?{ $idioma é uma língua de um povo de verdade? })
-            saida += ?{ escreva "olá, $quem" em $idioma, só a frase } + "\n";
+        if (?("$idioma é uma língua de um povo de verdade?"))
+            saida += ?("escreva 'olá, $quem' em $idioma, só a frase") + "\n";
         else
             print("pulei $idioma");
     }
@@ -164,11 +164,11 @@ kli run --dry examples/hello.runbook                                   # where i
 kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # the run on stderr, the return on stdout
 ```
 
-A `!{ … }` is a task: the model works in the folder with the tools (Kli's loop, or a CLI as an agent), and its last
+A `!("…")` is a task: the model works in the folder with the tools (Kli's loop, or a CLI as an agent), and its last
 message is the value. A `list<T>` or a `struct` asks for JSON of that form; `#include <skill>` forces a skill on the
-tasks and on what the model writes; `?{ … } think` asks for a few lines of reasoning first; and a stack can answer a
+tasks and on what the model writes; `?("…") think` asks for a few lines of reasoning first; and a stack can answer a
 marker (`model banca = stack("revisao");`). A runbook includes another as a function (`#include
-"achar-codigo.runbook"`), or runs one chosen as it goes (`run(?{ … } from runbooks("ops/*.runbook"))`).
+"achar-codigo.runbook"`), or runs one chosen as it goes (`run(?("…") from runbooks("ops/*.runbook"))`).
 `examples/docs-em-dia.runbook` checks whether the docs still say what the code does, and fixes the details. In a
 session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the
 background). The rest comes slice by slice ([#15](https://github.com/pacmanalx/kli/issues/15)).

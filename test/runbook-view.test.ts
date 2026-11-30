@@ -12,8 +12,8 @@ test("--dry lists main's arguments, the functions that ask, and each point with 
   const checked = checkRunbook(parseRunbook(hello, "examples/hello.runbook"));
   expect(dryRun(checked, "examples/hello.runbook", { model: "gpubox/llama.cpp/qwen2.5-7b", decide: "laptop/ollama/qwen3:14b" }, false).split("\n")).toEqual([
     'examples/hello.runbook · main(quem = "mundo") · tools: write (asks)',
-    "  L14  ?{ $idioma é uma língua de um povo de verdade? }  bool  laptop/ollama/qwen3:14b      per idioma",
-    '  L15  ?{ escreva "olá, $quem" em $idioma, só a frase }  text  gpubox/llama.cpp/qwen2.5-7b  per idioma · if L14 is yes',
+    "  L14  ?(\"$idioma é uma língua de um povo de verdade?\")  bool  laptop/ollama/qwen3:14b      per idioma",
+    `  L15  ?("escreva 'olá, $quem' em $idioma, só a frase")  text  gpubox/llama.cpp/qwen2.5-7b  per idioma · if L14 is yes`,
     "2 points where a model is asked; nothing was asked now",
   ]);
 });
@@ -27,10 +27,10 @@ test("a problem shows the line it is on, with a mark under the place", () => {
 
 test("the run as it goes: a decision with its value, model and time; a tool; the last line; what goes to stdout", () => {
   expect(runbookLine({ type: "decide", line: 14, question: "$idioma é uma língua de um povo de verdade?", token: { kind: "bool" }, model: "laptop/ollama/qwen3:14b", value: true, ms: 480, retried: true }, false)).toBe(
-    "  L14 ?{ $idioma é uma língua de um povo de verdade? } → yes · qwen3:14b · 0.5s · asked again",
+    "  L14 ?(\"$idioma é uma língua de um povo de verdade?\") → yes · qwen3:14b · 0.5s · asked again",
   );
   expect(runbookLine({ type: "decide", line: 3, question: "x?", token: { kind: "bool" }, model: "a/b/c", value: false, ms: 100, retried: true, default: true, error: 'not in the format asked: "hmm"' }, false)).toBe(
-    '  L3 ?{ x? } → no · c · 0.1s · asked again, ?? value\n      not in the format asked: "hmm"',
+    '  L3 ?("x?") → no · c · 0.1s · asked again, ?? value\n      not in the format asked: "hmm"',
   );
   expect(runbookLine({ type: "tool", line: 20, label: "Write(hello.txt)", ok: true, summary: "Wrote 3 lines to hello.txt" }, false)).toBe("  ● Write(hello.txt) ⎿ Wrote 3 lines to hello.txt");
   const r = { ok: false, error: new RunbookError("x", { start: 0, end: 1, line: 20, col: 5 }), ms: 30_700, seed: "", inferences: 7, inputTokens: 578, outputTokens: 23, costUsd: 0, lines: [] };
@@ -46,9 +46,9 @@ test("--dry with slice 2: the skills and their size, the tasks, a JSON token, a 
 struct D { text t; };
 model banca = stack("revisao");
 text main() {
-    list<D> ds = ?{ quais? };
-    bool ok = ?banca{ certo? } think;
-    !{ corrija tudo };
+    list<D> ds = ?("quais?");
+    bool ok = ?banca("certo?") think;
+    !("corrija tudo");
     return "";
 }`;
   const skill = (name: string) => ({ path: `/s/${name}/SKILL.md`, text: `# Grande\n\n${"x".repeat(8000)}\n\n## Parte\n\nCurta.` });
@@ -57,9 +57,9 @@ text main() {
   const out = dryRun(checked, "r.runbook", { model: "laptop/ollama/qwen3:14b", decide: "gpubox/llama.cpp/qwen2.5-7b" }, false, (m) => m.includes("/ollama/"));
   expect(out.split("\n")).toEqual([
     "r.runbook · main() · skills: grande (~2.0k tokens), grande#parte (~4 tokens, decisions too) · tasks: the tools in the folder (Write, Edit and Bash ask)",
-    "  L6  ?{ quais? }        list<D>  laptop/ollama/qwen3:14b  once",
-    "  L7  ?banca{ certo? }   bool     stack revisao            once",
-    "  L8  !{ corrija tudo }  task     laptop/ollama/qwen3:14b  once",
+    "  L6  ?(\"quais?\")        list<D>  laptop/ollama/qwen3:14b  once",
+    "  L7  ?banca(\"certo?\")   bool     stack revisao            once",
+    "  L8  !(\"corrija tudo\")  task     laptop/ollama/qwen3:14b  once",
     "  L6: ~2011 tokens of skills go to laptop/ollama/qwen3:14b, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)",
     "  L8: ~2011 tokens of skills go to laptop/ollama/qwen3:14b, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)",
     "3 points where a model is asked; nothing was asked now",
@@ -67,14 +67,14 @@ text main() {
 });
 
 test("the run with slice 2: a task as it starts and ends, the tools it used, a decision with reasoning, a list by its size", () => {
-  expect(runbookLine({ type: "task", phase: "start", line: 33, text: "em $doc, corrija $d.trecho", model: "laptop/claude/sonnet" }, false)).toBe("  L33 !{ em $doc, corrija $d.trecho } · sonnet · working");
+  expect(runbookLine({ type: "task", phase: "start", line: 33, text: "em $doc, corrija $d.trecho", model: "laptop/claude/sonnet" }, false)).toBe("  L33 !(\"em $doc, corrija $d.trecho\") · sonnet · working");
   expect(runbookLine({ type: "tool", line: 33, label: "Edit(docs/kli.md)", ok: true, summary: "Added 1 line", inTask: true }, false)).toBe("    ● Edit(docs/kli.md) ⎿ Added 1 line");
   expect(runbookLine({ type: "task", phase: "end", line: 33, text: "em $doc, corrija", model: "laptop/claude/sonnet", ms: 12_100, steps: 3, changed: ["docs/kli.md"] }, false)).toBe(
-    "  L33 !{ em $doc, corrija } → 3 steps · sonnet · 12.1s · changed docs/kli.md",
+    "  L33 !(\"em $doc, corrija\") → 3 steps · sonnet · 12.1s · changed docs/kli.md",
   );
-  expect(runbookLine({ type: "decide", line: 4, question: "é primo?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 900, retried: false, think: "cot" }, false)).toBe("  L4 ?{ é primo? } → yes · c · 0.9s · reasoned first");
+  expect(runbookLine({ type: "decide", line: 4, question: "é primo?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 900, retried: false, think: "cot" }, false)).toBe("  L4 ?(\"é primo?\") → yes · c · 0.9s · reasoned first");
   const many = Array.from({ length: 12 }, (_, i) => ({ trecho: `trecho ${i}`, codigo: "x" }));
-  expect(runbookLine({ type: "decide", line: 5, question: "onde?", token: { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, model: "a/b/c", value: many, ms: 2000, retried: false }, false)).toBe("  L5 ?{ onde? } → 12 items · c · 2.0s");
+  expect(runbookLine({ type: "decide", line: 5, question: "onde?", token: { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, model: "a/b/c", value: many, ms: 2000, retried: false }, false)).toBe("  L5 ?(\"onde?\") → 12 items · c · 2.0s");
 });
 
 test("slice 3: a problem shown in the runbook it is in; --dry shows a call to an included one; the measures by line", () => {
@@ -82,7 +82,7 @@ test("slice 3: a problem shown in the runbook it is in; --dry shows a call to an
   expect(runbookProblem("t.runbook", "x", new RunbookError("nada is not declared", { start: 23, end: 27, line: 2, col: 10 }, inner), false)).toBe(
     "achar.runbook:2:10: nada is not declared\n  2 |   return nada;\n    |          ^^^^",
   );
-  const runbook = (path: string) => (path === "achar.runbook" ? { file: path, source: 'text main(text s) { return ?{ resuma $s }; }' } : undefined);
+  const runbook = (path: string) => (path === "achar.runbook" ? { file: path, source: 'text main(text s) { return ?("resuma $s"); }' } : undefined);
   const checked = checkRunbook(parseRunbook('#include "achar.runbook"\ntext main() {\n  return achar("x");\n}', "t.runbook"), undefined, { runbook });
   expect(dryRun(checked, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[1]).toBe("  L3  achar()  runbook  achar.runbook · 1 point  once");
   const lines: LineMeasure[] = [
@@ -105,13 +105,13 @@ test("/runbook on the full screen: the head, the loop it is in, what it did, the
   expect(runbookRows(view, 80, 1500, false)).toEqual([
     "● runbook hello (quem=Ana) · 1.5s · 2 inferences",
     "  ├ foreach idioma 2/4  inglês",
-    "  L14 ?{ é língua? } → yes · qwen · 0.5s",
-    '  L15 ?{ escreva } → "Olá" · qwen · 0.9s',
+    "  L14 ?(\"é língua?\") → yes · qwen · 0.5s",
+    '  L15 ?("escreva") → "Olá" · qwen · 0.9s',
   ]);
   // little room: the head, the loop and the last rows
-  expect(runbookRows(view, 80, 1500, false, 3)).toEqual(["● runbook hello (quem=Ana) · 1.5s · 2 inferences", "  ├ foreach idioma 2/4  inglês", '  L15 ?{ escreva } → "Olá" · qwen · 0.9s']);
+  expect(runbookRows(view, 80, 1500, false, 3)).toEqual(["● runbook hello (quem=Ana) · 1.5s · 2 inferences", "  ├ foreach idioma 2/4  inglês", '  L15 ?("escreva") → "Olá" · qwen · 0.9s']);
   view.background = "r1";
   expect(runbookRows(view, 120, 2000, false)[0]).toBe("● runbook hello (quem=Ana) · 2.0s · 2 inferences · in the background as r1 · /jobs");
   view.result = { ok: true, ms: 4100, seed: "", inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, lines: [] };
-  expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?{ é língua? } → yes · qwen · 0.5s"]);
+  expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?(\"é língua?\") → yes · qwen · 0.5s"]);
 });
