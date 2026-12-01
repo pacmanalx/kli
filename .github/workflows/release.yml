@@ -21,6 +21,8 @@ jobs:
         run: test "v$(bun -e 'console.log(require("./package.json").version)')" = "$GITHUB_REF_NAME"
       - run: brew install ripgrep
       - run: bun install --frozen-lockfile
+      # the VS Code extension's dependencies: bun run release makes its .vsix too
+      - run: bun install --frozen-lockfile --cwd editors/vscode
       - run: bun run typecheck
       - run: bun test
       - run: bun run release

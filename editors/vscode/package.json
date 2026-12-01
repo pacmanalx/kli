@@ -1,0 +1,87 @@
+{
+  "name": "kli-runbook",
+  "displayName": "Kli runbooks",
+  "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), and Run and Dry.",
+  "version": "0.9.0",
+  "publisher": "pacmanalx",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pacmanalx/kli",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": ["Programming Languages"],
+  "keywords": ["kli", "runbook", "llm"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "runbook",
+        "aliases": ["Runbook", "runbook"],
+        "extensions": [".runbook"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "runbook",
+        "scopeName": "source.runbook",
+        "path": "./syntaxes/runbook.tmLanguage.json"
+      }
+    ],
+    "semanticTokenTypes": [
+      { "id": "question", "superType": "string", "description": "The text of a question: a model answers it" },
+      { "id": "task", "superType": "string", "description": "The text of a task: a model does it, with the tools" }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "runbook",
+        "scopes": {
+          "question": ["entity.name.function.question.runbook"],
+          "task": ["support.function.task.runbook"],
+          "macro": ["keyword.control.directive.runbook"]
+        }
+      }
+    ],
+    "commands": [
+      { "command": "kli.runbook.run", "title": "Run runbook", "category": "Kli", "icon": "$(play)" },
+      { "command": "kli.runbook.dry", "title": "Dry run: where it asks a model", "category": "Kli", "icon": "$(list-tree)" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "kli.runbook.dry", "when": "editorLangId == runbook", "group": "navigation@1" },
+        { "command": "kli.runbook.run", "when": "editorLangId == runbook", "group": "navigation@2" }
+      ],
+      "commandPalette": [
+        { "command": "kli.runbook.run", "when": "editorLangId == runbook" },
+        { "command": "kli.runbook.dry", "when": "editorLangId == runbook" }
+      ]
+    },
+    "configuration": {
+      "title": "Kli",
+      "properties": {
+        "kli.path": {
+          "type": "string",
+          "default": "kli",
+          "description": "The kli binary: its name in the PATH, or its full path."
+        },
+        "kli.runbook.permissionMode": {
+          "type": "string",
+          "enum": ["default", "acceptEdits", "plan"],
+          "default": "default",
+          "description": "What Run lets the runbook do, as kli run --permission-mode (kli run has no one to ask): default refuses what needs permission, acceptEdits lets file edits through, plan only reads."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.91.0"
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "kli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Kli (כלי): one terminal for every inference source you have (local servers, other machines over SSH, APIs and coding CLIs), and model stacks that answer as one",
   "license": "MIT",
   "repository": {
@@ -14,7 +14,8 @@
     "build": "bun build src/cli/main.ts --compile --define 'process.env.NODE_ENV=\"production\"' --outfile dist/kli",
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/cli/stackbuilder/page",
-    "release": "bun run scripts/release.ts"
+    "release": "bun run scripts/release.ts",
+    "vsix": "bun run scripts/vsix.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",

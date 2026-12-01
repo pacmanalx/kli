@@ -43,6 +43,7 @@ import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProb
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
+import { langContext, serveLsp } from "./lsp.ts";
 import { openInBrowser, startBuilder } from "./stackbuilder/server.ts";
 import { bold, dim, footer, green, nodeLine, red, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
 
@@ -516,6 +517,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   if (args.command === "init") return init();
+  if (args.command === "lsp") return lsp();
   const core = openCore();
   if (args.command === "locations") return showLocations(core, args.json);
   if (args.command === "models") return showModels(core, args.id, args.json);
@@ -525,6 +527,23 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "stackbuilder") return serveBuilder(core);
   if (args.command === "run") return runRunbook(core, args);
   return prompt(core, args);
+}
+
+/**
+ * kli lsp: the language server of runbooks, for an editor. Without a config it still reads and checks the text, only
+ * not the models and the stacks, and says so once.
+ */
+async function lsp(): Promise<number> {
+  let core: Core | undefined;
+  let warning: string | undefined;
+  try {
+    const path = findConfig();
+    if (path) core = new Core(loadConfig(path), path);
+    else warning = "Kli has no config here (kli init writes one): the runbooks are checked without the models and the stacks";
+  } catch (e) {
+    warning = `Kli's config did not load (${(e as Error).message}): the runbooks are checked without the models and the stacks`;
+  }
+  return serveLsp({ context: (dir, read) => langContext(core, dir, read), sessionsDir: core?.sessionsDir ?? join(KLI_DIR, "sessions"), version: pkg.version, ...(warning && { warning }) });
 }
 
 /**

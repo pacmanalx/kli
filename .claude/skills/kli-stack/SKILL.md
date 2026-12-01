@@ -14,7 +14,7 @@ provedor por HTTP direto, o laço do agente escrito à mão. Mudar a stack é de
 |---|---|---|
 | Linguagem | TypeScript estrito (`strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`), imports com `.ts` | `tsconfig.json` |
 | Runtime e ferramentas | **Bun**: runtime, `bun test` e `bun build --compile`; o `tsc` só confere os tipos | `package.json` |
-| Dependências | só as três da página do `/stackbuilder` (`react`, `react-dom`, `@xyflow/react`), empacotadas no binário; o resto do Kli não usa nenhuma; desenvolvimento: `@types/bun`, `@types/react`, `@types/react-dom` e `typescript` | `package.json` |
+| Dependências | só as três da página do `/stackbuilder` (`react`, `react-dom`, `@xyflow/react`), empacotadas no binário; o resto do Kli não usa nenhuma; desenvolvimento: `@types/bun`, `@types/react`, `@types/react-dom` e `typescript`. A extensão do VS Code é um pacote à parte, com as dela (aprovadas em 29/11): `vscode-languageclient`, empacotado no `.vsix`, e `@types/vscode`; o binário do Kli não ganha nenhuma | `package.json`, `editors/vscode/package.json` |
 | Provedores | HTTP direto com `fetch` e o leitor de SSE próprio, **sem SDK** | `src/core/providers/` |
 | Laço do agente | próprio (`Session.send`, sem teto de passos nem de tempo: só o Esc para), **sem framework de agente** | `src/core/session.ts` |
 | Tela | renderizador próprio, **na tela normal do terminal** (sem a tela alternativa), como o Claude Code: o que terminou vai uma vez para o histórico de rolagem do terminal, e só a parte viva de baixo é redesenhada; **sem Ink, OpenTUI ou blessed** | `src/cli/tui.ts` |
@@ -56,7 +56,9 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 | O que o Kli faz | `docs/kli.md`, com as decisões e as medidas que as justificam; a porta de entrada é o `README.md` (e o `README.pt-BR.md`) |
 | Configuração inicial (`kli init`) | `src/core/starter.ts` (o que achou → configuração e stacks), testada em `test/starter.test.ts` |
 | Configurações prontas | `examples/*.json` e `kli.example.json`, conferidas por `test/examples.test.ts` |
-| Binários do release | `scripts/release.ts` (`bun run release`) e `.github/workflows/release.yml` (tag `v<versão>`); os testes de cada PR em `.github/workflows/test.yml` |
+| Servidor de linguagem (`kli lsp`) | `src/cli/lsp.ts`, sobre o motor de linguagem `src/core/runbook/lang.ts` (skill `kli-runbooks`, seção 7) |
+| Extensão do VS Code | `editors/vscode/` (manifesto, gramática TextMate, `src/extension.ts`, com o próprio `tsconfig` e `bun.lock`); o `.vsix` sai de `scripts/vsix.ts` (`bun run vsix`) |
+| Binários do release | `scripts/release.ts` (`bun run release`, que também faz o `.vsix`) e `.github/workflows/release.yml` (tag `v<versão>`); os testes de cada PR em `.github/workflows/test.yml` |
 | Como instalar numa máquina nova | `docs/instalacao.md`, escrito para a IA da pessoa seguir; mudou o build, o link, a configuração ou um pré-requisito, atualize |
 
 ## 4. Código
@@ -74,6 +76,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 bun test               # todos os testes
 bun run typecheck      # tsc --noEmit, no Kli e na página do /stackbuilder
 bun run build          # dist/kli (o kli do PATH aponta para ele)
+bun run vsix           # a extensão do VS Code, com os tipos dela (antes: bun install --cwd editors/vscode)
 bun run dev "pergunta" # roda direto do código
 ```
 
