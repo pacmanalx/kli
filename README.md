@@ -171,7 +171,9 @@ marker (`model banca = stack("revisao");`). A runbook includes another as a func
 "achar-codigo.runbook"`), or runs one chosen as it goes (`run(?("…") from runbooks("ops/*.runbook"))`).
 `examples/docs-em-dia.runbook` checks whether the docs still say what the code does, and fixes the details. In a
 session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the
-background). The rest comes slice by slice ([#15](https://github.com/pacmanalx/kli/issues/15)).
+background). A text alone in a condition is a question, and alone on a line a task:
+`if ("does $doc have a broken link?")`, `"fix the broken links in $doc";`. The rest comes slice by slice
+([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuration
 

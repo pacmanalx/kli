@@ -203,3 +203,57 @@ test("texts in quotes: a marker's text is a text, texts side by side are one, ex
   expect(problem('text main() { x = ?("qual?", "outro"); }').message).toMatch(/^after the text, a question takes examples: ex\("a value", "its answer"\)/);
   expect(problem('text main() { x = ?("qual?", ex("$a", "b")); }').message).toMatch(/^the example's value is a plain text, without \$/);
 });
+
+test("slice 4: a text alone in a condition is a question, and alone as a line a task; anywhere else it is a text", () => {
+  const p = parseRunbook(`text main(text doc = "a.md") {
+    if ("algum link de $doc aponta para"
+        " um arquivo que não existe")
+        "corrija os links quebrados de $doc";
+    while (not "acabou?" and n < 3) n++;
+    switch ("detalhe ou sentido?") { case "detalhe": break; }
+    for (i = 0; "mais uma volta?"; i++) break;
+    do { "mais um passo"; } while ("de novo?" or "ainda?");
+    if ("a" + doc) print("x");
+    text t = "um texto";
+    return "fim";
+}`);
+  const [ifs, wh, sw, fr, dw, plus, t, ret] = body(p);
+  expect(ifs).toMatchObject({
+    kind: "if",
+    cond: { kind: "ask", free: true, examples: [], parts: [{ text: "algum link de " }, { ref: "doc" }, { text: " aponta para um arquivo que não existe" }] },
+    then: { kind: "expr", expr: { kind: "task", free: true, parts: [{ text: "corrija os links quebrados de " }, { ref: "doc" }] } },
+  });
+  expect(wh).toMatchObject({ cond: { kind: "binary", op: "and", left: { kind: "unary", op: "not", operand: { kind: "ask", free: true, parts: [{ text: "acabou?" }] } } } });
+  expect(sw).toMatchObject({ subject: { kind: "ask", free: true, parts: [{ text: "detalhe ou sentido?" }] } });
+  expect(fr).toMatchObject({ cond: { kind: "ask", free: true } });
+  expect(dw).toMatchObject({
+    body: { body: [{ expr: { kind: "task", free: true } }] },
+    cond: { kind: "binary", op: "or", left: { kind: "ask", free: true }, right: { kind: "ask", free: true } },
+  });
+  // a text made with others, a value, a return: texts, as before
+  expect(plus).toMatchObject({ cond: { kind: "binary", op: "+" } });
+  expect(t).toMatchObject({ init: { kind: "text" } });
+  expect(ret).toMatchObject({ value: { kind: "text" } });
+  expect(p.tokens.map((x) => x.text).join("")).toBe(p.source);
+});
+
+test("slice 4's problems: words without quotes, a $ outside a text, and what only a marker takes", () => {
+  expect(problem('text main() {\n  if (algum link quebrado) print("x");\n}')).toEqual({ line: 2, col: 7, message: 'a question in words goes in quotes: if ("…")' });
+  expect(problem('text main() { while (falta algo) break; }').message).toBe('a question in words goes in quotes: while ("…")');
+  expect(problem('text main() { corrija os links; }').message).toBe('a line in words is a task: write it in quotes, "…";');
+  expect(problem('text main() { corrija os links de $doc; }').message).toMatch(/^a \$ cites a value inside a text \("… \$doc …"\); a question or a task in words goes in quotes/);
+  expect(problem('text main() { if ("x?" ?? false) print("x"); }').message).toBe('a text alone is asked as it is: with ??, write the marker, ?("…") ?? …');
+  expect(problem('text main() { if ("x?" think) print("x"); }').message).toBe('a text alone is asked as it is: with think, write the marker, ?("…") think …');
+  expect(problem('text main() { "faça" ?? 1; }').message).toBe("a task has no ?? value: when it cannot be done, the runbook stops at its line");
+  expect(problem('text main() { if ("  ") print("x"); }').message).toBe("this question is empty");
+  expect(problem('text main() { ""; }').message).toBe("this task says nothing to do");
+});
+
+test("slice 4: a text alone after a ; on the same line is not a task (an = typed as ;, measured in the lab's experiment 5)", () => {
+  const typo = 'a text alone after a ; on the same line looks like a typo (an = written as ;?): a task in words goes on a line of its own, or as !("…")';
+  expect(problem('text main() {\n  env.model ; "laptop/ollama/qwen3:14b";\n  return "x";\n}')).toEqual({ line: 2, col: 15, message: typo });
+  expect(problem('text main() { text r ; "# Docs em dia"; return r; }').message).toBe(typo);
+  // after a { , a ) or a case's :, on its own line, it is a task
+  const p = parseRunbook('text main() {\n  int n = 0;\n  "faça";\n  if ("x?") "faça";\n  { "faça"; }\n  switch ("a ou b?") { case "a": "faça"; break; }\n  return "x";\n}');
+  expect(body(p).map((s) => s.kind)).toEqual(["var", "expr", "if", "block", "switch", "return"]);
+});

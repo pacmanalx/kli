@@ -115,3 +115,14 @@ test("/runbook on the full screen: the head, the loop it is in, what it did, the
   view.result = { ok: true, ms: 4100, seed: "", inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, lines: [] };
   expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?(\"é língua?\") → yes · qwen · 0.5s"]);
 });
+
+test("slice 4: --dry lists a text alone as the marker it stands for, and says which lines are", () => {
+  const checked = checkRunbook(parseRunbook('text main() {\n  if ("tem link quebrado?")\n    "corrija os links";\n  return ?("resuma");\n}', "t.runbook"));
+  expect(dryRun(checked, "t.runbook", { model: "m/o/big", decide: "m/o/small" }, false).split("\n")).toEqual([
+    "t.runbook · main() · tasks: the tools in the folder (Write, Edit and Bash ask)",
+    '  L2  ?("tem link quebrado?")  bool  m/o/small  once',
+    '  L3  !("corrija os links")    task  m/o/big    if L2 is yes',
+    '  L4  ?("resuma")              text  m/o/big    once',
+    '3 points where a model is asked (2 from a text alone, read as ?("…") or !("…"): L2, L3); nothing was asked now',
+  ]);
+});

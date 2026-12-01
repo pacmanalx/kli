@@ -109,7 +109,10 @@ export function dryRun(
     if (tokens <= CUT_WARNING || !cuts(model)) return [];
     return [`  L${p.marker.span.line}: ~${tokens} tokens of skills go to ${model}, and Ollama cuts a prompt longer than the model's context (num_ctx) without saying; give the model a bigger num_ctx, or include only a section (#include <name#section>)`];
   });
-  const count = points.length ? `${points.length} point${points.length === 1 ? "" : "s"} where a model is asked; nothing was asked now` : "no point where a model is asked";
+  // a text alone in a condition or as a line asks a model without a sign: said, with its lines
+  const free = points.filter((p) => p.marker.kind !== "call" && p.marker.free).map((p) => `L${p.marker.span.line}`);
+  const alone = free.length ? ` (${free.length} from a text alone, read as ?("…") or !("…"): ${free.join(", ")})` : "";
+  const count = points.length ? `${points.length} point${points.length === 1 ? "" : "s"} where a model is asked${alone}; nothing was asked now` : "no point where a model is asked";
   return [head, ...lines, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
 }
 

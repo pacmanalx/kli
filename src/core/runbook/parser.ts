@@ -53,7 +53,8 @@ export interface Example {
 
 export type Expr =
   | { kind: "literal"; value: boolean | number; span: Span }
-  | { kind: "text"; parts: (string | Expr)[]; span: Span }
+  /** `paren`: a text alone in parentheses, ("…"), which is a marker without its sign wherever it is not a condition. */
+  | { kind: "text"; parts: (string | Expr)[]; paren?: boolean; span: Span }
   | { kind: "list"; items: Expr[]; span: Span }
   | { kind: "name"; name: string; span: Span }
   | { kind: "member"; object: Expr; field: string; span: Span }
@@ -79,6 +80,8 @@ export interface Ask {
   /** `from list`: the answer is one of the list's items, known only as it runs (files, runbooks). */
   from?: Expr;
   orElse?: Expr;
+  /** A text alone where a condition goes (`if ("…")`): the free line, read as ?("…"). */
+  free?: boolean;
   span: Span;
 }
 
@@ -87,6 +90,8 @@ export interface Task {
   kind: "task";
   model?: string;
   parts: QuestionPart[];
+  /** A text alone as a line (`"…";`): the free line, read as !("…"). */
+  free?: boolean;
   span: Span;
 }
 
@@ -262,6 +267,7 @@ export function lex(source: string, from = 0, to = source.length, lines = new Li
       const unit = m![1];
       push(unit ? "duration" : "number", i + m![0].length, unit ? { ms: Number(m![0].slice(0, -unit.length)) * UNITS[unit]! } : {});
     } else if (c === '"') push("string", textEnd(source, i, to, fail));
+    else if (c === "$") fail('a $ cites a value inside a text ("… $doc …"); a question or a task in words goes in quotes: if ("…"), "…";', i);
     else if (c === "?" && next !== "?" && isMarker(source, i + 1)) marker("ask", "?");
     else if (c === "!" && isMarker(source, i + 1)) marker("task", "!");
     else if (/[\p{L}_]/u.test(c)) {
@@ -356,6 +362,8 @@ export function parseRunbook(source: string, file = "runbook"): Program {
 class Parser {
   private i = 0;
   private readonly tokens: Token[];
+  /** The texts written as such ("…", or texts side by side), with their tokens: one alone in a condition or as a line is a free line. */
+  private readonly literals = new WeakMap<Expr, Token[]>();
 
   constructor(
     private readonly source: string,
@@ -531,7 +539,11 @@ class Parser {
   statement(): Stmt {
     const t = this.peek();
     const start = t.start;
+    const first = this.i;
     if (t.kind === "name" && LATER[t.text]) this.fail(LATER[t.text]!, t);
+    // three words in a row are never code (R r is a declaration): a task in words, without its quotes
+    if ([0, 1, 2].every((k) => this.peek(k).kind === "name" && !KEYWORDS.has(this.peek(k).text)))
+      this.fail('a line in words is a task: write it in quotes, "…";', t);
     if (t.kind === "directive") this.fail("#include goes at the top of the file, outside the functions", t);
     if (this.at("struct")) this.fail("a struct is declared at the top of the file, outside the functions", t);
     if (this.at("{")) {
@@ -565,7 +577,7 @@ class Parser {
       this.expect("(");
       const init = this.at(";") ? undefined : this.simple();
       this.expect(";");
-      const cond = this.at(";") ? undefined : this.expr();
+      const cond = this.at(";") ? undefined : this.asked(this.expr());
       this.expect(";");
       const step = this.at(")") ? undefined : this.simple();
       this.expect(")");
@@ -592,6 +604,14 @@ class Parser {
     }
     if (this.at("case") || this.at("default")) this.fail(`${t.text} goes inside a switch`, t);
     const s = this.simple();
+    if (s.kind === "expr") {
+      s.expr = this.told(s.expr);
+      this.bare(s.expr);
+      // env.model ; "…": an = typed as ; would make the value a task, with the tools (the lab's experiment 5)
+      const before = this.tokens[first - 1];
+      if (s.expr.kind === "task" && s.expr.free && before?.text === ";" && this.lines.at(before.start).line === this.lines.at(t.start).line)
+        this.fail('a text alone after a ; on the same line looks like a typo (an = written as ;?): a task in words goes on a line of its own, or as !("…")', t);
+    }
     this.expect(";");
     s.span = this.spanFrom(start);
     return s;
@@ -599,14 +619,47 @@ class Parser {
 
   private condition(what: string): Expr {
     this.expect("(", `after ${what}`);
-    const cond = this.expr();
+    // two words in a row are never an expression: a question in words, without its quotes
+    if (this.peek().kind === "name" && this.peek(1).kind === "name" && !KEYWORDS.has(this.peek().text) && !KEYWORDS.has(this.peek(1).text))
+      this.fail(`a question in words goes in quotes: ${what} ("…")`, this.peek());
+    const cond = this.asked(this.expr());
+    this.bare(cond);
     this.expect(")");
     return cond;
   }
 
+  /** A text alone in a condition: the question ?("…") it stands for. Any other expression stays as it is. */
+  private asked(e: Expr): Expr {
+    const written = this.literals.get(e);
+    if (!written) return e;
+    return { kind: "ask", parts: this.freeParts(written, true), examples: [], free: true, span: e.span };
+  }
+
+  /** A text alone as a line: the task !("…") it stands for. */
+  private told(e: Expr): Expr {
+    const written = this.literals.get(e);
+    if (!written) return e;
+    return { kind: "task", parts: this.freeParts(written, false), free: true, span: e.span };
+  }
+
+  private freeParts(written: Token[], question: boolean): QuestionPart[] {
+    const parts: QuestionPart[] = [];
+    for (const t of written) this.stringParts(t, parts);
+    return this.settle(parts, written[0]!, question);
+  }
+
+  /** What only a marker takes (think, from, ??) after a text alone: said, with the marker to write. */
+  private bare(e: Expr): void {
+    if ((e.kind !== "ask" && e.kind !== "task") || !e.free) return;
+    const t = this.peek();
+    if (!this.at("??") && !this.at("think") && !this.at("from")) return;
+    if (e.kind === "task") this.fail(t.text === "??" ? "a task has no ?? value: when it cannot be done, the runbook stops at its line" : "a task takes only its text", t);
+    this.fail(`a text alone is asked as it is: with ${t.text}, write the marker, ?("…") ${t.text} …`, t);
+  }
+
   private switchBody(start: number): Stmt {
     this.expect("(", "after switch");
-    const subject = this.expr();
+    const subject = this.asked(this.expr());
     this.expect(")");
     this.expect("{");
     const cases: Case[] = [];
@@ -690,7 +743,12 @@ class Parser {
       const op = Parser.LEVELS[level]!.find((o) => this.at(o));
       if (!op) return left;
       this.i++;
-      const right = this.binary(level + 1);
+      let right = this.binary(level + 1);
+      // the sides of and and or are conditions: a text alone there is a question
+      if (op === "and" || op === "or") {
+        left = this.asked(left);
+        right = this.asked(right);
+      }
       left = { kind: "binary", op: op as BinaryOp, left, right, span: this.lines.span(left.span.start, right.span.end) };
     }
   }
@@ -698,7 +756,7 @@ class Parser {
   private unary(): Expr {
     const t = this.peek();
     if (this.eat("not") || this.eat("-")) {
-      const operand = this.unary();
+      const operand = t.text === "not" ? this.asked(this.unary()) : this.unary();
       return { kind: "unary", op: t.text as "not", operand, span: this.lines.span(t.start, operand.span.end) };
     }
     if (this.at("!")) this.fail('write not instead of ! (the ! is for tasks, !("…"))', t);
@@ -736,13 +794,15 @@ class Parser {
         this.i++;
         // texts side by side are one, as in C: a long text over several lines
         const parts = (this.text(t) as { parts: (string | Expr)[] }).parts;
-        let end = t.end;
+        const written = [t];
         while (this.peek().kind === "string") {
           const n = this.tokens[this.i++]!;
           parts.push(...(this.text(n) as { parts: (string | Expr)[] }).parts);
-          end = n.end;
+          written.push(n);
         }
-        return { kind: "text", parts, span: this.lines.span(t.start, end) };
+        const text: Expr = { kind: "text", parts, span: this.lines.span(t.start, written.at(-1)!.end) };
+        this.literals.set(text, written);
+        return text;
       }
       case "ask":
         this.i++;
@@ -772,6 +832,7 @@ class Parser {
     if (this.eat("(")) {
       const e = this.expr();
       this.expect(")");
+      if (e.kind === "text" && this.literals.has(e)) e.paren = true;
       return e;
     }
     if (this.eat("[")) {
@@ -885,6 +946,11 @@ class Parser {
       examples.push(this.example(e));
     }
     this.expect(")", `to close ${t.text}(`);
+    return { parts: this.settle(parts, t, withExamples), examples };
+  }
+
+  /** A marker's pieces made even: texts next to each other joined, empty ones out, the spaces at the ends cut. */
+  private settle(parts: QuestionPart[], t: Token, question: boolean): QuestionPart[] {
     const even: QuestionPart[] = [];
     for (const p of parts) {
       const last = even.at(-1);
@@ -892,13 +958,13 @@ class Parser {
       else even.push("text" in p ? { text: p.text } : p);
     }
     const kept = even.filter((p) => !("text" in p) || p.text);
-    if (kept.every((p) => "text" in p && !p.text.trim())) this.fail(withExamples ? "this question is empty" : "this task says nothing to do", t);
+    if (kept.every((p) => "text" in p && !p.text.trim())) this.fail(question ? "this question is empty" : "this task says nothing to do", t);
     // the spaces at the ends are layout
     const first = kept[0];
     if (first && "text" in first) first.text = first.text.trimStart();
     const last = kept.at(-1);
     if (last && "text" in last) last.text = last.text.trimEnd();
-    return { parts: kept, examples };
+    return kept;
   }
 
   /** One text's pieces, for a marker: as text() reads it, but $name is cited apart and ${…} goes in place. */

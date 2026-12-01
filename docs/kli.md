@@ -997,6 +997,46 @@ foreach (d in achadas)
   precise de modelo). Elas aparecem no fim do `kli run` (quando alguma linha rodou mais de uma vez), no fim do
   `/runbook` e no `kli sessions <id>`, e vão no evento `runbook` do fim (`lines`).
 
+**A quarta fatia** (30/11/2026, Kli 0.8.0): a linha livre, o "quase linguagem natural".
+
+- **Um texto sozinho numa condição é uma pergunta, e sozinho numa linha é uma tarefa:**
+
+  ```c
+  foreach (doc in glob("docs/*.md")) {
+      if ("algum link de $doc aponta para um arquivo que não existe?")    // é ?("…")
+          "corrija os links quebrados de $doc";                          // é !("…")
+  }
+  ```
+
+  Vale no `if`, no `while`, no `do`, no `for`, nos lados de `and` e `or`, depois do `not` e no `switch`, que pergunta
+  qual dos `case`. Em qualquer outro lugar (`x = "…"`, `return "…"`, `"a" + x`, `print("…")`) o texto é só texto.
+- **Entre aspas, e por quê** (decisão do Alexandre, 30/11/2026): o desenho escrevia a linha livre sem aspas, mas desde a
+  0.7.0 texto vai sempre entre aspas, e uma palavra sem aspas é sempre um nome. Assim, um erro de digitação no código
+  continua sendo um erro de código e nunca vira uma inferência. Sem aspas, o Kli teria de adivinhar se uma linha que
+  não se lê é texto ou código com erro: no lab, 85% dos erros de digitação de um caractere no código dos runbooks
+  deram uma linha que não se lê. Por isso também não há confirmação na primeira vez que um runbook com linhas livres
+  roda, ao contrário do que o desenho previa.
+- **É o mesmo marcador:** o mesmo pedido, o mesmo modelo (`env.decide` para o sim ou não e a opção, `env.model` para a
+  tarefa) e o mesmo rastro. Para um modelo próprio, `think`, `from`, `ex(…)` ou `??`, escreve-se o marcador, e o
+  texto sozinho seguido de um deles diz isso.
+- **O `--dry`** lista cada um como o marcador que ele é e diz quais linhas vieram de um texto sozinho (`3 points where
+  a model is asked (2 from a text alone, read as ?("…") or !("…"): L2, L3)`).
+- **Palavras sem aspas dizem como escrever:** `if (algum link quebrado)` dá "a question in words goes in quotes";
+  `corrija os links;` dá "a line in words is a task: write it in quotes"; um `$` fora de um texto também avisa.
+- **O que um erro de digitação faz de um marcador é conferido antes de rodar.** O lab tentou cada erro de um caractere
+  nos runbooks que existem (uns 121 mil no código). Sem as regras abaixo, 14 viravam uma tarefa nova, todos um `=`
+  digitado como `;` (`env.model ; "…";` faria uma tarefa com o nome do modelo), e outros 12 apagavam uma pergunta. Por
+  isso:
+  - um texto sozinho depois de um `;` na mesma linha é erro: a tarefa em palavras vai numa linha só dela;
+  - `("…")` usado como valor é erro: um marcador que perdeu o sinal viraria um texto que nunca muda;
+  - uma tarefa onde vai sim ou não, um dos `case`, um número ou JSON é erro (um `?` digitado como `!`, ou o `!` do C
+    no lugar do `not`);
+  - uma pergunta cuja resposta não vai para lugar nenhum (`?("…");` sozinho) é erro.
+
+  Com elas, nenhum erro de um caractere cria nem apaga uma inferência. Sobram o `?` e o `!` trocados onde vai um
+  texto, e ali os dois valem.
+- **O `--dry` segue a ordem do texto** também no `do { … } while (…)`: o corpo antes da condição.
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1089,8 +1129,7 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia** (acompanhadas em
-   [#15](https://github.com/pacmanalx/kli/issues/15)): a linha livre
-   ([#6](https://github.com/pacmanalx/kli/issues/6)); a incerteza e as sementes auditáveis
+   [#15](https://github.com/pacmanalx/kli/issues/15)): a incerteza e as sementes auditáveis
    ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
    ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto
    ([#9](https://github.com/pacmanalx/kli/issues/9)). A interface (as cores, o `kli lsp`, o runbookbuilder, a extensão do
