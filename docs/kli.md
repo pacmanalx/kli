@@ -88,6 +88,7 @@ kli stats [--days N]               # gráficos do rastro: desfechos, latência e
 kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?("…") e faz cada !("…") (ver Runbooks)
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
 kli lsp                            # o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o sobe)
+kli runbookbuilder [arquivo]       # a página para escrever runbooks: o editor, o fluxo, cada pergunta experimentada
 kli golem                          # o mascote e as poses
 ```
 
@@ -105,7 +106,7 @@ Ollama, só CLIs, só APIs).
 
 Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` troca direto (detalhes abaixo); `/stack`
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
 ↑/↓ trazem os prompts anteriores.
 
@@ -1091,10 +1092,51 @@ mostra o que o `kli run` veria, enquanto se escreve.
   - **Conferida dentro do VS Code** (1.148, 30/11): o `.vsix` instala, e um teste rodado no próprio VS Code recebeu do
     `kli lsp` o hover, o completar, a definição, as lentes da rodada real de um runbook, as cores e os problemas. A
     gramática foi conferida com o motor de gramáticas do VS Code (`vscode-textmate` e Oniguruma).
-- **O que vem depois na interface:** o runbookbuilder, a página para criar e editar
-  ([#11](https://github.com/pacmanalx/kli/issues/11)); a página dentro do VS Code
-  ([#12](https://github.com/pacmanalx/kli/issues/12)); o `kli dap`, o depurador
-  ([#13](https://github.com/pacmanalx/kli/issues/13)); e o chat conversando com o editor
+
+### O runbookbuilder: a página para escrever runbooks
+
+`kli runbookbuilder [arquivo]` no terminal, ou `/runbookbuilder [arquivo]` na tela cheia, abre no navegador uma página
+servida pelo próprio `kli` (1/12/2026, Kli 0.10.0, [#11](https://github.com/pacmanalx/kli/issues/11)). Valem as regras
+da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a conferência do `Host`.
+
+- **O arquivo `.runbook` é a verdade.** A página abre os `.runbook` da pasta onde o `kli` roda (fora `node_modules`,
+  `.git` e `dist`) e os de `~/.kli/runbooks`, edita como texto e salva com Cmd/Ctrl+S, deixando a versão anterior em
+  `.bak`. Se o arquivo mudou por fora (no VS Code, numa tarefa, no Git), ela carrega de novo; se a página também tem
+  mudanças, ela pergunta o que fazer, em vez de gravar por cima. "New" cria um runbook em `runbooks/`.
+- **O editor é o CodeMirror 6 inteiro:** as cores de uma gramática Lezer do runbook, dobrar blocos, buscar, vários
+  cursores, casar parênteses e o histórico. Tudo o que vem do motor de linguagem é o mesmo do `kli lsp`: os problemas
+  enquanto se digita (na margem e sob o texto), o hover, o completar, o Cmd/Ctrl+clique (ou F12) para a definição
+  (outro runbook abre na página), as lentes com as medidas da última rodada no fim de cada linha e a cor do texto
+  sozinho que vira pergunta ou tarefa.
+- **Flow:** o fluxograma tirado da árvore do programa (`src/cli/runbookbuilder/flow.ts`), para ler, não para editar.
+  Cada pergunta, tarefa e chamada a outro runbook é um nó, colorido pelo que é, com o tipo e quem responde. Um `if` e
+  um `switch` abrem os ramos lado a lado, um laço volta à cabeça (tracejado), e o caminho que pula um ramo ou sai de
+  um laço contorna pela coluna ao lado, sem atravessar os nós. O código que não pergunta nada fica num nó só por
+  trecho. Clicar num nó leva à linha.
+- **Marker:** o marcador do cursor, com quem responde, o tipo, quantas vezes roda, as medidas da última rodada e os
+  `ex(…)`. Uma pergunta se **experimenta sozinha**: com os valores que se digitam, ou com os da última chamada real
+  no rastro ("Values of the last run", tirados dos blocos `<var>`), em um a seis modelos lado a lado. O pedido é o
+  mesmo do `kli run` (o `decide`: o pedido medido, o leitor, a nova tentativa, a folga para pensar), e cada resposta
+  mostra o valor, o tempo, os tokens, o custo e o pedido exato. Um caso bom vira um `ex("valor", "resposta")` do
+  marcador com um clique; um texto sozinho vira o marcador que ele é, para receber o exemplo.
+- **Points:** os pontos onde um modelo é perguntado, como o `--dry` lista, com quem responde o `env.model` e o
+  `env.decide`.
+- **Test:** roda o runbook do editor (salvo ou não) como o `kli run` roda, com os argumentos do `main` e o modo de
+  permissão escolhido na página: ela não tem a quem perguntar, então `default` recusa o que pede permissão e
+  `acceptEdits` deixa a edição de arquivos passar. As linhas acendem no editor enquanto rodam, e o fim mostra o retorno,
+  o tempo, as inferências e o custo. O que a página experimenta e roda vai para o rastro como `surface: builder`, e as
+  lentes já mostram a rodada dela.
+- **Dependências da página** (aprovadas em 29/11, com o React e o React Flow do stackbuilder): o CodeMirror 6
+  (`@codemirror/*`) e o Lezer (`@lezer/lr`, `@lezer/highlight`, `@lezer/common`), todos MIT, empacotados no binário
+  como a página do stackbuilder. A gramática fica em `src/cli/runbookbuilder/page/runbook.grammar`, e o parser gerado
+  (`runbook-parser.ts`) vai no repositório: `bun run grammar` o gera de novo, com o `@lezer/generator`, só de
+  desenvolvimento, e um teste confere que os dois batem.
+- **Conferida no Chrome sem janela** com o binário compilado (1/12): o editor, as lentes reais, o clique no fluxo, os
+  valores da última rodada e uma pergunta experimentada num modelo local de verdade, um runbook novo criado e rodado,
+  no tema claro e no escuro.
+- **Fica para quando as fatias existirem:** os fatores e o desenho de casos (fatia 6), a semente e o solver (fatias 5
+  e 6). E na interface vêm depois a página dentro do VS Code ([#12](https://github.com/pacmanalx/kli/issues/12)), o
+  `kli dap`, o depurador ([#13](https://github.com/pacmanalx/kli/issues/13)), e o chat conversando com o editor
   ([#14](https://github.com/pacmanalx/kli/issues/14)).
 
 ## Peças
@@ -1180,9 +1222,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
    [#15](https://github.com/pacmanalx/kli/issues/15)): a incerteza e as sementes auditáveis
    ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
    ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto
-   ([#9](https://github.com/pacmanalx/kli/issues/9)). Na interface, depois do `kli lsp` e da extensão do VS Code, vêm o
-   runbookbuilder ([#11](https://github.com/pacmanalx/kli/issues/11)), a página no VS Code, o `kli dap` e o chat com o
-   editor ([#12](https://github.com/pacmanalx/kli/issues/12) a [#14](https://github.com/pacmanalx/kli/issues/14)).
+   ([#9](https://github.com/pacmanalx/kli/issues/9)). Na interface, depois do `kli lsp`, da extensão do VS Code e do
+   runbookbuilder, vêm a página no VS Code, o `kli dap` e o chat com o editor
+   ([#12](https://github.com/pacmanalx/kli/issues/12) a [#14](https://github.com/pacmanalx/kli/issues/14)).
 
 ## Balizamento (`ground`): desenho
 

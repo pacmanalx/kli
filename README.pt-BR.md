@@ -171,12 +171,14 @@ força nas tarefas e no que o modelo escreve; `?("…") think` pede algumas linh
 responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
 "achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
-`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano).
-Um texto sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa:
-`if ("$doc tem algum link quebrado?")`, `"corrija os links quebrados de $doc";`. No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o
-texto e, pelo `kli lsp`, mostra os problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas
-da última rodada acima de cada linha; qualquer editor que fale o protocolo de linguagem pode usar o `kli lsp`. O resto
-vem fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). Um texto
+sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa: `if ("$doc tem algum link quebrado?")`, `"corrija
+os links quebrados de $doc";`. No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o texto e, pelo
+`kli lsp`, mostra os problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última
+rodada acima de cada linha; qualquer editor que fale o protocolo de linguagem pode usar o `kli lsp`. O `kli
+runbookbuilder` (ou o `/runbookbuilder`) abre uma página para escrevê-los: o editor, o fluxo tirado do programa e cada
+pergunta experimentada sozinha em modelos lado a lado, com o pedido que o `kli run` manda. O resto vem fatia a fatia
+([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuração
 

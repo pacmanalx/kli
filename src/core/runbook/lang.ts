@@ -603,6 +603,51 @@ export function lastRun(sessionsDir: string, file: string, limit = 60): LastRun 
   return undefined;
 }
 
+/** The last real call of a line in the trace: the values it was asked with (its <var> blocks), who answered, when. */
+export interface Asked {
+  vars: Record<string, string>;
+  model: string;
+  when: string;
+  /** What it answered, when the trace keeps it (a word, a number). */
+  value?: unknown;
+}
+
+/** The last call of a line of a runbook file, among the latest sessions: to try the marker again with real values. */
+export function lastAsked(sessionsDir: string, file: string, line: number, limit = 60): Asked | undefined {
+  const name = basename(file).replace(/\.runbook$/, "");
+  const abs = resolvePath(file);
+  for (const id of listSessions(sessionsDir, limit)) {
+    let found: Record<string, unknown> | undefined;
+    let mine = false;
+    let text = "";
+    try {
+      text = readFileSync(join(sessionsDir, `${id}.jsonl`), "utf8");
+    } catch {
+      continue;
+    }
+    for (const l of text.split("\n")) {
+      if (!l.includes(`"${name}"`)) continue;
+      let e: Record<string, unknown>;
+      try {
+        e = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (e.type === "runbook" && e.phase === "start" && e.name === name) {
+        const f = e.file as string | undefined;
+        mine = !!f && (abs === resolvePath(f) || abs.endsWith(`/${f}`));
+      } else if (mine && e.type === "decide" && e.runbook === name && e.line === line) found = e;
+    }
+    if (!found) continue;
+    const vars: Record<string, string> = {};
+    for (const m of String(found.content ?? "").matchAll(/<var name="([^"]+)">([\s\S]*?)<\/var>/g)) vars[m[1]!] = m[2]!;
+    const d = new Date(found.ts as string);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return { vars, model: found.model as string, when: `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`, ...(found.value !== undefined && { value: found.value }) };
+  }
+  return undefined;
+}
+
 /** A line's measures in one line: qwen3:14b · 2× · 3.5s each · yes 1 · no 1. */
 export function lensText(l: LineMeasure, model?: string): string {
   const answers = Object.entries(l.answers)

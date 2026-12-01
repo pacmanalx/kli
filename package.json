@@ -1,6 +1,6 @@
 {
   "name": "kli",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Kli (כלי): one terminal for every inference source you have (local servers, other machines over SSH, APIs and coding CLIs), and model stacks that answer as one",
   "license": "MIT",
   "repository": {
@@ -13,17 +13,29 @@
     "dev": "bun run src/cli/main.ts",
     "build": "bun build src/cli/main.ts --compile --define 'process.env.NODE_ENV=\"production\"' --outfile dist/kli",
     "test": "bun test",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/cli/stackbuilder/page",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/cli/stackbuilder/page && tsc --noEmit -p src/cli/runbookbuilder/page",
     "release": "bun run scripts/release.ts",
-    "vsix": "bun run scripts/vsix.ts"
+    "vsix": "bun run scripts/vsix.ts",
+    "grammar": "lezer-generator --typeScript src/cli/runbookbuilder/page/runbook.grammar -o src/cli/runbookbuilder/page/runbook-parser.ts"
   },
   "devDependencies": {
+    "@lezer/generator": "^1.8.1",
     "@types/bun": "^1.4.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/lr": "^1.4.13",
     "@xyflow/react": "^12.12.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

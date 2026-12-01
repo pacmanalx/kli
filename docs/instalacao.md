@@ -169,6 +169,8 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
   - **Esc** para a resposta;
   - `/exit` sai.
 - **Stacks no navegador:** `kli stackbuilder` abre uma página para desenhar, testar e salvar stacks.
+- **Runbooks no navegador:** `kli runbookbuilder` abre uma página para escrever, experimentar e rodar os runbooks da
+  pasta.
 - **Runbooks no VS Code (opcional):** baixe o `kli-runbook-<versão>.vsix` do mesmo release e instale com
   `code --install-extension kli-runbook-<versão>.vsix`. A extensão usa o `kli` do PATH (o `kli lsp`): as cores, os
   problemas enquanto se escreve, o hover, o completar e os botões Run e Dry. Em outro editor que fale o protocolo de

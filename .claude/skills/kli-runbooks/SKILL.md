@@ -25,7 +25,8 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | O que um editor pergunta: problemas, hover, completar, definição, lentes, cores | `src/core/runbook/lang.ts` (seção 7) |
 | `kli lsp`, o servidor de linguagem | `src/cli/lsp.ts` (`LspServer`, `serveLsp`, `langContext`) |
 | A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`) e `scripts/vsix.ts` |
-| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `vscode.test.ts` (o manifesto e a gramática); o `examples/*.runbook` passa no `test/examples.test.ts` |
+| O runbookbuilder (`kli runbookbuilder`, `/runbookbuilder`) | `src/cli/runbookbuilder/` (`server.ts`, `flow.ts`, `page/`: `main.tsx`, `editor.ts`, `language.ts`, `runbook.grammar` e o `runbook-parser.ts` gerado) (seção 8) |
+| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `vscode.test.ts` (o manifesto e a gramática), `runbookbuilder.test.ts` (o fluxo, a gramática Lezer, a API e a página no binário compilado); o `examples/*.runbook` passa no `test/examples.test.ts` |
 
 Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcleo não importa nada de `src/cli`.
 
@@ -186,7 +187,7 @@ stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `fr
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
 Kli 0.8.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): incerteza e sementes
 (#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay, `parallel foreach` e voto (#9). Na
-interface, a #10 está feita (Kli 0.9.0, seção 7); depois vêm o runbookbuilder (#11) e #12 a #14.
+interface, a #10 (Kli 0.9.0, seção 7) e a #11 (Kli 0.10.0, seção 8) estão feitas; depois vêm #12 a #14.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.
@@ -238,3 +239,34 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
     socket, o VS Code não abre (30/11/2026);
   - a gramática no motor do VS Code: `vscode-textmate` e `vscode-oniguruma` instalados no rascunho (não no repositório),
     tokenizando os `examples/*.runbook`.
+
+## 8. O runbookbuilder (Kli 0.10.0, kli#11)
+
+- **O arquivo é a verdade.** A página só lê e grava `.runbook` da pasta do `kli` (fora `node_modules`, `.git`,
+  `dist`), de `~/.kli/runbooks` e o arquivo aberto (`fileOf`, `allowed`); gravar deixa o anterior em `.bak`, cria a
+  pasta que faltar (`runbooks/` de um novo) e recusa com 409 se o arquivo mudou por fora desde que a página o leu
+  (o `mtime`). A página nunca grava por cima sem a pessoa escolher.
+- **O motor é o mesmo do `kli lsp`** (`analyze`, `complete`, `hover`, `definition`, `lastRun`, `highlights`), com o
+  `langContext` da pasta de cada arquivo. Regra da linguagem não se escreve na página.
+- **A gramática Lezer** (`page/runbook.grammar`) é frouxa de propósito: cores, dobrar, casar parênteses enquanto se
+  digita; quem confere é o servidor. Os textos ficam num `@skip {}` (os espaços de dentro são do texto). Mudou a
+  gramática, `bun run grammar`: o `runbook-parser.ts` gerado vai no repositório, e o teste confere que ele é o que a
+  gramática gera. O texto sozinho que vira pergunta ou tarefa só o servidor sabe: vai como marca (`cm-question`,
+  `cm-task`) pela análise.
+- **Uma análise por mudança** (250 ms depois da última tecla): os problemas (`setDiagnostics`), as marcas, as lentes,
+  os pontos, o fluxo e os argumentos do `main` vêm juntos de `/api/analyze`.
+- **O fluxo** (`flow.ts`) é uma vista, puro e testado fora do React: colunas e linhas, os ramos lado a lado, as voltas
+  tracejadas, o caminho que pula um ramo ou sai de um laço contornando pela coluna ao lado (`pass`, um ponto no alto e
+  outro embaixo), o código sem modelo num nó só por trecho. A página abre pelo começo, legível (zoom de 0,75 a 1).
+- **Experimentar uma pergunta** (`/api/try`) monta o `AskRequest` do marcador com os valores da página (os blocos
+  `<var>`, os `ex(…)`, as skills `for decisions`, o `think`) e chama o `decide` do `kli run`: nada de pedido próprio
+  da página. Até 6 modelos em paralelo; uma stack se experimenta no stackbuilder. Os valores da última chamada real
+  vêm do rastro (`lastAsked`, os `<var>` do `content` do `decide`). O "→ ex()" só com um valor citado (o `check`
+  cobra), e um texto sozinho vira o marcador para receber o exemplo.
+- **Rodar** (`/api/run`) é o `RunbookRunner` com o texto do editor, o `Workspace` da pasta e o modo da página; sem
+  ninguém para perguntar (`alone`), como o `kli run`. Vai em NDJSON, com `tick` a cada 5 s; parar é abortar o fetch.
+  O rastro é `surface: builder`, um por página.
+- **Conferir de verdade** (skill `kli-entrega`): o binário compilado, `kli runbookbuilder` numa cópia de uma pasta
+  com `KLI_CONFIG` de rascunho e um `open` falso no PATH, e o Chrome sem janela pelo protocolo de depuração (abrir,
+  esperar `.cm-editor`, clicar num nó do fluxo, "Values of the last run", "Ask", criar e rodar um runbook, fotografar
+  no claro e no escuro). O `--user-data-dir` do Chrome também precisa de caminho curto.

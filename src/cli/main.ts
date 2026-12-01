@@ -45,6 +45,7 @@ import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
 import { langContext, serveLsp } from "./lsp.ts";
 import { openInBrowser, startBuilder } from "./stackbuilder/server.ts";
+import { startRunbookBuilder } from "./runbookbuilder/server.ts";
 import { bold, dim, footer, green, nodeLine, red, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
 
 export const EXIT = { ok: 0, failure: 1, usage: 2, interrupted: 130 } as const;
@@ -448,6 +449,23 @@ async function serveBuilder(core: Core): Promise<number> {
   return EXIT.ok;
 }
 
+/** kli runbookbuilder [file]: the runbook builder in the browser, for the runbooks of this folder, until Ctrl+C. */
+async function serveRunbookBuilder(core: Core, file?: string): Promise<number> {
+  const err = useColor(process.stderr);
+  if (file && !existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
+  if (file && !file.endsWith(".runbook")) throw new ArgsError(`kli runbookbuilder opens a .runbook file, not ${file}`);
+  const builder = startRunbookBuilder(core, { root: process.cwd(), ...(file && { file }), onSave: (path) => process.stderr.write(dim(`saved ${path}`, err) + "\n") });
+  const opened = openInBrowser(builder.url);
+  console.log(`runbook builder ${opened ? "opened in your browser" : "is up"}: ${builder.url}`);
+  process.stderr.write(dim("on this machine only · the .runbook files of this folder and of ~/.kli/runbooks · Ctrl+C stops it", err) + "\n");
+  await new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+  });
+  builder.stop();
+  return EXIT.ok;
+}
+
 /** `kli init`: what this machine has (servers, CLIs, API keys) becomes the config, with stacks to start from. */
 async function init(): Promise<number> {
   const color = useColor(process.stdout);
@@ -525,6 +543,7 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "sessions") return showSessions(core, args.id, args.json);
   if (args.command === "stats") return showStats(core, args);
   if (args.command === "stackbuilder") return serveBuilder(core);
+  if (args.command === "runbookbuilder") return serveRunbookBuilder(core, args.id);
   if (args.command === "run") return runRunbook(core, args);
   return prompt(core, args);
 }
