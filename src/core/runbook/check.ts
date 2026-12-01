@@ -388,7 +388,10 @@ class Checker {
     switch (s.kind) {
       case "var": {
         if (s.type.name === "void") this.err("a variable cannot be void", s.type.span);
-        this.known(s.type);
+        // two words and a ; read as a declaration (R r;): with no such type, they were a task in words
+        if (!s.init && s.type.name === "struct" && !this.structs.has(s.type.struct!))
+          this.err(`${s.type.struct} ${s.name} is not code: a line in words is a task in quotes ("${s.type.struct} ${s.name}";), and ${s.type.struct} is not a type`, s.span);
+        else this.known(s.type);
         if (scope.has(s.name)) this.err(`${s.name} is already declared here`, s.span);
         if (s.init) this.expr(s.init, scope, wantOf(s.type));
         scope.set(s.name, typeOf(s.type));
@@ -402,6 +405,8 @@ class Checker {
         return;
       }
       case "expr":
+        // ?("…"); alone: its answer goes nowhere (a ! typed as ?)
+        if (s.expr.kind === "ask") this.err('the answer of this question goes nowhere: a task, which does something, is !("…")', s.expr.span);
         this.expr(s.expr, scope);
         return;
       case "block": {
@@ -421,8 +426,10 @@ class Checker {
       }
       case "while":
       case "do":
-        this.expr(s.cond, scope, { type: "bool" });
+        // in the order they are written (and run): a do's body comes before its condition
+        if (s.kind === "while") this.expr(s.cond, scope, { type: "bool" });
         this.loop(`${s.kind === "while" ? "while" : "do"} L${s.span.line}`, () => this.stmt(s.body, new Scope(scope)));
+        if (s.kind === "do") this.expr(s.cond, scope, { type: "bool" });
         return;
       case "for": {
         const inner = new Scope(scope);
@@ -454,7 +461,7 @@ class Checker {
           seen.add(w.toLowerCase());
         }
         if (s.cases.filter((c) => c.isDefault).length > 1) this.err("a switch has one default", s.span);
-        this.expr(s.subject, scope, asked ? { type: "option", labels: words } : undefined);
+        this.expr(s.subject, scope, asked || s.subject.kind === "task" ? { type: "option", labels: words } : undefined);
         const inner = new Scope(scope);
         this.switches++;
         for (const c of s.cases) this.within(c.isDefault && !c.labels.length ? `default of L${s.span.line}` : `case ${c.labels.join(", ")}`, () => c.body.forEach((x) => this.stmt(x, inner)));
@@ -541,6 +548,8 @@ class Checker {
       case "literal":
         return { type: typeof e.value === "boolean" ? "bool" : Number.isInteger(e.value) ? "int" : "num" };
       case "text":
+        // ("…") as a value: a marker that lost its sign (a ? deleted), which would be a text that never changes
+        if (e.paren) this.err('a text alone in parentheses: a question is ?("…"), a task !("…")', e.span);
         for (const p of e.parts) if (typeof p !== "string") this.expr(p, scope);
         return { type: "text" };
       case "list": {
@@ -598,7 +607,7 @@ class Checker {
       case "ask":
         return this.ask(e, scope, want);
       case "task":
-        return this.task(e, scope);
+        return this.task(e, scope, want);
     }
   }
 
@@ -701,7 +710,15 @@ class Checker {
   }
 
   /** A task: the values it cites, who does it; it gives the model's last message, a text. */
-  private task(e: Task, scope: Scope): Var {
+  private task(e: Task, scope: Scope, want?: Want): Var {
+    // !("…") where a yes or no, a case, a number or JSON goes: a ? typed as !, or C's ! for not
+    const asked =
+      want?.type === "bool" ? "yes or no"
+      : want?.type === "option" ? "one of the cases"
+      : want?.type === "int" || want?.type === "num" ? "a number"
+      : want?.type === "list" || want?.type === "struct" ? "JSON"
+      : undefined;
+    if (asked) this.err(`a task gives a text, not ${asked}: a question is ?("…")${want!.type === "bool" ? ", and not is written not" : ""}`, e.span);
     for (const p of e.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
     const who = (e.model && this.named("!", e.model, scope, e.span)) || "env.model";
     this.points.push({ marker: e, who, where: this.context.join(" · ") || "once" });

@@ -55,6 +55,16 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
   conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
 - **`?("…") from lista`** depois do marcador (antes do `??`).
+- **A linha livre** (fatia 4, Kli 0.8.0): **um texto sozinho** numa condição (`if`, `while`, `do`, `for`, os lados de
+  `and` e `or`, o `not`) ou no `switch` é o `?("…")` daquele lugar, e sozinho numa linha (`"…";`) é o `!("…")`. O
+  parser troca o nó (`asked`, `told`, com `free: true` no `Ask` e no `Task`): o `check`, o pedido, o modelo e o rastro
+  são os do marcador, e o teste confere que o modelo recebe as mesmas mensagens. Só o texto escrito como texto conta
+  (`literals`: tokens de texto, lado a lado ou não); `"a" + x`, `x = "…"`, `return "…"` e `print("…")` seguem texto.
+  `think`, `from`, `ex(…)`, `??` e um modelo próprio pedem o marcador (`bare` diz isso). **Entre aspas por decisão do
+  Alexandre (30/11/2026)**, para seguir a v0.7: palavras sem aspas são erro com a dica (duas palavras numa condição,
+  três numa linha, um `$` fora de um texto, e `corrija tudo;` no `check`), e um erro de digitação nunca vira
+  inferência. Por isso não há confirmação na primeira vez. O `--dry` lista as linhas livres como o marcador que são e
+  diz quais são.
 - **O que vem depois** (`superpose`, `collapse`, `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER`
   no `parser.ts`), e não como erro de sintaxe.
 
@@ -134,6 +144,15 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
+- **Um erro de digitação não cria nem apaga uma inferência** (experimento 5 do lab, 30/11/2026: cada erro de um
+  caractere nos runbooks que existem, uns 121 mil no código). Sem as regras abaixo, 14 viravam tarefa (todos um `=`
+  digitado como `;`: `env.model ; "…";`) e 12 apagavam uma pergunta. Não tire nenhuma sem medir de novo:
+  - o parser recusa um texto sozinho depois de um `;` na mesma linha (a tarefa em palavras vai numa linha só dela);
+  - o `check` recusa `("…")` como valor (`paren` no nó de texto: um `?` apagado), uma tarefa onde vai sim ou não, um
+    dos `case`, um número ou JSON (um `?` digitado como `!`), e uma pergunta sozinha numa linha, cuja resposta não vai
+    para lugar nenhum (um `!` digitado como `?`).
+
+  Sobram o `?` e o `!` trocados onde vai um texto, em que os dois valem.
 
 ## 5. Rastro
 
@@ -160,10 +179,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 ## 6. Fatias
 
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
-stack como `model`; Kli 0.5.0) e a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
-medidas por linha; Kli 0.6.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): linha
-livre (#6); incerteza e sementes (#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay,
-`parallel foreach` e voto (#9). A interface vem atrás de cada uma (#10 a #14).
+stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
+medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
+Kli 0.8.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): incerteza e sementes
+(#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay, `parallel foreach` e voto (#9). A
+interface vem atrás de cada uma (#10 a #14).
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.

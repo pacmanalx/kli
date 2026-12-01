@@ -559,3 +559,23 @@ test("env.mode holds for the run only: the workspace's mode is the person's agai
   expect((await runner.run(new Map())).value).toBe("plan");
   expect(workspace.mode).toBe("acceptEdits");
 });
+
+test("slice 4: a text alone runs as the marker it stands for, with the same requests and the same trace", async () => {
+  const free = `text main(text doc = "a.md") {
+    if ("$doc tem algum link quebrado?")
+        "corrija os links de $doc";
+    return "ok";
+}`;
+  const marked = free.replace('if ("$doc tem algum link quebrado?")', 'if (?("$doc tem algum link quebrado?"))').replace('"corrija os links de $doc";', '!("corrija os links de $doc");');
+  const answer: Answerer = (_, __, request) => (request.tools ? "Corrigi." : "yes");
+  const a = await run(free, answer);
+  const b = await run(marked, answer);
+  expect(a.r).toMatchObject({ ok: true, value: "ok", inferences: 2 });
+  // the same messages, but for the folder each run had
+  const sent = (x: typeof a) => x.calls.map((c) => c.request.messages.map((m) => ({ ...m, content: m.content.split(x.folder).join("<folder>") })));
+  expect(sent(a)).toEqual(sent(b));
+  expect(a.calls[0]!.request.messages.at(-1)!.content).toContain('<var name="doc">a.md</var>');
+  const shown = (t: typeof a.trace) => t.filter((e) => e.type === "decide" || e.type === "task").map((e) => [e.type, e.line, e.model]);
+  expect(shown(a.trace)).toEqual(shown(b.trace));
+  expect(shown(a.trace)).toEqual([["decide", 2, "laptop/o/big"], ["task", 3, "laptop/o/big"]]);
+});

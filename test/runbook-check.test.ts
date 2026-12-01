@@ -235,3 +235,50 @@ test("env.mode takes a text: the word alone is said, with how to write it", () =
   expect(errors('text main() { env.mode = plan; return ""; }')).toEqual(['1: env.mode takes a text: env.mode = "plan";']);
   expect(errors('text main() { env.mode = "acceptEdits"; return ""; }')).toEqual([]);
 });
+
+test("slice 4: a text alone asks what a marker in its place would, and two words without quotes are said", () => {
+  const c = check(`text main() {
+    if ("a?") print("1");
+    while (not "b?" or "c?") break;
+    switch ("qual?") { case "detalhe": case "sentido": break; }
+    "faça";
+    do {
+      "melhore";
+    } while ("de novo?");
+    return "fim";
+  }`);
+  expect(c.errors).toEqual([]);
+  expect(c.points.map((p) => [p.marker.span.line, p.marker.kind, p.token ?? null, p.who])).toEqual([
+    [2, "ask", { kind: "bool" }, "env.decide"],
+    [3, "ask", { kind: "bool" }, "env.decide"],
+    [3, "ask", { kind: "bool" }, "env.decide"],
+    [4, "ask", { kind: "option", labels: ["detalhe", "sentido"] }, "env.decide"],
+    [5, "task", null, "env.model"],
+    // a do's body before its condition, as written and as it runs
+    [7, "task", null, "env.model"],
+    [8, "ask", { kind: "bool" }, "env.decide"],
+  ]);
+  expect(errors('text main() { corrija tudo; return "x"; }')).toEqual(['1: corrija tudo is not code: a line in words is a task in quotes ("corrija tudo";), and corrija is not a type']);
+  // a declaration of a type that is there is code
+  expect(errors('struct R { text a; };\ntext main() { R r; return r.a; }')).toEqual([]);
+});
+
+test("slice 4: what a typo makes of a marker is said (the lab's experiment 5): a lost sign, a ? typed as !, a ! typed as ?", () => {
+  expect(errors(`text main() {
+    text a = ("escreva");
+    if (!("acabou?")) print("x");
+    list<text> l = !("os nomes");
+    switch (!("a ou b?")) { case "a": break; }
+    int n = !("quantos?");
+    ?("corrija o texto");
+    if (("acabou?")) print("y");
+    return a + !("resuma");
+  }`)).toEqual([
+    '2: a text alone in parentheses: a question is ?("…"), a task !("…")',
+    '3: a task gives a text, not yes or no: a question is ?("…"), and not is written not',
+    '4: a task gives a text, not JSON: a question is ?("…")',
+    '5: a task gives a text, not one of the cases: a question is ?("…")',
+    '6: a task gives a text, not a number: a question is ?("…")',
+    '7: the answer of this question goes nowhere: a task, which does something, is !("…")',
+  ]);
+});

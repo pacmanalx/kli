@@ -171,8 +171,10 @@ força nas tarefas e no que o modelo escreve; `?("…") think` pede algumas linh
 responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
 "achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
-`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
-resto vem fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano).
+Um texto sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa:
+`if ("$doc tem algum link quebrado?")`, `"corrija os links quebrados de $doc";`. O resto vem fatia a fatia
+([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuração
 
