@@ -1,7 +1,10 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { KLI_DIR } from "../config.ts";
+import { repoOf, runIn } from "../copies.ts";
+import { Fence } from "../fence.ts";
 import { cutMiddle } from "../jobs.ts";
+import { projectHere, type ProjectCommands } from "../project.ts";
 import type { Router } from "../router.ts";
 import { Session } from "../session.ts";
 import { stackOutputs } from "../stack.ts";
@@ -1052,6 +1055,8 @@ export class RunbookRunner {
       }
       case "bash":
         return this.bash(text(0, "command"), at);
+      case "check":
+        return this.check(at);
       case "print": {
         const out = show(args[0] ?? null);
         this.sink(at.line).record({ type: "print", content: out });
@@ -1143,6 +1148,28 @@ export class RunbookRunner {
     return this.another(c, args, at);
   }
 
+  /**
+   * check(): the project's own check, the command Kli finds in its files (`.kli/write.json`, a package.json's test
+   * script, go.mod…), never one from the text or from a model. It runs as a stack's one node that writes has it run in
+   * the folder: without asking, in the fence around the folder, for up to 10 minutes (Esc stops it). Plan mode runs
+   * only what reads.
+   */
+  private async check(at: Span): Promise<Value> {
+    if (this.ws.mode === "plan") return this.fail("check() runs the project's tests, and plan mode only runs commands that read", at);
+    let found: Awaited<ReturnType<typeof projectCheck>>;
+    try {
+      found = await projectCheck(this.ws.root);
+    } catch (e) {
+      return this.fail(`check(): ${(e as Error).message}`, at);
+    }
+    if (!found.command) return this.fail(`check(): ${found.why}`, at);
+    const r = await runIn(found.root, found.command, this.o.signal, found.fence instanceof Fence ? found.fence : undefined);
+    const n = r.output ? r.output.split("\n").length : 0;
+    const summary = `${r.code === null ? "stopped" : `exit ${r.code}`} · ${n} line${n === 1 ? "" : "s"}`;
+    this.tool("Check", `Check(${r.command.length > 80 ? r.command.slice(0, 79) + "…" : r.command})`, { ok: true, output: "", summary }, r.ms, at);
+    return { code: r.code, out: r.output };
+  }
+
   private async bash(command: string, at: Span): Promise<Value> {
     const started = performance.now();
     const r = await this.ws.command(command, this.o.signal);
@@ -1198,6 +1225,25 @@ function arithmetic(op: "+" | "-" | "*" | "/" | "%", a: Value, b: Value, at: Spa
   if (typeof a !== "number" || typeof b !== "number") throw new RunbookError(`${op} works on numbers${op === "+" ? ", texts or two lists" : ""}, not ${kindOf(a)} and ${kindOf(b)}`, at);
   if ((op === "/" || op === "%") && b === 0) throw new RunbookError("division by zero", at);
   return op === "+" ? a + b : op === "-" ? a - b : op === "*" ? a * b : op === "/" ? a / b : a % b;
+}
+
+/**
+ * The check a runbook's check() runs in `folder`, as a stack's one node that writes has it run there (`projectHere`):
+ * the command, the fence (or why there is none) and where they came from; with no command, why. `kli run --dry` says
+ * it too.
+ */
+export async function projectCheck(folder: string): Promise<{ root: string; command?: string; why?: string; source?: string; fence: Fence | { none: string } }> {
+  const root = realpathSync(folder);
+  const { commands, fence } = projectHere(root, (await repoOf(root))?.top);
+  return { root, ...(commands.check ? { command: commands.check } : { why: noCheck(commands) }), ...(commands.source && { source: commands.source }), fence };
+}
+
+/** Why the project has no check: nothing Kli knows in the folder, a tool that is not installed, or no tests. */
+function noCheck(commands: ProjectCommands): string {
+  const say = 'say it in .kli/write.json: {"check": "…"}';
+  if (!commands.source) return `Kli finds no tests here: no .kli/write.json, and no package.json, go.mod, Cargo.toml, .NET project or Python tests; ${say}`;
+  if (/ is not installed/.test(commands.source)) return `Kli finds no tests it can run here: ${commands.source}`;
+  return `${commands.source} shows no tests (no test script, no test files); ${say}`;
 }
 
 /**

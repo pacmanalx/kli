@@ -1,13 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Fence } from "../src/core/fence.ts";
 import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
 import { askMessages, COT, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
-import { listRunbooks, mainArguments, markerStack, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
+import { listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { ProviderError, type Config } from "../src/core/types.ts";
@@ -578,4 +579,50 @@ test("slice 4: a text alone runs as the marker it stands for, with the same requ
   const shown = (t: typeof a.trace) => t.filter((e) => e.type === "decide" || e.type === "task").map((e) => [e.type, e.line, e.model]);
   expect(shown(a.trace)).toEqual(shown(b.trace));
   expect(shown(a.trace)).toEqual([["decide", 2, "laptop/o/big"], ["task", 3, "laptop/o/big"]]);
+});
+
+/** A project that says its own check in .kli/write.json: what check() runs. */
+const declared = (check: string, more: object = {}) => ({ ".kli/write.json": JSON.stringify({ check, ...more }) });
+
+test("check() runs the project's own check where kli runs, without asking, and gives code and out; the trace has it as bash()'s", async () => {
+  // no one to ask, as in kli run: the project's check runs all the same, as a node that writes has it run
+  const { r, trace, folder } = await run(`text main() { x = check(); return "\${x.code}|\${x.out}"; }`, () => "", { files: declared("echo ran in $(basename $(pwd)); echo second >&2; exit 3") });
+  expect(r.value).toBe(`3|ran in ${folder.split("/").pop()}\nsecond`);
+  const tool = trace.find((e) => e.type === "tool")!;
+  expect(tool).toMatchObject({ name: "Check", detail: "Check(echo ran in $(basename $(pwd)); echo second >&2; exit 3)", ok: true, summary: "exit 3 · 2 lines", line: 1 });
+  expect(typeof tool.ms).toBe("number");
+});
+
+test("check() stops the runbook, saying why, when the project has no check; plan mode does not run it", async () => {
+  const none = await run(`text main() { x = check(); return x.out; }`, () => "");
+  expect(none.r.error!.message).toBe('check(): Kli finds no tests here: no .kli/write.json, and no package.json, go.mod, Cargo.toml, .NET project or Python tests; say it in .kli/write.json: {"check": "…"}');
+  const untested = await run(`text main() { x = check(); return x.out; }`, () => "", { files: { "package.json": '{"scripts":{"build":"tsc"}}', "bun.lock": "" } });
+  expect(untested.r.error!.message).toBe('check(): bun.lock shows no tests (no test script, no test files); say it in .kli/write.json: {"check": "…"}');
+  const plan = await run(`text main() { env.mode = "plan"; x = check(); return x.out; }`, () => "", { files: declared("echo ran") });
+  expect(plan.r.error!.message).toBe("check() runs the project's tests, and plan mode only runs commands that read");
+  // what --dry says: the command, or why there is none
+  expect(await projectCheck(plan.folder)).toMatchObject({ root: realpathSync(plan.folder), command: "echo ran", source: ".kli/write.json" });
+  expect(await projectCheck(none.folder)).toMatchObject({ why: expect.stringMatching(/^Kli finds no tests here/) });
+});
+
+/** Whether this system has the box a fence needs (sandbox-exec on macOS, bwrap on Linux). */
+const fenced = Fence.for(["/x"]) instanceof Fence;
+/** The probe goes next to this test: in a clone inside a temporary folder, the fence lets it be written. */
+const underTemp = [tmpdir(), "/tmp", "/var/tmp"].some((t) => existsSync(t) && realpathSync(import.meta.dir).startsWith(realpathSync(t) + "/"));
+
+test.skipIf(!fenced || underTemp)("check() runs in the fence a node that writes has in the folder: it writes there, not outside, unless the project turns it off", async () => {
+  // a place outside the folder, the temporary folders and the caches: next to this test
+  const outside = join(import.meta.dir, `.check-probe-${process.pid}`);
+  const source = `text main() { x = check(); return "\${x.code}|\${x.out}"; }`;
+  try {
+    const inFence = await run(source, () => "", { files: declared(`touch ${outside} && touch inside.txt`) });
+    expect(inFence.r.value).toMatch(/^1\|.*(Operation not permitted|Read-only file system)/);
+    expect(existsSync(outside)).toBe(false);
+    const off = await run(source, () => "", { files: declared(`touch ${outside} && touch inside.txt`, { fence: false }) });
+    expect(off.r.value).toBe("0|");
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(join(off.folder, "inside.txt"))).toBe(true);
+  } finally {
+    rmSync(outside, { force: true });
+  }
 });

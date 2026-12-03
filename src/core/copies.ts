@@ -347,11 +347,6 @@ export class Here {
     return file;
   }
 
-  /** What git keeps of the folder when it is a worktree of another repository: the node's own git commands write there. */
-  get gitDir(): string | undefined {
-    return this.top ? worktreeGitDir(this.top) : undefined;
-  }
-
   /** The folder is the person's: nothing to take away. */
   async remove(): Promise<void> {}
 }

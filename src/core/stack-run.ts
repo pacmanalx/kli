@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { claimCopies, Copy, Here, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type CommandResult, type Repo } from "./copies.ts";
 import { Fence } from "./fence.ts";
 import { ground, Sources, type GroundResult } from "./ground.ts";
-import { projectCommands, projectFolders, type ProjectCommands } from "./project.ts";
+import { projectCommands, projectFolders, projectHere, type ProjectCommands } from "./project.ts";
 import type { Router } from "./router.ts";
 import { Session, type ToolEvent } from "./session.ts";
 import { parseCommand } from "./shell.ts";
@@ -866,8 +866,7 @@ export class StackRunner {
     if (writesInFolder(this.stack)) {
       const { snapshots, repo } = await this.store();
       const here = Here.at(this.options.root!, join(this.copiesDir, id), snapshots, repo);
-      const commands = projectCommands(projectFolders(here.root, here.top ?? here.root), this.stack.write);
-      const fence = Fence.for([here.top ?? here.root, ...(here.gitDir ? [here.gitDir] : [])], commands.fence);
+      const { commands, fence } = projectHere(here.root, here.top, this.stack.write);
       const entry = { copy: here, commands, fence };
       this.copies.set(id, entry);
       return entry;

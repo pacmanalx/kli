@@ -128,6 +128,13 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **Aspas de shell sempre:** num `bash("…$x…")`, cada valor entra por `shellQuote`. Um valor escrito por um modelo
   nunca vira outro comando. O teste confere com `a; echo hacked $(id)`.
 - **O `bash()` espera o comando acabar** (sem o limite de 120 s do Bash do modelo); o Esc para.
+- **`check()` roda a checagem do projeto** (Kli 0.11.0, decisão do Alexandre depois do lab, 03/12/2026): o comando e
+  a cerca do `projectHere` (`src/core/project.ts`), os mesmos do nó de uma stack que grava na pasta; nunca um texto do
+  runbook ou de um modelo (a função não tem argumento). Não pede, nem no `kli run`, e não roda no `plan`. Sem
+  checagem, para com o porquê (`noCheck`). Devolve `code` e `out` pelo `runIn` (até 10 min, a saída cortada no meio
+  em 4 mil caracteres) e vai no rastro como o `bash()` (`tool`, nome `Check`). O `--dry` diz o comando ou por que ele
+  pararia (`projectCheck`, na pasta onde o `kli` roda). Sem ele, o runbook do lab rodava os testes numa tarefa de um
+  modelo que gravava a saída num arquivo: um modelo no meio de uma decisão do código.
 - **O Esc também para um laço que nunca pergunta a um modelo:** o `tick()` cede a vez a cada 256 passos.
 - **`kli run` não tem a quem perguntar**, como o `kli -p`: o que pede permissão é recusado, com a linha e o motivo.
 - **Uma tarefa `!("…")`** é uma `Session` do Kli no `Workspace` do runbook (a mesma permissão, o mesmo `env.mode`): o

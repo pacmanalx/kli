@@ -114,7 +114,7 @@
     "calls": {
       "patterns": [
         {
-          "match": "(?<![\\p{L}\\p{N}_])(read|write|append|glob|grep|bash|print|json|len|split|join|sleep|now|stack|run|runbooks)\\s*(?=\\()",
+          "match": "(?<![\\p{L}\\p{N}_])(read|write|append|glob|grep|bash|check|print|json|len|split|join|sleep|now|stack|run|runbooks)\\s*(?=\\()",
           "captures": { "1": { "name": "support.function.builtin.runbook" } }
         },
         { "match": "([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(?=\\()", "captures": { "1": { "name": "entity.name.function.runbook" } } }

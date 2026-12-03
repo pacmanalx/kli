@@ -160,12 +160,13 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 ## 2c. Ramos que gravam (`src/core/copies.ts`)
 
 - **Um nó só grava na pasta (`Here`):** o `StackRunner.copy` devolve um `Here` em vez de uma `Copy` quando
-  `writesInFolder(stack)`. Mesma forma (`root`, `path` para o `.patch`, `changes`, `savePatch`, `gitDir`, `remove`
-  que não faz nada), então o resto do motor não muda:
+  `writesInFolder(stack)`. Mesma forma (`root`, `path` para o `.patch`, `changes`, `savePatch`, `remove` que não faz
+  nada), então o resto do motor não muda:
   - **medida por resposta:** `mark()` antes de cada resposta tira a árvore da pasta no Git do Kli (`Snapshots`,
     abaixo), e o `changes()` é o `git diff` entre as duas árvores, com `inFolder: true`;
   - **sem setup** (a pasta já é a da pessoa) e a checagem na pasta, se mudou arquivos; a cerca grava no topo do
-    repositório (`describe("the folder")`);
+    repositório (`describe("the folder")`). Os comandos e a cerca da pasta vêm do `projectHere` (`src/core/project.ts`),
+    que também serve ao `check()` dos runbooks: mudou um, mudou o outro;
   - **nada a aplicar:** o `apply` recusa, a lista de aplicar não mostra o nó e o `kli -p` não diz "nothing was
     applied";
   - **fora de um repositório** a medida é a mesma; uma pasta com mais de `MAX_LOOSE_FILES` (20 mil, sem contar
