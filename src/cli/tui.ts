@@ -21,6 +21,7 @@ import { openBrowser } from "./model-browser.ts";
 import { diffRows, permissionOverlay } from "./permission.ts";
 import { runYourself, shellNote } from "./shell-mode.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
+import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/server.ts";
 
 /**
  * The session on the full terminal, like Claude Code: the conversation goes into the terminal's own scrollback, so
@@ -46,6 +47,7 @@ const SESSION_HELP = [
   "/stack again     the last message the triage gave to the model alone runs on the whole stack",
   "/triage [name]   the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)",
   "/stackbuilder    a page in the browser to draw the stacks as graphs, test them with a prompt and save them",
+  "/runbookbuilder  a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side",
   "/stats           outcomes, latency and tokens of this session (kli stats for all of them)",
   "/new or /clear   start a new session",
   "/status          model, fallback, instructions, user, config and session file",
@@ -190,6 +192,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let runner: StackRunner | undefined;
   // the /stackbuilder page, up from the first /stackbuilder until the session ends
   let builder: Builder | undefined;
+  // the /runbookbuilder page, the same way
+  let runbookBuilder: RunbookBuilder | undefined;
   let entries: Entry[] = [];
   let status: Status = { kind: "ready" };
   let last: RoutedResponse | undefined;
@@ -1206,6 +1210,19 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     entries.push({ kind: "info", text: `stack builder ${opened ? "opened in your browser" : "is up"}: ${builder.url}\nwhat you save there goes to the config, and /stack sees it · it stays up while this session is open` });
   }
 
+  /** /runbookbuilder [file]: the page for the runbooks of this folder; a file opens it there (up until the session ends). */
+  function openRunbookBuilder(file?: string): void {
+    try {
+      runbookBuilder ??= startRunbookBuilder(core, { root: workspace.root, onSave: (path) => (entries.push({ kind: "info", text: `runbook builder: saved ${path}` }), schedule()) });
+    } catch (e) {
+      entries.push({ kind: "error", text: `the runbook builder did not start: ${(e as Error).message}` });
+      return;
+    }
+    const url = file ? `${runbookBuilder.url}&f=${encodeURIComponent(file)}` : runbookBuilder.url;
+    const opened = openInBrowser(url);
+    entries.push({ kind: "info", text: `runbook builder ${opened ? "opened in your browser" : "is up"}: ${url}\nthe .runbook files of this folder · what you save there, /runbook runs · it stays up while this session is open` });
+  }
+
   /** The page saved, renamed, deleted or chose a stack: this session follows the config, and its stack starts again. */
   function builderChanged(change: { saved?: string; previous?: string; deleted?: string; active?: string | null }): void {
     const before = stackName;
@@ -1274,6 +1291,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const [name] = line.split(/\s+/);
     if (name === "/exit" || name === "/quit") return finish(0);
     if (name === "/stackbuilder") return openBuilder();
+    if (name === "/runbookbuilder") return openRunbookBuilder(line.split(/\s+/)[1]);
     if (name === "/model") {
       const wanted = line.split(/\s+/)[1];
       if (wanted) switchTo(wanted);
@@ -1479,6 +1497,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   await workspace.close();
   await runner?.close();
   builder?.stop();
+  runbookBuilder?.stop();
   clearInterval(ticker);
   clearTimeout(animation);
   input.off("data", onData);

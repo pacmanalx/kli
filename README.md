@@ -170,12 +170,14 @@ tasks and on what the model writes; `?("…") think` asks for a few lines of rea
 marker (`model banca = stack("revisao");`). A runbook includes another as a function (`#include
 "achar-codigo.runbook"`), or runs one chosen as it goes (`run(?("…") from runbooks("ops/*.runbook"))`).
 `examples/docs-em-dia.runbook` checks whether the docs still say what the code does, and fixes the details. In a
-session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the
-background). A text alone in a condition is a question, and alone on a line a task:
-`if ("does $doc have a broken link?")`, `"fix the broken links in $doc";`. In VS Code, the extension (`kli-runbook-<version>.vsix`, a release asset) colors
-the text and, through `kli lsp`, shows the problems as you type, who answers each marker, the completion and the last
-run's measures above each line; any editor that speaks the language server protocol can use `kli lsp`. The rest comes
-slice by slice ([#15](https://github.com/pacmanalx/kli/issues/15)).
+session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the background).
+A text alone in a condition is a question, and alone on a line a task: `if ("does $doc have a broken link?")`, `"fix the
+broken links in $doc";`. In VS Code, the extension (`kli-runbook-<version>.vsix`, a release asset) colors the text and,
+through `kli lsp`, shows the problems as you type, who answers each marker, the completion and the last run's measures
+above each line; any editor that speaks the language server protocol can use `kli lsp`. `kli runbookbuilder` (or
+`/runbookbuilder`) opens a page to write them: the editor, the flow drawn from the program, and each question tried
+alone in models side by side, with the request `kli run` sends. The rest comes slice by slice
+([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuration
 

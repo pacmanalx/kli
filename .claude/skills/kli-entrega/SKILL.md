@@ -33,7 +33,7 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
   celular. Para o celular, o `--window-size=390,…` não basta: o Chrome não monta a página com menos de ~500 px e a
   captura engana. Ponha a página num `<iframe>` de 390 px e confira, no `onload`, que o `scrollWidth` dá 390.
 - **Página que se usa (clicar, digitar, rodar):** dirija o Chrome sem janela pelo protocolo de depuração, como no
-  `/stackbuilder` (skill `kli-stacks`, Testes): ali o celular sai certo com `Emulation.setDeviceMetricsOverride`.
+  `/stackbuilder` (skill `kli-stacks`, Testes) e no `/runbookbuilder` (skill `kli-runbooks`, seção 8): ali o celular sai certo com `Emulation.setDeviceMetricsOverride`.
 - **Imagem com `loading="lazy"`** só carrega perto da tela: na captura, role até ela antes (`scrollIntoView`), senão
   ela sai vazia e parece quebrada.
 - **Página servida pelo Kli: confira a do binário compilado**, não só a do `bun run`. Em 31/10/2026 a do código-fonte

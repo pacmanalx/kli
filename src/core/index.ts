@@ -221,9 +221,9 @@ export type { RoutedResponse } from "./router.ts";
 export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, withSecret } from "./secrets.ts";
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
 export { listSessions, readTrace, type NodeStatus, type StoredEvent, type TraceEvent } from "./trace.ts";
-export { parseRunbook, RunbookError, type Program, type Span } from "./runbook/parser.ts";
+export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
-export { formatOf, type Value } from "./runbook/ask.ts";
+export { decide, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
@@ -234,12 +234,15 @@ export {
   definition,
   highlights,
   hover,
+  lastAsked,
   lastRun,
   lenses,
+  pointModel,
   shortModel,
   skillsIn,
   tokenLabel,
   type Analysis,
+  type Asked,
   type Completion,
   type Highlight,
   type LangContext,

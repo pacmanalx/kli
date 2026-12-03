@@ -1,0 +1,76 @@
+// The runbook's grammar for the runbookbuilder's editor (CodeMirror 6). It is loose on purpose: it colors, folds the
+// blocks and matches the brackets as one types, and the server (src/core/runbook/lang.ts) checks the language. After a
+// change: bun run grammar (it writes runbook-parser.js next to this file).
+
+@top Program { thing* }
+
+thing {
+  Directive |
+  LineComment |
+  BlockComment |
+  Block |
+  Group |
+  List |
+  Question |
+  Task |
+  String |
+  Number |
+  kw<"if" | "else" | "while" | "do" | "for" | "foreach" | "in" | "switch" | "case" | "default" | "break" | "continue" | "return"> |
+  @specialize[@name=Logical]<Identifier, "and" | "or" | "not"> |
+  @specialize[@name=TypeName]<Identifier, "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct"> |
+  @specialize[@name=Bool]<Identifier, "true" | "false"> |
+  @specialize[@name=MarkerWord]<Identifier, "think" | "from" | "ex"> |
+  @specialize[@name=Env]<Identifier, "env"> |
+  Identifier |
+  Coalesce |
+  Operator |
+  "." | "," | ";" | ":"
+}
+
+kw<term> { @specialize[@name=Keyword]<Identifier, term> }
+
+Block { "{" thing* "}" }
+Group { "(" thing* ")" }
+List { "[" thing* "]" }
+
+Question { QuestionSign "(" thing* ")" }
+Task { TaskSign "(" thing* ")" }
+
+@skip { space }
+
+// inside a text nothing is skipped: its spaces are its own
+@skip {} {
+  String { stringStart (stringContent | Escape | VarRef | Interpolation)* stringEnd }
+}
+Interpolation { interpolationStart thing* "}" }
+
+@local tokens {
+  stringEnd[@name='"'] { '"' }
+  Escape { "\\" _ }
+  VarRef { "$" identifierChar+ ("." identifierChar+)* }
+  interpolationStart[@name="${"] { "${" }
+  @else stringContent
+}
+
+@tokens {
+  space { $[ \t\n\r]+ }
+  LineComment { "//" ![\n]* }
+  BlockComment { "/*" blockCommentRest }
+  blockCommentRest { ![*] blockCommentRest | "*" blockCommentAfterStar }
+  blockCommentAfterStar { "/" | "*" blockCommentAfterStar | ![/*] blockCommentRest }
+  Directive { "#" ![\n/]* }
+  identifierChar { @asciiLetter | @digit | "_" | $[À-￿] }
+  Identifier { (@asciiLetter | "_" | $[À-￿]) identifierChar* }
+  QuestionSign { "?" identifierChar* }
+  TaskSign { "!" identifierChar* }
+  Number { @digit+ ("." @digit+)? ("ms" | "min" | "s" | "h")? }
+  stringStart[@name='"'] { '"' }
+  Coalesce { "??" }
+  Operator { "==" | "!=" | "<=" | ">=" | "+=" | "-=" | "*=" | "/=" | "++" | "--" | "&&" | "||" | $[=<>+\-*/%] }
+  "{" "}" "(" ")" "[" "]" "." "," ";" ":"
+  @precedence { Coalesce, QuestionSign }
+  @precedence { LineComment, BlockComment, Operator }
+  @precedence { Operator, TaskSign }
+}
+
+@detectDelim

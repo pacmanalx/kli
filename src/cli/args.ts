@@ -1,5 +1,5 @@
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
-export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "golem" | "run" | "lsp" | "help" | "version";
+export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "lsp" | "help" | "version";
 
 export interface Args {
   command: Command;
@@ -28,9 +28,9 @@ export class ArgsError extends Error {
 }
 
 /** How many words each subcommand takes after it. */
-const SUBCOMMANDS: Partial<Record<Command, number>> = { init: 0, locations: 0, models: 1, check: 1, sessions: 1, stats: 0, stackbuilder: 0, golem: 0 };
+const SUBCOMMANDS: Partial<Record<Command, number>> = { init: 0, locations: 0, models: 1, check: 1, sessions: 1, stats: 0, stackbuilder: 0, runbookbuilder: 1, golem: 0 };
 
-/** `kli [options] [prompt...]` or `kli init | locations | models [where] | check [where] | sessions [id] | stats | stackbuilder | golem`. */
+/** `kli [options] [prompt...]` or `kli init | locations | models [where] | check [where] | sessions [id] | stats | stackbuilder | runbookbuilder [file] | golem`. */
 export function parseArgs(argv: string[]): Args {
   // the editor starts the language server with its own flags (--stdio, --clientProcessId=…): all of them are its
   if (argv[0] === "lsp") return { command: "lsp", print: false, json: false };
@@ -116,6 +116,7 @@ Usage:
   kli sessions [id]       list recent sessions, or show one session's trace
   kli stats [--days N]    charts from the traces: outcomes, latency and tokens by model, answers per day
   kli stackbuilder        a page in the browser to draw the stacks as graphs, test them and save them
+  kli runbookbuilder [f]  a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried
   kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")
   kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
   kli lsp                 the language server of runbooks, for an editor (the VS Code extension starts it)

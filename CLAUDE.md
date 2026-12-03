@@ -41,6 +41,7 @@ bun run dev "pergunta"
 bun run dev init       # grava a configuração com as fontes desta máquina (use KLI_CONFIG de rascunho)
 bun run release        # dist/release: os binários de macOS e Linux, a extensão do VS Code e o SHA256SUMS
 bun run vsix           # só a extensão do VS Code (antes: bun install --cwd editors/vscode)
+bun run grammar        # depois de mudar a gramática do runbookbuilder: gera o parser dela de novo
 ```
 
 ## Regras que não podem escapar

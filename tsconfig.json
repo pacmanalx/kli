@@ -18,5 +18,5 @@
     "jsx": "react-jsx"
   },
   "include": ["src", "test"],
-  "exclude": ["src/cli/stackbuilder/page"]
+  "exclude": ["src/cli/stackbuilder/page", "src/cli/runbookbuilder/page"]
 }
