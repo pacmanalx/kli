@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { Fence } from "../src/core/fence.ts";
 import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
-import { askMessages, COT, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
+import { askMessages, COT, exampleQuestion, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { lensText } from "../src/core/runbook/lang.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
@@ -103,7 +103,7 @@ test("the hello world: Kli walks the list, the model only answers the markers, a
     [14, "bool", true], [15, "text", "português: olá, Ana".length], [14, "bool", true], [15, "text", "inglês: olá, Ana".length], [14, "bool", true], [15, "text", "hebraico: olá, Ana".length], [14, "bool", false],
   ]);
   // the exact input of each decision, with its values: what a replay and an audit need
-  expect(decide[0]!.content).toBe('<var name="idioma">português</var>\n<question>$idioma é uma língua de um povo de verdade?</question>\n<format>one word: yes or no</format>');
+  expect(decide[0]!.content).toBe('<var name="idioma">português</var>\n<question>"$idioma" é uma língua de um povo de verdade?</question>\n<format>one word: yes or no</format>');
   expect(trace.filter((e) => e.type === "request").every((e) => e.runbook === "t" && typeof e.line === "number")).toBe(true);
   expect(trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", ok: true, content: r.value });
 });
@@ -156,6 +156,14 @@ test("ex: lines become turns, with the example's value in the place of the cited
   expect(m[1]).toEqual({ role: "user", content: '<question>por que o CI falhou, pela saída "ECONNRESET while downloading bun"?</question>\n<format>one word, one of: codigo, instavel, infraestrutura</format>' });
   expect(m[2]).toEqual({ role: "assistant", content: "instavel" });
   expect(m.length).toBe(6);
+});
+
+test("an ex: line on a name the runbook already quotes puts the value alone in those quotes, not in a second pair", async () => {
+  const { calls } = await run(`text main(text idioma = "hebraico") { bool b = ?("\\"$idioma\\" é uma língua latina?", ex("espanhol", "yes")); return "\${b}"; }`, () => "no");
+  const m = calls[0]!.request.messages;
+  expect(m[1]).toEqual({ role: "user", content: '<question>"espanhol" é uma língua latina?</question>\n<format>one word: yes or no</format>' });
+  expect(m.at(-1)!.content).toBe('<var name="idioma">hebraico</var>\n<question>"$idioma" é uma língua latina?</question>\n<format>one word: yes or no</format>');
+  expect(exampleQuestion("quantas letras tem $palavra, e '$palavra'?", "palavra", "casa")).toBe(`quantas letras tem "casa", e '"casa"'?`);
 });
 
 test("an answer out of format is asked again once, saying what came wrong; then ?? gives its value, or the runbook stops at the line", async () => {

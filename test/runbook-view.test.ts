@@ -12,10 +12,17 @@ test("--dry lists main's arguments, the functions that ask, and each point with 
   const checked = checkRunbook(parseRunbook(hello, "examples/hello.runbook"));
   expect(dryRun(checked, "examples/hello.runbook", { model: "gpubox/llama.cpp/qwen2.5-7b", decide: "laptop/ollama/qwen3:14b" }, false).split("\n")).toEqual([
     'examples/hello.runbook · main(quem = "mundo") · tools: write (asks)',
-    "  L14  ?(\"$idioma é uma língua de um povo de verdade?\")  bool  laptop/ollama/qwen3:14b      per idioma",
-    `  L15  ?("escreva 'olá, $quem' em $idioma, só a frase")  text  gpubox/llama.cpp/qwen2.5-7b  per idioma · if L14 is yes`,
+    // the question as the runbook writes it, with the quotes around $idioma escaped
+    '  L14  ?("\\"$idioma\\" é uma língua de um povo de verdade?")  bool  laptop/ollama/qwen3:14b      per idioma',
+    `  L15  ?("escreva 'olá, $quem' em $idioma, só a frase")      text  gpubox/llama.cpp/qwen2.5-7b  per idioma · if L14 is yes`,
     "2 points where a model is asked; nothing was asked now",
   ]);
+});
+
+test("--dry shows a marker's words as the runbook writes them: \\ and \" escaped, a ${…} as it is", () => {
+  const source = `text main(text x = "a") { list<text> l = ["b"]; bool b = ?("\\"$x\\" ou \${join(l, "+")} em C:\\\\d?"); return ""; }`;
+  const row = dryRun(checkRunbook(parseRunbook(source, "q.runbook")), "q.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[1]!;
+  expect(row).toContain('?("\\"$x\\" ou ${join(l, "+")} em C:\\\\d?")');
 });
 
 test("--dry says the command check() runs where kli runs, and why it stops when the project has none", () => {
@@ -39,6 +46,11 @@ test("the run as it goes: a decision with its value, model and time; a tool; the
   expect(runbookLine({ type: "decide", line: 14, question: "$idioma é uma língua de um povo de verdade?", token: { kind: "bool" }, model: "laptop/ollama/qwen3:14b", value: true, ms: 480, retried: true }, false)).toBe(
     "  L14 ?(\"$idioma é uma língua de um povo de verdade?\") → yes · qwen3:14b · 0.5s · asked again",
   );
+  // quotes and a backslash in the words show as the runbook writes them, in a question and in a task
+  expect(runbookLine({ type: "decide", line: 14, question: '"$idioma" é latina? (C:\\temp)', token: { kind: "bool" }, model: "a/b/c", value: false, ms: 100, retried: false }, false)).toBe(
+    '  L14 ?("\\"$idioma\\" é latina? (C:\\\\temp)") → no · c · 0.1s',
+  );
+  expect(runbookLine({ type: "task", line: 9, phase: "start", text: 'corrija "$d.trecho"', model: "a/b/c" }, false)).toBe('  L9 !("corrija \\"$d.trecho\\"") · c · working');
   expect(runbookLine({ type: "decide", line: 3, question: "x?", token: { kind: "bool" }, model: "a/b/c", value: false, ms: 100, retried: true, default: true, error: 'not in the format asked: "hmm"' }, false)).toBe(
     '  L3 ?("x?") → no · c · 0.1s · asked again, ?? value\n      not in the format asked: "hmm"',
   );

@@ -85,6 +85,13 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   pergunta como foi escrita (com `$nome`), o formato v2 (`formatOf`). **Mudou o texto do pedido, do formato ou da nova
   tentativa? Meça de novo** antes, com modelos pequenos e grandes: tudo em português derrubou o de 1,7B de 59 para 46
   em 88, e um sistema que explicava as marcas fez um modelo responder `<var>no</var>` em 41 de 88.
+- **O valor fica no `<var>`, nunca no lugar do `$nome`** (03/12/2026, 5 modelos, 855 decisões): 725 acertos com o
+  bloco, 680 com o valor solto na pergunta, 696 com ele entre aspas e 711 com só os curtos no lugar; os pequenos
+  dependem do bloco (o lfm3 vai de 101 para 82). O nome que é palavra vai entre aspas no runbook (`\"$idioma\"`,
+  como no `examples/hello.runbook`): um gpt-oss-20b com raciocínio baixo leu `$idioma` como a palavra e errou
+  hebraico e espanhol; com aspas, acertou, sem perda medida (578 contra 584 em 655). A tela mostra o texto como foi
+  escrito, com `\` e `"` escapados (`markerLabel`, `runbookLine` e a linha do runbookbuilder; um `${…}` com o
+  `${` e o `}`).
 - **Cortes:** sim ou não, opção e número em 32 tokens, temperatura 0 (ou `env.temperature`); o texto e o JSON sem
   corte. Um valor acima de 30 mil caracteres vai cortado no meio, e o corte é dito.
 - **JSON** (`shape.ts`): a lista de textos com o formato medido ("a list of strings, [] when there is none, and nothing
@@ -106,7 +113,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   (sim ou não, opção, número), e o rastro marca `think: "own"` (seção "Folga para pensar"). Não vale num texto. O Ollama pelo `/v1` não diz que o modelo
   pensou: lá o gpt-oss recebe o `cot`.
 - **`ex("valor", "resposta")`** vira um par de turnos antes da pergunta, com o valor do exemplo **entre aspas no lugar do `$nome`** (como
-  o lab mediu). Só com um valor citado; a resposta do exemplo precisa caber no token (um dos `case`, um número na
+  o lab mediu), pelo `exampleQuestion`: num nome que o runbook já pôs entre aspas, o valor fica sozinho nelas, sem
+  outro par. Só com um valor citado; a resposta do exemplo precisa caber no token (um dos `case`, um número na
   faixa), e o `check` confere.
 - **O leitor** (`readAnswer`) tira tags, crases, negrito, aspas e o formato repetido na frente; o sim ou não vale pela
   primeira palavra (ou pela última linha, se for só a palavra), como a triagem; o número, pela última linha quando há

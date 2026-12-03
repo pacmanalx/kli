@@ -39,8 +39,8 @@ test("the hello world: main with an argument, a list, a foreach, an if with a ma
   const cond = ifs.cond as Ask;
   expect(cond.kind).toBe("ask");
   expect(cond.span.line).toBe(14);
-  // the value cited goes in a <var> block; the question keeps $idioma
-  expect(cond.parts.map((x) => ("text" in x ? x.text : "ref" in x ? `$${x.ref}` : "${…}"))).toEqual(["$idioma", " é uma língua de um povo de verdade?"]);
+  // the value cited goes in a <var> block; the question keeps $idioma, in the quotes the runbook writes as \"
+  expect(cond.parts.map((x) => ("text" in x ? x.text : "ref" in x ? `$${x.ref}` : "${…}"))).toEqual(['"', "$idioma", '" é uma língua de um povo de verdade?']);
   expect(ifs.else?.kind).toBe("expr");
 });
 
