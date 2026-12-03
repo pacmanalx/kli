@@ -282,3 +282,10 @@ test("slice 4: what a typo makes of a marker is said (the lab's experiment 5): a
     '7: the answer of this question goes nowhere: a task, which does something, is !("…")',
   ]);
 });
+
+test("check() takes nothing: it runs the project's own check, never a command written in the text; it gives code and out", () => {
+  expect(errors(`text main() { x = check("rm -rf ."); return ""; }`)).toEqual(["1: check() takes 0 arguments, not 1"]);
+  expect(errors(`text main() { x = check(); int c = x.code; text o = x.out; return x.ok; }`)).toEqual(["1: x gives code and out, not ok"]);
+  expect(errors(`text main() { return check().status; }`)).toEqual(["1: check() gives code and out, not status"]);
+  expect(errors(`text check() { return ""; } text main() { return check(); }`)).toEqual(["1: check is one of Kli's functions: give yours another name"]);
+});

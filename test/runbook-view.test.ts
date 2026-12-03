@@ -18,6 +18,16 @@ test("--dry lists main's arguments, the functions that ask, and each point with 
   ]);
 });
 
+test("--dry says the command check() runs where kli runs, and why it stops when the project has none", () => {
+  const checked = checkRunbook(parseRunbook(`text main() { x = check(); return x.out; }`, "c.runbook"));
+  const head = (check: Parameters<typeof dryRun>[5]) => dryRun(checked, "c.runbook", { model: "a/b/big", decide: "a/b/small" }, false, undefined, check).split("\n");
+  expect(head({ command: "bun test", fence: {} })[0]).toBe("c.runbook · main() · tools: check (runs bun test)");
+  expect(head({ command: "go test ./...", fence: { none: "no fence on win32" } })[0]).toBe("c.runbook · main() · tools: check (runs go test ./..., without a fence: no fence on win32)");
+  const none = head({ why: "bun.lock shows no tests (no test script, no test files)", fence: {} });
+  expect(none[0]).toBe("c.runbook · main() · tools: check (finds none here)");
+  expect(none[1]).toBe("  check() stops the runbook here: bun.lock shows no tests (no test script, no test files)");
+});
+
 test("a problem shows the line it is on, with a mark under the place", () => {
   const source = "text main() {\n  x = y + 1;\n  return \"\";\n}";
   const e = checkRunbook(parseRunbook(source)).errors[0]!;

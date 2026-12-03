@@ -27,6 +27,7 @@ import {
   checkRunbook,
   mainArguments,
   parseRunbook,
+  projectCheck,
   runbookChecks,
   RunbookError,
   RunbookRunner,
@@ -600,7 +601,9 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
       model = `(no model: ${(e as Error).message})`;
     }
     const decide = checked.models.decide ?? core.config.triage?.model ?? model;
-    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref)));
+    // check() runs where kli runs: what it finds there, said before anything runs
+    const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check));
     return EXIT.ok;
   }
 

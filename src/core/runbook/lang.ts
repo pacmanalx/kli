@@ -248,6 +248,7 @@ const BUILTIN_DOCS: Record<string, string> = {
   glob: "glob(pattern) → list<text>: the files of the folder that match",
   grep: "grep(term, path, context) → list<text>: the lines with the term as written (rg -F)",
   bash: "bash(command) → .code, .out: runs a command (asks unless it only reads); each $value goes in shell quotes",
+  check: "check() → .code, .out: runs the project's own check, the one Kli finds (.kli/write.json, package.json, go.mod…), fenced and without asking",
   print: "print(value): a line on the screen and in the trace",
   json: "json(text) → a value: reads JSON",
   len: "len(x) → int: the items of a list, the characters of a text",

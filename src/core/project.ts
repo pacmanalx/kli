@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { exactOnly } from "./shell.ts";
 import { PLAIN_COMMAND, writeProblems } from "./stack.ts";
-import type { FenceSettings } from "./fence.ts";
+import { Fence, worktreeGitDir, type FenceSettings } from "./fence.ts";
 import type { StackConfig } from "./types.ts";
 
 /**
@@ -210,3 +210,14 @@ export function projectCommands(folders: string[], stack: StackConfig["write"], 
 
 /** Folders of a copy to look for the project's declaration in: where Kli runs, then the top of the repository. */
 export const projectFolders = (root: string, top: string): string[] => (root === top ? [root] : [root, top]);
+
+/**
+ * The project's commands in the person's own folder (`root`, real path; `top`, the top of its repository), and the
+ * fence around it: the folder, or its whole repository, and what git keeps of it when it is a worktree. Where a
+ * stack's one node that writes works, and where a runbook's check() runs: the same command, in the same fence.
+ */
+export function projectHere(root: string, top: string | undefined, write?: StackConfig["write"]): { commands: ProjectCommands; fence: Fence | { none: string } } {
+  const commands = projectCommands(projectFolders(root, top ?? root), write);
+  const gitDir = top ? worktreeGitDir(top) : undefined;
+  return { commands, fence: Fence.for([top ?? root, ...(gitDir ? [gitDir] : [])], commands.fence) };
+}

@@ -870,7 +870,29 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   120 s do Bash do modelo), `print`, `json`, `len`, `split`, `join`, `sleep` e `now`. O que vai para dentro de um
   comando (`$t` em `bash("rg $t")`) entra com aspas de shell, sempre: um valor que um modelo escreveu nunca vira outro
   comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
-  um comando só roda se só lê.
+  um comando só roda se só lê. A exceção é o `check()`, abaixo.
+- **`check()`** (Kli 0.11.0) roda a checagem do próprio projeto, a mesma que o nó de uma stack que grava roda na
+  pasta: o comando que o Kli acha nos arquivos (o `.kli/write.json`, o script `test` do `package.json`, o `go.mod`, o
+  `Cargo.toml`, um projeto .NET, os testes de Python), nunca um que veio do texto ou de um modelo. A função não tem
+  argumento. Por isso ela não pede permissão, nem no `kli run`. Roda na mesma cerca daquele nó: grava só na pasta (ou
+  no repositório dela), nas pastas temporárias e nos caches, não lê as chaves e não usa a rede. Espera até 10
+  minutos, e o Esc para. Devolve `code` e `out`, como o `bash()`, com a saída cortada no meio em 4 mil caracteres, como
+  a que o juiz de uma stack recebe. No `plan`, não roda. Sem checagem achada, o runbook para na linha e diz por quê e
+  como declarar uma (`{"check": "…"}` no `.kli/write.json`). O porquê: num runbook que chamava um modelo forte só
+  quando os testes falhavam, o `kli run` recusava o `bun test`, porque não tinha a quem perguntar. O contorno era uma
+  tarefa de um modelo rodando os testes e gravando a saída num arquivo, o que põe um modelo no meio de uma decisão
+  que é do código.
+
+  ```c
+  model forte = "gpubox/llama.cpp/qwen2.5-32b";
+
+  void main() {
+      !("corrija o que os testes acusam");
+      x = check();
+      if (x.code != 0)
+          !forte("os testes ainda falham; a saída deles: ${x.out}");
+  }
+  ```
 - **`env`:** `model`, `decide`, `fallback` (padrão: o da configuração), `temperature`, `root` e `mode`. Um runbook
   nunca afrouxa a permissão: `env.mode = "acceptEdits"` não vale se a pessoa deu `default`, e `env.mode = "plan"` vale
   sempre. O `env.root` só vai para uma pasta dentro da pasta do `kli`.
@@ -885,7 +907,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   pelo nome, não como erro de sintaxe.
 - **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
   perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
-  pergunta nada.
+  pergunta nada. Com `check()`, diz o comando que ele vai rodar na pasta onde o `kli` roda (`check (runs bun test)`),
+  ou por que ele pararia. Um `env.root` muda essa pasta só na hora de rodar.
 - **Rastro:** o evento `runbook` no começo (com os argumentos e a **semente mestra**, 64 dígitos hexadecimais do
   gerador do sistema, gravada desde já para o replay) e no fim (como terminou e o que devolveu); um `decide` por
   marcador (a linha, o tipo, o modelo, o tempo, o valor, se pediu de novo, se usou o `??` e a mensagem exata que o

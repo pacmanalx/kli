@@ -101,6 +101,8 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   glob: { min: 1, max: 1, returns: "list", of: "text" },
   grep: { min: 1, max: 3, returns: "list", of: "text" },
   bash: { min: 1, max: 1, returns: "shell", asks: true },
+  // the project's own check, found in its files: it never asks, and runs fenced (core/project.ts, projectHere)
+  check: { min: 0, max: 0, returns: "shell" },
   print: { min: 1, max: 1, returns: "void" },
   json: { min: 1, max: 1, returns: "any" },
   len: { min: 1, max: 1, returns: "int" },
@@ -575,7 +577,7 @@ class Checker {
         if (o.type === "shell") {
           if (e.field === "code") return { type: "int" };
           if (e.field === "out") return { type: "text" };
-          this.err(`bash() gives code and out, not ${e.field}`, e.span);
+          this.err(`${e.object.kind === "call" ? `${e.object.callee}()` : this.shown(e.object)} gives code and out, not ${e.field}`, e.span);
           return { type: "any" };
         }
         if (o.type === "struct" && o.ref?.struct) {

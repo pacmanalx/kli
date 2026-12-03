@@ -56,8 +56,9 @@ function skillsShown(skills: Skill[]): string {
 const CUT_WARNING = 1500;
 
 /**
- * --dry: what the runbook uses (main's arguments, the functions that ask permission) and each point where it asks a
- * model, with the token, the model and how often. `models` says who answers when the text does not set it.
+ * --dry: what the runbook uses (main's arguments, the functions that ask permission, the command check() runs) and
+ * each point where it asks a model, with the token, the model and how often. `models` says who answers when the text
+ * does not set it; `check`, what check() finds in the folder where kli runs (`projectCheck`).
  */
 export function dryRun(
   checked: Checked,
@@ -66,10 +67,15 @@ export function dryRun(
   color: boolean,
   /** Whether a model's server cuts a long prompt without saying (Ollama, at the model's num_ctx). */
   cuts: (model: string) => boolean = () => false,
+  check?: { command?: string; why?: string; fence: { none: string } | object },
 ): string {
   const { main, points, calls, program, skills } = checked;
   const args = main?.params.map((p) => (p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
-  const tools = ["read", "write", "append", "glob", "grep", "bash"].filter((f) => calls.has(f)).map((f) => (BUILTINS[f]!.asks ? `${f} (asks)` : f));
+  // check() never asks: it runs the project's own check, said here as it will run
+  const checks = (c: NonNullable<typeof check>) => (c.command ? `check (runs ${c.command}${"none" in c.fence ? `, without a fence: ${c.fence.none}` : ""})` : "check (finds none here)");
+  const tools = ["read", "write", "append", "glob", "grep", "bash", "check"]
+    .filter((f) => calls.has(f))
+    .map((f) => (f === "check" ? (check ? checks(check) : "check") : BUILTINS[f]!.asks ? `${f} (asks)` : f));
   const tasks = points.some((p) => p.marker.kind === "task");
   const head = [
     file,
@@ -95,6 +101,7 @@ export function dryRun(
   const free = points.filter((p) => p.marker.kind !== "call" && p.marker.free).map((p) => `L${p.marker.span.line}`);
   const alone = free.length ? ` (${free.length} from a text alone, read as ?("…") or !("…"): ${free.join(", ")})` : "";
   const count = points.length ? `${points.length} point${points.length === 1 ? "" : "s"} where a model is asked${alone}; nothing was asked now` : "no point where a model is asked";
+  if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
   return [head, ...lines, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
 }
 
