@@ -33,12 +33,15 @@ export function markerLabel(point: Pick<Point, "marker">, source: string, max = 
   const { marker } = point;
   if (marker.kind === "call") return `${marker.callee}()`;
   // the text as written: its words, $name where it cites a value, ${…} as it is
-  const text = marker.parts.map((p) => ("text" in p ? p.text : "ref" in p ? `$${p.ref}` : source.slice(p.inline.span.start, p.inline.span.end))).join("").replace(/\s+/g, " ");
+  const text = marker.parts.map((p) => ("text" in p ? escaped(p.text) : "ref" in p ? `$${p.ref}` : `\${${source.slice(p.inline.span.start, p.inline.span.end)}}`)).join("").replace(/\s+/g, " ");
   return `${marker.kind === "task" ? "!" : "?"}${marker.model ?? ""}("${cutText(text, max)}")`;
 }
 
 /** A text cut to `max` characters, with … at the end. */
 const cutText = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
+
+/** Words as a runbook writes them between quotes: \ and " escaped, so "$idioma" in a question shows as \"$idioma\". */
+const escaped = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
 /** The skills that go with a point: all of them with a task and with what env.model writes; with a decision, those for decisions. */
 export function pointSkills(point: Pick<Point, "token">, skills: Skill[]): Skill[] {
@@ -132,7 +135,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       if (e.phase === "start") return `  ${at(e.line)} ${e.name}() ${dim("· runbook", color)}`;
       return `  ${at(e.line)} ${e.name}() → ${e.error ? red("✕", color) : dim(`${((e.ms ?? 0) / 1000).toFixed(1)}s`, color)}`;
     case "decide": {
-      const q = e.question.replace(/\s+/g, " ");
+      const q = escaped(e.question).replace(/\s+/g, " ");
       const question = `?("${cutText(q, 48)}")`;
       const flags = [
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
@@ -146,7 +149,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "task": {
-      const t = e.text.replace(/\s+/g, " ");
+      const t = escaped(e.text).replace(/\s+/g, " ");
       const task = `!("${cutText(t, 48)}")`;
       if (e.phase === "start") return `  ${at(e.line)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
       const done = [`${e.steps} step${e.steps === 1 ? "" : "s"}`, shortModel(e.model), `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].join(" · ");

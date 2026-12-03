@@ -811,7 +811,7 @@ text main(text quem = "mundo") {
     list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
     text saida = "";
     foreach (idioma in idiomas) {
-        if (?("$idioma é uma língua de um povo de verdade?"))
+        if (?("\"$idioma\" é uma língua de um povo de verdade?"))
             saida += ?("escreva 'olá, $quem' em $idioma, só a frase") + "\n";
         else
             print("pulei $idioma");
@@ -853,6 +853,14 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   primeiro número, `2+5+1 = 8\n\n8` dava 2). O sim ou não, a opção e o número são cortados em 32 tokens, a
   temperatura 0 (`env.temperature` muda). Tudo em português piorou os modelos pequenos (de 59 para 46 em 88, num de
   1,7B), e um sistema que explicava as marcas fez um modelo responder dentro delas.
+- **O valor fica no bloco, e o nome que é palavra vai entre aspas** (medido em 03/12/2026, com 5 modelos e 855
+  decisões): pôr o valor no lugar do `$nome` errou mais, 680 acertos com ele solto na pergunta e 696 com ele entre
+  aspas, contra 725 com o bloco, e os modelos pequenos foram os que mais perderam. Quando o nome da variável é uma
+  palavra que cabe na frase (`$idioma`, `$palavra`), escreva-o entre aspas, como no exemplo acima:
+  `?("\"$idioma\" é uma língua de um povo de verdade?")`. Um gpt-oss-20b com raciocínio baixo leu `$idioma` como a
+  palavra "idioma" e respondeu que hebraico não é língua de um povo; com as aspas, acertou, sem perda medida nos
+  outros modelos (578 contra 584 nas mesmas 655 decisões). O `--dry` e o rastro mostram o texto como foi escrito, com
+  o `\"`, e um `ex(…)` põe o valor do exemplo nessas mesmas aspas, sem outro par.
 - **Exemplos `ex("…", "…")`** viram pares de pergunta e resposta antes da pergunta de verdade, com o valor do exemplo
   no lugar do citado: `ex("ECONNRESET while downloading bun", "instavel")`. São o lugar das convenções de quem escreve: os casos
   mais errados das 88 eram de convenção, não de capacidade.

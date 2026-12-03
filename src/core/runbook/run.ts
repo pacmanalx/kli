@@ -13,7 +13,7 @@ import type { TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
-import { again, askMessages, asText, decide, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
+import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
 import { findSkill, skillFolders } from "./skills.ts";
@@ -834,7 +834,7 @@ export class RunbookRunner {
     }
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
     const cited = vars[0]?.[0];
-    const examples = e.examples.map((x): [string, string] => [cited ? question.split(`$${cited}`).join(`"${x.input}"`) : x.input, x.answer]);
+    const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited, x.input), x.answer]);
     const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
     const skills = this.skillsFor(token);
     // reasoning asked for: a few lines before the answer, or, for a model that reasons by itself, only room for it. A

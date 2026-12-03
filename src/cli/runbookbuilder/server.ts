@@ -8,6 +8,7 @@ import {
   configModels,
   decide,
   definition,
+  exampleQuestion,
   highlights,
   hover,
   KLI_DIR,
@@ -179,7 +180,7 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
       tokenOf = { kind: "choice", options: items };
     }
     const cited = vars[0]?.[0];
-    const examples = e.examples.map((x): [string, string] => [cited ? question.split(`$${cited}`).join(`"${x.input}"`) : x.input, x.answer]);
+    const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited, x.input), x.answer]);
     const words = tokenOf.kind !== "text" && tokenOf.kind !== "json";
     const skills = a.checked.skills.filter((s) => !words || s.decisions).map((s) => skillBlock(s.name, s.text)).join("\n");
     const request: AskRequest = { question, vars, examples, token: tokenOf, ...(skills && { skills }), ...(e.think && { think: "cot" as const }) };

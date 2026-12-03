@@ -82,6 +82,14 @@ export function asText(v: Value): string {
 /** A skill as it goes before the system line, as the lab sent it (experiment 3). */
 export const skillBlock = (name: string, text: string) => `<skill name="${name}">\n${text}\n</skill>`;
 
+/**
+ * The question of an ex: line: the example's value in quotes where the question cites one, as the lab measured. A
+ * name the runbook already puts in quotes ("$idioma" é…, so that a model does not read the name as a word) gets the
+ * value alone in them, not a second pair.
+ */
+export const exampleQuestion = (question: string, cited: string | undefined, input: string) =>
+  cited ? question.split(`"$${cited}"`).join(`"${input}"`).split(`$${cited}`).join(`"${input}"`) : input;
+
 export function askMessages(r: AskRequest): Message[] {
   const format = formatOf(r.token);
   const tail = format ? `\n<format>${format}</format>` : "";

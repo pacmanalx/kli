@@ -84,6 +84,9 @@ function shown(v: unknown, max = 80): string {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
+/** Words as the runbook writes them between quotes, in the run's lines: \ and " escaped. */
+const escaped = (s: unknown) => String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+
 /** A value written as the answer of an ex(…): a word, a number, or the JSON. */
 const asAnswer = (v: unknown) => (typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "string" ? v : JSON.stringify(v));
 /** A text in quotes, as the runbook writes one: \\, " and $ escaped, a new line as \n. */
@@ -389,9 +392,9 @@ function eventLine(e: RunEvent): string | null {
   const at = `${e.runbook ? `${e.runbook}:` : ""}L${e.line}`;
   switch (e.type) {
     case "decide":
-      return `${at} ?("${shown(e.question, 50)}") → ${e.value === undefined ? "✕" : shown(e.value, 40)} · ${shortModel(String(e.model))} · ${((e.ms as number) / 1000).toFixed(1)}s${e.retried ? " · asked again" : ""}${e.default ? " · ?? value" : ""}`;
+      return `${at} ?("${shown(escaped(e.question), 50)}") → ${e.value === undefined ? "✕" : shown(e.value, 40)} · ${shortModel(String(e.model))} · ${((e.ms as number) / 1000).toFixed(1)}s${e.retried ? " · asked again" : ""}${e.default ? " · ?? value" : ""}`;
     case "task":
-      return e.phase === "start" ? `${at} !("${shown(e.text, 50)}") · ${shortModel(String(e.model))} · working` : `${at} !(…) → ${e.steps ?? 0} steps · ${(((e.ms as number) ?? 0) / 1000).toFixed(1)}s${(e.changed as string[] | undefined)?.length ? ` · changed ${(e.changed as string[]).join(", ")}` : ""}`;
+      return e.phase === "start" ? `${at} !("${shown(escaped(e.text), 50)}") · ${shortModel(String(e.model))} · working` : `${at} !(…) → ${e.steps ?? 0} steps · ${(((e.ms as number) ?? 0) / 1000).toFixed(1)}s${(e.changed as string[] | undefined)?.length ? ` · changed ${(e.changed as string[]).join(", ")}` : ""}`;
     case "tool":
       return `${e.inTask ? "    " : ""}${e.ok ? "●" : "✕"} ${e.label} ⎿ ${e.summary}`;
     case "print":

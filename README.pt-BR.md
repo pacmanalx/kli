@@ -150,7 +150,7 @@ text main(text quem = "mundo") {
     list<text> idiomas = ["português", "inglês", "hebraico", "klingon"];
     text saida = "";
     foreach (idioma in idiomas) {
-        if (?("$idioma é uma língua de um povo de verdade?"))
+        if (?("\"$idioma\" é uma língua de um povo de verdade?"))
             saida += ?("escreva 'olá, $quem' em $idioma, só a frase") + "\n";
         else
             print("pulei $idioma");

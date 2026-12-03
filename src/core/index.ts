@@ -241,7 +241,7 @@ export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
 export { listSessions, readTrace, type NodeStatus, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
-export { decide, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
+export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
