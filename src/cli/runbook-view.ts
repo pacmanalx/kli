@@ -1,6 +1,8 @@
-import type { Checked, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Token, Value } from "../core/index.ts";
-import { approxTokens, BUILTINS, shapeLabel, STACK } from "../core/index.ts";
+import type { Checked, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
+import { approxTokens, BUILTINS, shortModel, STACK, tokenLabel } from "../core/index.ts";
 import { clip, dim, green, red, yellow } from "./output.ts";
+
+export { shortModel, tokenLabel };
 
 /**
  * What `kli run` shows: the problems of a runbook with the line they are on, the list of `--dry`, and the run as it
@@ -22,26 +24,6 @@ export function runbookProblem(file: string, source: string, e: RunbookError, co
   const width = Math.max(1, Math.min(e.at.end - e.at.start, text.length - col + 1));
   return [`${red(`${file}:${line}:${col}:`, color)} ${e.message}`, dim(`  ${n} | `, color) + text, dim(`  ${pad} | `, color) + " ".repeat(col - 1) + red("^".repeat(width), color)].join("\n");
 }
-
-export function tokenLabel(t: Token | undefined): string {
-  if (!t) return "task";
-  switch (t.kind) {
-    case "choice":
-      return t.options ? `one of ${t.options.length}` : "one of the list";
-    case "json":
-      return shapeLabel(t.shape);
-    case "option":
-      return t.labels.join(" | ");
-    case "int":
-    case "num":
-      return t.min !== undefined ? `${t.kind}(${t.min}..${t.max})` : t.kind;
-    default:
-      return t.kind;
-  }
-}
-
-/** The model part of "location/provider/model", which is what tells models apart in a narrow column; a stack by its name. */
-export const shortModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref.split("/").slice(2).join("/") || ref);
 
 /** A model or a stack, in full: "laptop/ollama/qwen3:14b", "stack revisao". */
 const fullModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref);

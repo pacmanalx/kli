@@ -27,6 +27,8 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 - **Mudou algo de sistema (cópias, cerca, comandos):** rode a suíte também num Linux. Sem máquina Linux, um container
   serve: `oven/bun:<versão>` com `git`, `ripgrep`, `python3` e `bubblewrap`; sem `--privileged` o `bwrap` não cria a
   caixa e a cerca fica de fora, com `--privileged` ela entra.
+- **Mudou o motor de linguagem, o `kli lsp` ou a extensão do VS Code:** `bun install --cwd editors/vscode`, `bun run
+  vsix` e o teste dentro do VS Code (skill `kli-runbooks`, seção 7).
 - **Página ou imagem:** capture com o Chrome sem janela (`--headless --screenshot`) e olhe, inclusive em largura de
   celular. Para o celular, o `--window-size=390,…` não basta: o Chrome não monta a página com menos de ~500 px e a
   captura engana. Ponha a página num `<iframe>` de 390 px e confira, no `onload`, que o `scrollWidth` dá 390.

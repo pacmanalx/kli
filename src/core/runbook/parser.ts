@@ -316,8 +316,9 @@ function isMarker(source: string, at: number): boolean {
 
 // ------------------------------------------------------------------ the parser
 
-const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
-const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
+/** The language's types and words: a name is never one of them (the editor colors and completes them too). */
+export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
+export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
 /** Parts of the language that come in later slices: said by name, not as a syntax error. */
 const LATER: Record<string, string> = {
   superpose: "superpose and collapse come with uncertainty (kli#7)",

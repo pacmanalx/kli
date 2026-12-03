@@ -172,8 +172,10 @@ marker (`model banca = stack("revisao");`). A runbook includes another as a func
 `examples/docs-em-dia.runbook` checks whether the docs still say what the code does, and fixes the details. In a
 session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the
 background). A text alone in a condition is a question, and alone on a line a task:
-`if ("does $doc have a broken link?")`, `"fix the broken links in $doc";`. The rest comes slice by slice
-([#15](https://github.com/pacmanalx/kli/issues/15)).
+`if ("does $doc have a broken link?")`, `"fix the broken links in $doc";`. In VS Code, the extension (`kli-runbook-<version>.vsix`, a release asset) colors
+the text and, through `kli lsp`, shows the problems as you type, who answers each marker, the completion and the last
+run's measures above each line; any editor that speaks the language server protocol can use `kli lsp`. The rest comes
+slice by slice ([#15](https://github.com/pacmanalx/kli/issues/15)).
 
 ## Configuration
 

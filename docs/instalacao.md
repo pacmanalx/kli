@@ -169,12 +169,17 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
   - **Esc** para a resposta;
   - `/exit` sai.
 - **Stacks no navegador:** `kli stackbuilder` abre uma página para desenhar, testar e salvar stacks.
+- **Runbooks no VS Code (opcional):** baixe o `kli-runbook-<versão>.vsix` do mesmo release e instale com
+  `code --install-extension kli-runbook-<versão>.vsix`. A extensão usa o `kli` do PATH (o `kli lsp`): as cores, os
+  problemas enquanto se escreve, o hover, o completar e os botões Run e Dry. Em outro editor que fale o protocolo de
+  linguagem, aponte o servidor para `kli lsp`.
 - **O Kli não retoma uma conversa.** Ao sair, ela fica no histórico do terminal e o rastro, em `kli sessions`.
 
 ## 6. Atualizar
 
 - **Binário pronto:** rode de novo o `curl` da etapa 2.
 - **Do código:** `cd ~/dev/kli && git pull && bun install && bun run build`. O link continua valendo.
+- **A extensão do VS Code:** instale o `.vsix` da versão nova do mesmo jeito; ela tem a versão do Kli.
 
 Quem estiver com o `kli` aberto precisa sair (`/exit`) e abrir de novo para pegar a versão nova.
 

@@ -87,6 +87,7 @@ kli sessions [id]                  # as últimas sessões, ou o rastro de uma
 kli stats [--days N]               # gráficos do rastro: desfechos, latência e tokens por modelo, respostas por dia
 kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?("…") e faz cada !("…") (ver Runbooks)
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
+kli lsp                            # o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o sobe)
 kli golem                          # o mascote e as poses
 ```
 
@@ -1049,6 +1050,53 @@ O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.
 `skills.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
+### Runbooks no editor: `kli lsp` e a extensão do VS Code
+
+A primeira parte da interface (30/11/2026, Kli 0.9.0, [#10](https://github.com/pacmanalx/kli/issues/10)): o editor
+mostra o que o `kli run` veria, enquanto se escreve.
+
+- **Um motor de linguagem só** (`src/core/runbook/lang.ts`), sobre o parser e o `check` do `--dry`. Uma regra nova
+  da linguagem aparece no editor sem ser escrita de novo. O que ele dá:
+  - **os problemas enquanto se digita**, na linha: um modelo que a configuração não tem, um `#include` que não existe,
+    palavras sem aspas, um erro de digitação que faria de um marcador outra coisa; um problema de um runbook incluído
+    aparece no `#include` dele;
+  - **o hover** num marcador ou num texto sozinho: quem responde (o modelo, como a configuração o chama), o tipo da
+    resposta, quantas vezes roda e as medidas da última rodada; num nome, o tipo dele; numa função do Kli, o que ela
+    faz;
+  - **o completar:** os modelos da configuração (o padrão de cada provedor e o começo `local/provedor/` para seguir),
+    as skills, os campos do `env`, os valores do `env.mode`, as funções (as do Kli, as do runbook e as dos runbooks
+    incluídos) e as variáveis à vista, também depois de um `$` dentro de um texto;
+  - **o ir para a definição:** uma variável, uma função de um runbook incluído, o arquivo de um `#include` e a seção
+    de uma skill;
+  - **as lentes:** acima de cada linha que perguntou a um modelo, a última rodada no rastro (`qwen3:14b · 2× · 3.5s
+    each · yes 1 · no 1`), achada pelo caminho do arquivo;
+  - **as cores:** o texto de uma pergunta e o de uma tarefa (o de um marcador e o texto sozinho) com outra cor que o
+    texto comum, para o olho ver onde entra um modelo.
+- **`kli lsp`:** o protocolo de linguagem (LSP) por JSON-RPC na entrada e na saída padrão, escrito à mão, sem
+  dependência, como o leitor de SSE. Serve o VS Code e qualquer editor que fale o protocolo (Neovim, Zed, Helix, os da
+  JetBrains): basta apontar o editor para `kli lsp`. Sem configuração do Kli, ele ainda lê e confere o texto, só não os
+  modelos nem as stacks, e avisa uma vez. Um runbook incluído que está aberto no editor vale como está na tela, antes
+  de ser salvo. Quando um runbook termina e grava as medidas no rastro, o servidor pede ao editor que leia as lentes
+  de novo.
+- **A extensão do VS Code** (`editors/vscode/`) é fina: a gramática TextMate das cores, o cliente do `kli lsp` e os
+  botões **Run** e **Dry** no título do editor, que chamam o `kli run` num terminal, a partir da pasta do workspace.
+  O Run pergunta os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem
+  a quem perguntar. A outra configuração é `kli.path`, o binário do Kli.
+  - **As dependências são da extensão, não do Kli:** o `vscode-languageclient`, empacotado dentro dela com as dele (todas
+    MIT, ISC ou BlueOak), e o `@types/vscode`, só de tipos. As duas foram aprovadas em 29/11. O binário do Kli não ganha
+    nenhuma.
+  - **Sai no release** como `kli-runbook-<versão>.vsix`, com a mesma versão do Kli, montado à mão pelo
+    `scripts/vsix.ts`: um zip com os dois manifestos que o VS Code lê, sem ferramenta de empacotamento. Instala-se com
+    `code --install-extension kli-runbook-<versão>.vsix`. Marketplace e Open VSX ficam para uma decisão do Alexandre.
+  - **Conferida dentro do VS Code** (1.148, 30/11): o `.vsix` instala, e um teste rodado no próprio VS Code recebeu do
+    `kli lsp` o hover, o completar, a definição, as lentes da rodada real de um runbook, as cores e os problemas. A
+    gramática foi conferida com o motor de gramáticas do VS Code (`vscode-textmate` e Oniguruma).
+- **O que vem depois na interface:** o runbookbuilder, a página para criar e editar
+  ([#11](https://github.com/pacmanalx/kli/issues/11)); a página dentro do VS Code
+  ([#12](https://github.com/pacmanalx/kli/issues/12)); o `kli dap`, o depurador
+  ([#13](https://github.com/pacmanalx/kli/issues/13)); e o chat conversando com o editor
+  ([#14](https://github.com/pacmanalx/kli/issues/14)).
+
 ## Peças
 
 - **Motor:** cada provedor fala o próprio protocolo por HTTP direto, sem SDK. O roteador acha o modelo na
@@ -1132,9 +1180,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
    [#15](https://github.com/pacmanalx/kli/issues/15)): a incerteza e as sementes auditáveis
    ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
    ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto
-   ([#9](https://github.com/pacmanalx/kli/issues/9)). A interface (as cores, o `kli lsp`, o runbookbuilder, a extensão do
-   VS Code) vem atrás de cada uma ([#10](https://github.com/pacmanalx/kli/issues/10) a
-   [#14](https://github.com/pacmanalx/kli/issues/14)).
+   ([#9](https://github.com/pacmanalx/kli/issues/9)). Na interface, depois do `kli lsp` e da extensão do VS Code, vêm o
+   runbookbuilder ([#11](https://github.com/pacmanalx/kli/issues/11)), a página no VS Code, o `kli dap` e o chat com o
+   editor ([#12](https://github.com/pacmanalx/kli/issues/12) a [#14](https://github.com/pacmanalx/kli/issues/14)).
 
 ## Balizamento (`ground`): desenho
 

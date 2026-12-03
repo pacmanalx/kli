@@ -22,7 +22,10 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
 | `/runbook` na tela cheia (lista, árvore, Esc, Ctrl+B, `/jobs`) | `src/cli/tui.ts` (`runbookCommand`, `runRunbook`) e o desenho em `runbook-view.ts` (`RunbookView`, `runbookRows`) |
 | Os runbooks que se rodam pelo nome (`runbooks/`, `~/.kli/runbooks/`) | `listRunbooks` (`run.ts`) |
-| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`; o `examples/*.runbook` passa no `test/examples.test.ts` |
+| O que um editor pergunta: problemas, hover, completar, definição, lentes, cores | `src/core/runbook/lang.ts` (seção 7) |
+| `kli lsp`, o servidor de linguagem | `src/cli/lsp.ts` (`LspServer`, `serveLsp`, `langContext`) |
+| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`) e `scripts/vsix.ts` |
+| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `vscode.test.ts` (o manifesto e a gramática); o `examples/*.runbook` passa no `test/examples.test.ts` |
 
 Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcleo não importa nada de `src/cli`.
 
@@ -182,8 +185,8 @@ Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas 
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
 Kli 0.8.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): incerteza e sementes
-(#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay, `parallel foreach` e voto (#9). A
-interface vem atrás de cada uma (#10 a #14).
+(#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay, `parallel foreach` e voto (#9). Na
+interface, a #10 está feita (Kli 0.9.0, seção 7); depois vêm o runbookbuilder (#11) e #12 a #14.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.
@@ -196,3 +199,42 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
 - **Opções de `from lista` embaralhadas pela semente;** numa escolha sem resposta certa, várias ordens.
 - **O replay lê o rastro,** não pergunta de novo: nem a mesma semente refaz todas as respostas.
 - **Sem saída imposta pelo servidor** (JSON schema): neutra no acerto e nem todo servidor aceita.
+
+## 7. No editor (Kli 0.9.0, kli#10)
+
+- **Um motor só** (`lang.ts`), sobre o `parseRunbook` e o `checkRunbook` do `--dry` (com o `runbookChecks` da pasta
+  do runbook): o editor mostra o que o `kli run` veria. Regra nova da linguagem não se escreve no editor. O núcleo não
+  sabe de protocolo: o `lang.ts` fala em offsets do texto e em `Span`; o `lsp.ts` converte.
+- **Posições em UTF-16**, como o protocolo e o JavaScript contam (`positionEncoding: "utf-16"`): não converta para
+  bytes nem para pontos de código. O teste confere com acento e emoji.
+- **Um problema de um runbook incluído** aparece no `#include` dele (`arquivo:linha: mensagem`). Um incluído aberto
+  no editor vale como está na tela (`read` do `LspServer`); a cada mudança, todo runbook aberto é conferido de novo.
+- **Os modelos do completar** vêm da configuração, sem rede (`configModels`: o padrão de cada provedor, o começo
+  `local/provedor/`, o `model` e o da triagem). Não chame os servidores no editor.
+- **Sem configuração**, o `kli lsp` ainda lê e confere o texto (não os modelos nem as stacks) e avisa uma vez
+  (`window/showMessage`). O `args.ts` aceita os argumentos que o cliente põe depois de `lsp` (`--stdio`).
+- **As lentes** são a última rodada no rastro (`lastRun`): o evento `runbook` do começo guarda o arquivo relativo a
+  onde rodou, e o caminho tem de terminar nele. Cada sessão é lida uma vez por `mtime`. O servidor vigia a pasta das
+  sessões e pede `workspace/codeLens/refresh` quando o editor aceita.
+- **As cores:** o texto de uma pergunta (`question`) e o de uma tarefa (`task`), o de um marcador e o de um texto
+  sozinho, à parte do texto comum. A gramática TextMate pinta os marcadores explícitos; o texto sozinho, só o servidor
+  sabe (cores semânticas), e a extensão liga `question` e `task` a escopos que os temas pintam (`semanticTokenScopes`).
+  Na gramática, fronteira de palavra é `(?<![\p{L}\p{N}_])…(?![\p{L}\p{N}_])`, não `\b`, que no JavaScript é só
+  ASCII.
+- **A extensão é fina** e não tem regra de linguagem. Dependências só dela, aprovadas em 29/11: `vscode-languageclient`
+  (empacotado no `.vsix`, com as dele: MIT, ISC, BlueOak) e `@types/vscode`. Mudar isso é decisão do Alexandre (skill
+  `kli-stack`). A versão é a do Kli, e o `scripts/vsix.ts` recusa se não for.
+- **O `.vsix` é montado à mão** (`scripts/vsix.ts`: `Bun.build` em CommonJS com `vscode` de fora, os dois manifestos e
+  o `zip`), sem ferramenta de empacotamento; o `bun run release` o põe no `SHA256SUMS`.
+- **Conferir de verdade** (mudou o motor, o servidor ou a extensão):
+  - `bun install --cwd editors/vscode` e `bun run vsix`; `code --extensions-dir <rascunho> --user-data-dir <rascunho>
+    --install-extension dist/release/kli-runbook-<v>.vsix` mostra se o VS Code aceita o pacote;
+  - o teste dentro do VS Code: o executável direto (`/Applications/Visual Studio
+    Code.app/Contents/MacOS/Code`), porque o `code` desta sessão não sobe o aplicativo, com `--extensionDevelopmentPath`
+    (o `.vsix` aberto), `--extensionTestsPath` (um script que chama `vscode.executeHoverProvider`,
+    `executeCompletionItemProvider`, `executeDefinitionProvider`, `executeCodeLensProvider`,
+    `provideDocumentSemanticTokens` e lê `languages.getDiagnostics`) e `kli.path` apontando para um binário da branch
+    compilado no rascunho. A pasta de `--user-data-dir` precisa de um caminho curto: com mais de 103 caracteres no
+    socket, o VS Code não abre (30/11/2026);
+  - a gramática no motor do VS Code: `vscode-textmate` e `vscode-oniguruma` instalados no rascunho (não no repositório),
+    tokenizando os `examples/*.runbook`.

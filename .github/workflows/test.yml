@@ -25,3 +25,6 @@ jobs:
       - run: bun run typecheck
       - run: bun test
       - run: bun run build && ./dist/kli --version
+      # the VS Code extension: its two dependencies, its types and the .vsix (the release carries it)
+      - run: bun install --frozen-lockfile --cwd editors/vscode
+      - run: bun run vsix
