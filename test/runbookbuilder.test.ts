@@ -117,13 +117,14 @@ writeFileSync(join(root, "node_modules", "x", "nao.runbook"), hello);
 writeFileSync(join(dir, "fora.runbook"), hello);
 
 /** Fake models: a yes or no is "yes" for the small one and "no" for the other; a text says who wrote it. */
-const asked: { model: string; content: string }[] = [];
+const asked: { model: string; content: string; turns: string[] }[] = [];
 const factory: ProviderFactory = (name, cfg) => ({
   name,
   model: cfg.model,
   async chat(request) {
     const content = request.messages.at(-1)!.content;
-    asked.push({ model: cfg.model, content });
+    // the turns between the system line and the question: the ex(…) pairs
+    asked.push({ model: cfg.model, content, turns: request.messages.slice(1, -1).map((m) => m.content) });
     const text = content.includes("<format>one word: yes or no</format>") ? (cfg.model === "small" ? "yes" : "no") : `olá, de ${cfg.model}`;
     return { text, inputTokens: 5, outputTokens: 1 };
   },
@@ -219,6 +220,12 @@ test("a question is tried alone, with the request kli run sends, in one model or
   // a model the config does not have is said on its line
   expect((await post("/api/try", { path: "runbooks/ola.runbook", source: hello, at, models: ["gpubox/x/y"] })).results[0].error).toMatch(/gpubox/);
   expect((await post("/api/try", { path: "runbooks/ola.runbook", source: hello, at: 0 })).error).toMatch(/no question there/);
+  // an ex(…) on a name the runbook puts in quotes: the example's value alone in those quotes, as kli run sends it
+  asked.length = 0;
+  const quoted = hello.replace('if ("$quem é um nome?")', 'if (?("\\"$quem\\" é um nome?", ex("Bia", "yes")))');
+  await post("/api/try", { path: "runbooks/ola.runbook", source: quoted, at: quoted.indexOf('?("'), values: { quem: "Ana" }, models: ["laptop/o/big"] });
+  expect(asked[0]!.turns).toEqual(['<question>"Bia" é um nome?</question>\n<format>one word: yes or no</format>', "yes"]);
+  expect(asked[0]!.content).toBe('<var name="quem">Ana</var>\n<question>"$quem" é um nome?</question>\n<format>one word: yes or no</format>');
 });
 
 test("the runbook runs as kli run runs it, with the page's arguments, and streams what it does to the end", async () => {
