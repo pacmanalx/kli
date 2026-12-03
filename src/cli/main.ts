@@ -310,7 +310,11 @@ async function showCheck(core: Core, where: string | undefined, json: boolean): 
   else
     for (const r of results) {
       const name = (r.target?.ref ?? r.ref).padEnd(36);
-      if (r.ok) console.log(`${green("✓", color)} ${name} ${(r.ms! / 1000).toFixed(1)}s · ${JSON.stringify(r.reply)}`);
+      if (r.ok) {
+        console.log(`${green("✓", color)} ${name} ${(r.ms! / 1000).toFixed(1)}s · ${JSON.stringify(r.reply)}`);
+        // llama.cpp answers to any name: the config's is then only a label, and the screen and the trace repeat it
+        if (r.serves) console.log(yellow(`  the server serves ${r.serves}, and answers to any name: "${r.target!.model}" here is only a label (rename it in the config, or choose it with /model)`, color));
+      }
       else if (r.skipped) console.log(`${yellow("–", color)} ${name} skipped: ${r.error}`);
       else console.log(`${red("✕", color)} ${name} ${r.error}`);
     }

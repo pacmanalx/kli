@@ -7,6 +7,7 @@ import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/
 import { Router } from "../src/core/router.ts";
 import { askMessages, COT, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
+import { lensText } from "../src/core/runbook/lang.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
 import { listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
@@ -194,6 +195,33 @@ test("a model that thinks before it answers spent the cut and said nothing: aske
   const empty = await run(`text main() { bool b = ?("x?") ?? false; return "$b"; }`, () => ({ text: "", outputTokens: 1 }));
   expect(empty.calls.map((c) => c.request.maxTokens)).toEqual([32, 32]);
   expect(empty.events[0]).toMatchObject({ retried: true, default: true });
+});
+
+test("a model seen thinking in this run gets room from the start in its next short answers, without think; a text goes uncut", async () => {
+  // gpt-oss-20b on llama.cpp, 03/12/2026: in a foreach, 10 of 11 decisions paid the cut of 32 and then the room
+  const thinker: Answerer = (_, last, request) => (!last.includes("<format>") ? "Olá" : request.maxTokens! > 32 ? { text: "yes", outputTokens: 77 } : { text: "", outputTokens: 32 });
+  const source = `text main() {
+    text s = "";
+    foreach (x in ["a", "b", "c"])
+        if (?("$x é uma letra?"))
+            s += ?("diga olá em $x");
+    int(0..9) n = ?("quantos?");
+    return s;
+}`;
+  const { r, calls, events } = await run(source, (m, last, request) => (last.includes("quantos") ? (request.maxTokens! > 32 ? "3" : { text: "", outputTokens: 32 }) : thinker(m, last, request)));
+  expect(r).toMatchObject({ ok: true, value: "OláOláOlá" });
+  // the first decision pays the cut and the room; the next ones and the number, only the room; the texts, no cut
+  expect(calls.map((c) => c.request.maxTokens)).toEqual([32, 32 + 4096, undefined, 32 + 4096, undefined, 32 + 4096, undefined, 32 + 4096]);
+  const decided = events.filter((e) => e.type === "decide");
+  expect(decided.map((e) => e.type === "decide" && [e.token.kind, e.thought ?? false, e.think ?? null])).toEqual([
+    ["bool", true, null],
+    ["text", false, null],
+    ["bool", false, "own"],
+    ["text", false, null],
+    ["bool", false, "own"],
+    ["text", false, null],
+    ["int", false, "own"],
+  ]);
 });
 
 test("who answers: env.decide, else the triage's model, else env.model; a ?name{ } its own; a fallback is env's or the config's", async () => {
@@ -482,6 +510,10 @@ text main() {
     ["t", 3, "runbook", 1],
     ["t", 4, "bool", 1],
   ]);
+  // the call's line has the inferences it made, added up, and no answers: the lens read "0 inferences 1"
+  const call = end?.type === "runbook" ? end.lines?.find((l) => l.kind === "runbook") : undefined;
+  expect(call).toMatchObject({ inferences: 1, answers: {} });
+  expect(lensText({ ...call!, ms: 1200 })).toBe("1× · 1.2s each · 1 inference");
 });
 
 test("a problem inside an included runbook stops at its line there, in its file", async () => {

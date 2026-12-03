@@ -21,6 +21,13 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   for (const t of custom) expect(TOKEN_TYPES).toContain(t);
   expect(manifest.contributes.semanticTokenScopes[0].scopes.question).toEqual(["entity.name.function.question.runbook"]);
   expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry"]);
+  // F5 and Ctrl+F5 run the runbook open (until kli dap), and only there; Run and Dry go as a task of type kli
+  expect(manifest.contributes.keybindings).toEqual([
+    { command: "kli.runbook.run", key: "f5", when: "editorLangId == runbook && !inDebugMode" },
+    { command: "kli.runbook.run", key: "ctrl+f5", when: "editorLangId == runbook && !inDebugMode" },
+  ]);
+  expect(manifest.contributes.taskDefinitions[0]).toMatchObject({ type: "kli", required: ["file"] });
+  expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('new vscode.Task({ type: "kli", file, dry }');
 });
 
 /** Every expression of the grammar, with where it is. */

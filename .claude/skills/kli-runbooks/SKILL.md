@@ -102,7 +102,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`think`** (`?("…") think`): para quem não raciocina sozinho, o `cot` do lab (`COT`: "First think it through…
   ANSWER: …"), 700 tokens, lido depois do último `ANSWER:`, e a nova tentativa do mesmo desenho ("End with one last
   line, ANSWER: …"). Um modelo visto nesta rodada pensando sozinho (`thinkingTokens` ou `thought`) recebe o pedido
-  normal com 32 + 4.096: o `cot` não ajudou os gpt-oss. Não vale num texto. O Ollama pelo `/v1` não diz que o modelo
+  normal com 32 + 4.096: o `cot` não ajudou os gpt-oss. Isso vale com ou sem `think`, em toda resposta curta dele
+  (sim ou não, opção, número), e o rastro marca `think: "own"` (seção "Folga para pensar"). Não vale num texto. O Ollama pelo `/v1` não diz que o modelo
   pensou: lá o gpt-oss recebe o `cot`.
 - **`ex("valor", "resposta")`** vira um par de turnos antes da pergunta, com o valor do exemplo **entre aspas no lugar do `$nome`** (como
   o lab mediu). Só com um valor citado; a resposta do exemplo precisa caber no token (um dos `case`, um número na
@@ -115,7 +116,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **Folga para pensar** (`THINKING_ROOM`, 30/11/2026): uma resposta vazia que gastou o corte inteiro (ou com
   `thinkingTokens`) é de um modelo que pensa antes de responder (o `gpt-oss-20b` num `llama-server` respondeu vazio
   duas vezes). Ela é pedida de novo, igual, com 32 + 4.096 tokens, antes da nova tentativa de formato, e o
-  `decide` ganha `thought`. Não tire o corte de 32: sem ele, um modelo pequeno fala por 2 mil tokens (o lfm3 na
+  `decide` ganha `thought`. Daí em diante, as respostas curtas desse modelo na rodada já vão com a folga (`reasoners`
+  no `run.ts`), num pedido só: num `foreach`, o gpt-oss-20b pagava os dois pedidos em 10 de 11 decisões (03/12/2026,
+  Kli 0.11.1). Não tire o corte de 32 de quem não pensou: sem ele, um modelo pequeno fala por 2 mil tokens (o lfm3 na
   triagem).
 
 ## 4. Permissão e segurança
@@ -145,7 +148,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   totais, as medidas e o contador do Esc do pai. Ele **começa do `env` de quem chama** (uma cópia: o que ele muda
   fica com ele), roda no `Workspace` de quem chama e o `env.mode` dele só restringe o de quem chamou (o modo volta no
   fim da chamada). Um problema dele vira `RunbookError` com `where` (o arquivo e o texto dele), e a tela mostra a
-  linha de lá. O `check` confere o incluído por inteiro (`chain` acha ciclos), e o `run()` confere na hora, com as
+  linha de lá. No `--dry`, a chamada é uma linha com os pontos do incluído e dos que ele inclui (`askedIn`), e a
+  contagem do fim soma esses pontos, não a chamada (um incluído só com `check()` dava "1 point"). O `check` confere o
+  incluído por inteiro (`chain` acha ciclos), e o `run()` confere na hora, com as
   mesmas opções do `kli run` (`runbookChecks`).
 - **`from lista`** (`choice`): as opções vão uma por linha, como escritas (o formato pede "exactly as written"), numa
   ordem embaralhada por `draws(semente, n)`: o lab viu um modelo escolher pela posição. O leitor aceita a exata ou a
@@ -164,6 +169,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     para lugar nenhum (um `!` digitado como `?`).
 
   Sobram o `?` e o `!` trocados onde vai um texto, em que os dois valem.
+- **Um nome de runbook com algo colado depois** (`kli run x.runbookcd …`, duas linhas de comando juntas no terminal)
+  para no `args.ts` com `runbook not found`, e não vira pedido a um modelo (03/12/2026, Kli 0.11.1). Uma frase sem
+  `.runbook` (`kli run the tests`) segue sendo pedido.
 
 ## 5. Rastro
 
@@ -178,7 +186,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   certo), o tamanho da última mensagem e, no `content`, a mensagem que o modelo recebeu.
 - **Medidas por linha** (`LineMeasure`, `measure`): cada linha que perguntou, fez uma tarefa ou chamou um runbook,
   com execuções, tempo, tokens, custo, as respostas e quantas vezes cada uma (sim ou não como `yes`/`no`; texto e
-  JSON pelo tipo), os pedidos de novo e os `??`. Vão no `RunbookResult.lines` e no evento `runbook` do fim (`lines`);
+  JSON pelo tipo), os pedidos de novo e os `??`. A linha de uma chamada a outro runbook não tem respostas: tem
+  `inferences`, as que ele fez ao todo (contadas como resposta, uma chamada sem nenhuma aparecia como
+  "0 inferences 1"). Vão no `RunbookResult.lines` e no evento `runbook` do fim (`lines`);
   a tela as mostra (`measuresRows`) no `kli run`, no `/runbook` e no `kli sessions`.
 - **`print`**, e os `prompt`, `request`, `response` e `tool` (também os da tarefa e os da stack de um marcador) com as
   marcas `runbook` e `line`; um runbook incluído marca com o nome dele e as linhas dele.
@@ -229,6 +239,10 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   sabe (cores semânticas), e a extensão liga `question` e `task` a escopos que os temas pintam (`semanticTokenScopes`).
   Na gramática, fronteira de palavra é `(?<![\p{L}\p{N}_])…(?![\p{L}\p{N}_])`, não `\b`, que no JavaScript é só
   ASCII.
+- **Run e Dry são uma task** (`vscode.Task` com `ShellExecution`, tipo `kli` nos `taskDefinitions`), nunca texto
+  digitado num terminal (`sendText`): o texto se juntava ao que estava no prompt, e duas linhas viraram uma que foi a
+  um modelo como pedido (03/12/2026). **F5 e Ctrl+F5** são o Run num runbook aberto (`editorLangId == runbook &&
+  !inDebugMode`) até o `kli dap` (#13).
 - **A extensão é fina** e não tem regra de linguagem. Dependências só dela, aprovadas em 29/11: `vscode-languageclient`
   (empacotado no `.vsix`, com as dele: MIT, ISC, BlueOak) e `@types/vscode`. Mudar isso é decisão do Alexandre (skill
   `kli-stack`). A versão é a do Kli, e o `scripts/vsix.ts` recusa se não for.

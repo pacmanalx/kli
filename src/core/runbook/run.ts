@@ -74,6 +74,8 @@ export interface LineMeasure {
   retried: number;
   /** How many times the ?? value was used. */
   defaults: number;
+  /** A call to another runbook: the inferences it made, in all its runs (it has no answers of its own). */
+  inferences?: number;
 }
 
 export interface RunbookResult {
@@ -238,7 +240,7 @@ export class RunbookRunner {
   private env: Env = {};
   private globals = new Frame();
   private readonly functions = new Map<string, Func>();
-  /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): `think` only gives them room. */
+  /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): their short answers get room from the start, and `think` gives them only that. */
   private reasoners = new Set<string>();
   private depth = 0;
   private ticks = { n: 0 };
@@ -342,7 +344,7 @@ export class RunbookRunner {
   }
 
   /** What a line did, added to its measures. */
-  private measure(line: number, kind: string, what: string, m: { ms: number; inputTokens?: number; outputTokens?: number; costUsd?: number; answer?: string; retried?: boolean; default?: boolean }): void {
+  private measure(line: number, kind: string, what: string, m: { ms: number; inputTokens?: number; outputTokens?: number; costUsd?: number; answer?: string; retried?: boolean; default?: boolean; inferences?: number }): void {
     const key = `${this.name}:${line}`;
     let x = this.measures.get(key);
     if (!x) this.measures.set(key, (x = { runbook: this.name, line, kind, what: what.length > 48 ? what.slice(0, 47) + "…" : what, runs: 0, ms: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, answers: {}, retried: 0, defaults: 0 }));
@@ -352,6 +354,7 @@ export class RunbookRunner {
     x.outputTokens += m.outputTokens ?? 0;
     x.costUsd += m.costUsd ?? 0;
     if (m.answer !== undefined) x.answers[m.answer] = (x.answers[m.answer] ?? 0) + 1;
+    if (m.inferences !== undefined) x.inferences = (x.inferences ?? 0) + m.inferences;
     if (m.retried) x.retried++;
     if (m.default) x.defaults++;
   }
@@ -761,8 +764,8 @@ export class RunbookRunner {
       if (!this.o.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started), error: (e as Error).message });
       throw e;
     } finally {
-      const n = this.totals.inferences - before;
-      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), answer: `${n} inference${n === 1 ? "" : "s"}` });
+      // the inferences it made, added up: as an answer counted by runs, one call with none read "0 inferences 1"
+      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), inferences: this.totals.inferences - before });
     }
   }
 
@@ -834,8 +837,12 @@ export class RunbookRunner {
     const examples = e.examples.map((x): [string, string] => [cited ? question.split(`$${cited}`).join(`"${x.input}"`) : x.input, x.answer]);
     const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
     const skills = this.skillsFor(token);
-    // reasoning asked for: a few lines before the answer, or, for a model that reasons by itself, only room for it
-    const think = e.think ? (this.reasoners.has(model) ? "own" : "cot") : undefined;
+    // reasoning asked for: a few lines before the answer, or, for a model that reasons by itself, only room for it. A
+    // short answer (yes or no, an option, a number) from a model seen reasoning in this run gets the room from the
+    // start, think or not: in the cut of 32 it spends them thinking, says nothing and is asked again (gpt-oss-20b on
+    // llama.cpp, 03/12/2026: 10 of 11 decisions paid two requests, about 3.5 s each)
+    const cut = token.kind !== "text" && token.kind !== "json";
+    const think = this.reasoners.has(model) && (e.think || cut) ? "own" : e.think ? "cot" : undefined;
     const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
     const d = model.startsWith(STACK)
       ? await this.askStack(model.slice(STACK.length), request, line)

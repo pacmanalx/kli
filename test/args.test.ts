@@ -36,6 +36,9 @@ test("kli run takes a .runbook and main's arguments as name=value; without a .ru
   expect(parseArgs(["run", "--dry", "x.runbook"])).toMatchObject({ command: "run", id: "x.runbook", dry: true });
   expect(parseArgs(["run", "x.runbook", "texto=a=b c"]).vars).toEqual({ texto: "a=b c" });
   expect(parseArgs(["run", "the", "tests"])).toMatchObject({ command: "prompt", prompt: "run the tests" });
+  // a runbook's name with something stuck after it (two command lines joined) is not sent to a model
+  expect(() => parseArgs(["run", "runbooks/ola.runbookcd", "/home/x"])).toThrow('runbook not found: runbooks/ola.runbookcd (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")');
+  expect(parseArgs(["run the ola.runbookcd thing"])).toMatchObject({ command: "prompt", prompt: "run the ola.runbookcd thing" });
   expect(() => parseArgs(["run", "x.runbook", "solto"])).toThrow("after the runbook, kli run takes main's arguments as name=value, not solto");
   expect(() => parseArgs(["run", "x.runbook", "--stack", "s"])).toThrow(/--stack does not go with kli run/);
   expect(() => parseArgs(["--dry", "hi"])).toThrow("--dry goes with kli run: kli run --dry hello.runbook");

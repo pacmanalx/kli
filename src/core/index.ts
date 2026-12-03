@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setModel, setStack, setTriage } from "./config.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
 import { createProvider, describeProvider, type ProviderFactory, type ProviderInfo } from "./providers/index.ts";
-import { listModels, type ModelInfo } from "./providers/models.ts";
+import { fileModelName, listModels, type ModelInfo } from "./providers/models.ts";
 import { Router } from "./router.ts";
 import { openSource, sourceProblems, type Excerpt } from "./sources/index.ts";
 import { Session } from "./session.ts";
@@ -58,7 +58,7 @@ export class Core {
    * Sends a fixed one-word prompt to a model: is it configured, reachable and answering? With `config`, tests one
    * that is not saved yet (the editor's Test).
    */
-  async check(ref: string, config = this.config): Promise<{ ok: boolean; skipped?: boolean; ms?: number; reply?: string; error?: string; target?: Target }> {
+  async check(ref: string, config = this.config): Promise<{ ok: boolean; skipped?: boolean; ms?: number; reply?: string; error?: string; target?: Target; serves?: string }> {
     let target: Target;
     let info: ProviderInfo;
     try {
@@ -71,9 +71,27 @@ export class Core {
     try {
       const provider = config === this.config ? await this.router.connect(target) : createProvider(target.label, await this.connection(target, config));
       const r = await provider.chat({ messages: [{ role: "user", content: "Reply with just the word: ok" }], signal: AbortSignal.timeout(45_000) });
-      return { ok: true, ms: Math.round(performance.now() - started), reply: r.text.trim(), target };
+      const serves = await this.servesOther(target, config);
+      return { ok: true, ms: Math.round(performance.now() - started), reply: r.text.trim(), target, ...(serves && { serves }) };
     } catch (e) {
       return { ok: false, ms: Math.round(performance.now() - started), error: (e as Error).message, target };
+    }
+  }
+
+  /**
+   * The model a llama.cpp server serves alone when the config calls it by another name: it answers to any name, so
+   * the name in the config, the screen and the trace says a model that is not the one answering (a server changed to
+   * another model, 03/12/2026). Undefined when it is the same, or the server serves several, or cannot be listed.
+   */
+  private async servesOther(target: Target, config: Config): Promise<string | undefined> {
+    const l = config.locations[target.location];
+    if (!l || !isMachine(l) || !target.provider || l.providers[target.provider]?.type !== "server") return undefined;
+    try {
+      const models = await this.models(`${target.location}/${target.provider}`, config, AbortSignal.timeout(10_000));
+      const only = models.length === 1 && models[0]!.anyName ? models[0]!.id : undefined;
+      return only && only !== fileModelName(target.model) ? only : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -222,7 +240,7 @@ export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, with
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
 export { listSessions, readTrace, type NodeStatus, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
-export { BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
+export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
 export { shapeLabel } from "./runbook/shape.ts";

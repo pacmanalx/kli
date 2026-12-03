@@ -651,7 +651,8 @@ export function lastAsked(sessionsDir: string, file: string, line: number, limit
 
 /** A line's measures in one line: qwen3:14b · 2× · 3.5s each · yes 1 · no 1. */
 export function lensText(l: LineMeasure, model?: string): string {
-  const answers = Object.entries(l.answers)
+  // a call to another runbook has no answers, only the inferences it made in all
+  const answers = l.inferences !== undefined ? [`${l.inferences} inference${l.inferences === 1 ? "" : "s"}`] : Object.entries(l.answers)
     .sort((x, y) => y[1] - x[1])
     .map(([w, n]) => `${w.length > 20 ? w.slice(0, 19) + "…" : w} ${n}`);
   return [

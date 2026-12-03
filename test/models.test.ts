@@ -2,7 +2,9 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Core } from "../src/core/index.ts";
 import { fileModelName, listModels } from "../src/core/providers/models.ts";
+import type { Config } from "../src/core/types.ts";
 
 const server = Bun.serve({
   port: 0,
@@ -35,12 +37,39 @@ test("an OpenAI-compatible server lists its models, with Ollama's and llama.cpp'
 
 test("llama.cpp serving one model: its file's name, not its path (it answers to any name); several keep theirs", async () => {
   expect(await listModels({ type: "openai", url: `http://localhost:${server.port}/one/v1`, model: "x" })).toEqual([
-    { id: "gpt-oss-20b-MXFP4", detail: "20.9B · MXFP4 MoE · 12.1 GB" },
+    { id: "gpt-oss-20b-MXFP4", detail: "20.9B · MXFP4 MoE · 12.1 GB", anyName: true },
   ]);
   expect(fileModelName("/m/Qwen3-235B-A22B-Q4_K_M-00001-of-00003.gguf")).toBe("Qwen3-235B-A22B-Q4_K_M");
   expect(fileModelName("C:\\models\\phi-4.GGUF")).toBe("phi-4");
   expect(fileModelName("ggml-org/gemma-3-4b-it-GGUF:Q4_K_M")).toBe("gemma-3-4b-it-GGUF:Q4_K_M");
   expect(fileModelName("qwen2.5-7b")).toBe("qwen2.5-7b");
+});
+
+test("kli check: a llama.cpp that serves another model than the config's name says which (it answers to any name)", async () => {
+  // a llama-server changed to gpt-oss while the config still calls it qwen2.5-7b (03/12/2026)
+  const llama = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/v1/models") return Response.json({ data: [{ id: "/data/models/gpt-oss-20b-MXFP4.gguf", owned_by: "llamacpp" }] });
+      if (path === "/v1/chat/completions") return Response.json({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+      return new Response("nope", { status: 404 });
+    },
+  });
+  try {
+    const config: Config = { locations: { box: { type: "machine", providers: { "llama.cpp": { type: "server", port: llama.port!, model: "qwen2.5-7b" } } } }, model: "box/llama.cpp" };
+    const core = new Core(config);
+    expect(await core.check("box/llama.cpp")).toMatchObject({ ok: true, serves: "gpt-oss-20b-MXFP4" });
+    // named as it is (or by its path, as kli init 0.3.1 wrote it), nothing to say
+    expect((await core.check("box/llama.cpp/gpt-oss-20b-MXFP4")).serves).toBeUndefined();
+    expect((await core.check("box/llama.cpp//data/models/gpt-oss-20b-MXFP4.gguf")).serves).toBeUndefined();
+  } finally {
+    llama.stop();
+  }
+  // Ollama serves many and checks the name: nothing to say
+  const ollama: Config = { locations: { box: { type: "machine", providers: { ollama: { type: "server", port: server.port!, model: "lfm3:latest" } } } }, model: "box/ollama" };
+  const r = await new Core(ollama).check("box/ollama");
+  expect(r.serves).toBeUndefined();
 });
 
 test("CLIs: Claude Code's aliases, `agy models` parsed, and a CLI without a list says so", async () => {
