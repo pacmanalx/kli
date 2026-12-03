@@ -1,5 +1,5 @@
 import type { Checked, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
-import { approxTokens, BUILTINS, shortModel, STACK, tokenLabel } from "../core/index.ts";
+import { approxTokens, askedIn, BUILTINS, shortModel, STACK, tokenLabel } from "../core/index.ts";
 import { clip, dim, green, red, yellow } from "./output.ts";
 
 export { shortModel, tokenLabel };
@@ -100,7 +100,11 @@ export function dryRun(
   // a text alone in a condition or as a line asks a model without a sign: said, with its lines
   const free = points.filter((p) => p.marker.kind !== "call" && p.marker.free).map((p) => `L${p.marker.span.line}`);
   const alone = free.length ? ` (${free.length} from a text alone, read as ?("…") or !("…"): ${free.join(", ")})` : "";
-  const count = points.length ? `${points.length} point${points.length === 1 ? "" : "s"} where a model is asked${alone}; nothing was asked now` : "no point where a model is asked";
+  // a call to an included runbook asks through its own points: "1 point" for a call to one with none was wrong
+  const asked = askedIn(points);
+  const inCalls = points.filter((p) => p.runbook && p.runbook.points).reduce((n, p) => n + p.runbook!.points, 0);
+  const through = inCalls ? `, ${inCalls} of them in the runbooks it calls` : "";
+  const count = asked ? `${asked} point${asked === 1 ? "" : "s"} where a model is asked${through}${alone}; nothing was asked now` : "no point where a model is asked";
   if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
   return [head, ...lines, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
 }
@@ -163,7 +167,7 @@ export function measuresRows(lines: LineMeasure[], color: boolean, first?: strin
   if (!lines.length) return [];
   const at = (l: LineMeasure) => `${first !== undefined && l.runbook !== first ? `${l.runbook}:` : ""}L${l.line}`;
   const rows = lines.map((l) => {
-    const answers = Object.entries(l.answers)
+    const answers = l.inferences !== undefined ? [inferencesOf(l.inferences)] : Object.entries(l.answers)
       .sort((a, b) => b[1] - a[1])
       .map(([a, n]) => `${a.length > 24 ? a.slice(0, 23) + "…" : a} ${n}`);
     const more = answers.length > 4 ? [...answers.slice(0, 4), `+${answers.length - 4}`] : answers;
@@ -177,6 +181,11 @@ export function measuresRows(lines: LineMeasure[], color: boolean, first?: strin
   });
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   return [dim("by line", color), ...rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : cell)).join("  ")}`)];
+}
+
+/** A call to another runbook, measured: the inferences it made in all, with no count after (it is not an answer). */
+export function inferencesOf(n: number): string {
+  return `${n} inference${n === 1 ? "" : "s"}`;
 }
 
 /** The run's last line: how it ended, what it cost, and the session. */

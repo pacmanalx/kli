@@ -13,7 +13,8 @@ or on a line is one of them.
   variables.
 - **Go to definition**: a variable, a function of an included runbook, the runbook or the skill of an `#include`.
 - **Lenses** above each line that asked a model: its last run (model, runs, time, answers), from Kli's trace.
-- **Run** and **Dry** (the buttons on the editor's title): `kli run` in a terminal, from the workspace folder.
+- **Run** and **Dry** (the buttons on the editor's title): `kli run` as a task, in a terminal of its own, from the
+  workspace folder. **F5** and **Ctrl+F5** run the runbook open (until Kli debugs one, with `kli dap`).
 
 Everything but the colors comes from `kli lsp`, so Kli must be installed: the `kli` in the PATH, or set `kli.path`.
 Run uses `kli.runbook.permissionMode` (`kli run` has no one to ask: `default` refuses what needs permission).

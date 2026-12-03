@@ -94,15 +94,34 @@ test("slice 3: a problem shown in the runbook it is in; --dry shows a call to an
   );
   const runbook = (path: string) => (path === "achar.runbook" ? { file: path, source: 'text main(text s) { return ?("resuma $s"); }' } : undefined);
   const checked = checkRunbook(parseRunbook('#include "achar.runbook"\ntext main() {\n  return achar("x");\n}', "t.runbook"), undefined, { runbook });
-  expect(dryRun(checked, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[1]).toBe("  L3  achar()  runbook  achar.runbook · 1 point  once");
+  expect(dryRun(checked, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n").slice(1)).toEqual([
+    "  L3  achar()  runbook  achar.runbook · 1 point  once",
+    "1 point where a model is asked, 1 of them in the runbooks it calls; nothing was asked now",
+  ]);
+  // the call asks no one: a runbook that calls one with no point asks none, and one included in another counts too
+  const sources: Record<string, string> = {
+    "conferir.runbook": "text main() { x = check(); return x.out; }",
+    "meio.runbook": '#include "achar.runbook"\ntext main() { bool b = ?("ok?"); return achar("y"); }',
+    "achar.runbook": runbook("achar.runbook")!.source,
+  };
+  const many = (path: string) => (sources[path] !== undefined ? { file: path, source: sources[path]! } : undefined);
+  const none = checkRunbook(parseRunbook('#include "conferir.runbook"\ntext main() {\n  return conferir();\n}', "t.runbook"), undefined, { runbook: many });
+  expect(dryRun(none, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n").slice(1)).toEqual(["  L3  conferir()  runbook  conferir.runbook · 0 points  once", "no point where a model is asked"]);
+  const deep = checkRunbook(parseRunbook('#include "meio.runbook"\ntext main() {\n  bool c = ?("e então?");\n  return meio();\n}', "t.runbook"), undefined, { runbook: many });
+  expect(dryRun(deep, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n").slice(-2)).toEqual([
+    "  L4  meio()         runbook  meio.runbook · 2 points  once",
+    "3 points where a model is asked, 2 of them in the runbooks it calls; nothing was asked now",
+  ]);
   const lines: LineMeasure[] = [
     { runbook: "t", line: 14, kind: "bool", what: "x", runs: 4, ms: 2000, inputTokens: 40, outputTokens: 8, costUsd: 0, answers: { yes: 3, no: 1 }, retried: 1, defaults: 0 },
     { runbook: "achar", line: 6, kind: "list<text>", what: "y", runs: 4, ms: 8000, inputTokens: 0, outputTokens: 0, costUsd: 0.0123, answers: { "2 items": 4 }, retried: 0, defaults: 2 },
+    { runbook: "t", line: 3, kind: "runbook", what: "conferir()", runs: 1, ms: 100, inputTokens: 0, outputTokens: 0, costUsd: 0, answers: {}, retried: 0, defaults: 0, inferences: 0 },
   ];
   expect(measuresRows(lines, false, "t")).toEqual([
     "by line",
     "  L14       bool        4×  0.5s each  yes 3 · no 1 · asked again 1 · 40→8 tokens",
     "  achar:L6  list<text>  4×  2.0s each  2 items 4 · ?? 2 · $0.012",
+    "  L3        runbook     1×  0.1s each  0 inferences",
   ]);
 });
 

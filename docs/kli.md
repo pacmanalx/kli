@@ -198,7 +198,10 @@ provedores:
   Um llama.cpp com um modelo só aparece pelo nome do arquivo (`gpt-oss-20b-MXFP4`), não pelo caminho que o
   `llama-server` devolve quando sobe sem `--alias` (`/models/gpt-oss-20b-MXFP4.gguf`, que dava
   `local/llama.cpp//models/…`): com um modelo só, ele responde a qualquer nome. Com vários, o nome escolhe o modelo e
-  fica como veio. O mesmo vale para o `kli init`.
+  fica como veio. O mesmo vale para o `kli init`. Por responder a qualquer nome, um servidor que trocou de modelo segue
+  atendendo pelo nome antigo, e a tela e o rastro repetem esse nome: o `kli check` avisa (`the server serves
+  gpt-oss-20b-MXFP4, and answers to any name: "qwen2.5-7b" here is only a label`), e o nome se troca na configuração ou
+  pelo `/model`.
 - **Test** manda "ok" antes de salvar; numa máquina, mostra o que a busca acharia. **Save** grava o arquivo da
   configuração (o anterior fica em `.bak`) e a sessão segue com ele. **d** pede confirmação; o `model` e o `fallback`
   deixam de apontar para o que saiu.
@@ -863,7 +866,9 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   30/11/2026, o `gpt-oss-20b` num `llama-server` respondeu vazio duas vezes, e o runbook parou. Agora, uma resposta
   vazia que gastou o corte inteiro (ou que diz ter pensado) é pedida de novo, igual, com 4.096 tokens a mais para
   pensar (o lab deu de 2.048 a 4.096 a esses modelos), e a linha mostra `thought: asked with room`. Uma resposta vazia
-  que não gastou o corte é só fora do formato.
+  que não gastou o corte é só fora do formato. Depois disso, as respostas curtas desse modelo na mesma rodada já vão
+  com a folga, num pedido só, e a linha mostra `its own reasoning`: num `foreach`, o `gpt-oss-20b` pagava os dois
+  pedidos em 10 de 11 decisões, uns 3,5 s a mais em cada (03/12/2026).
 - **As funções do Kli** usam a mesma permissão das ferramentas: `read`, `write`, `append`, `glob` (em ordem de nome),
   `grep` (linhas `caminho:linha:texto`; procura o texto como escrito, não um padrão: um termo que um modelo deu, como
   `bash()`, quebraria o `rg`), `bash` (devolve `code` e `out`, e espera o comando acabar, sem o limite de
@@ -900,7 +905,9 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   mexe em arquivo ou roda comando) vai para o stderr, e o `return` para o stdout (texto como está; lista em JSON, para
   `kli run x.runbook | jq`). Código de saída 0, 1 quando o runbook parou num erro, 2 quando ele nem roda (um problema
   no texto, um argumento errado), 130 no Ctrl+C. O `kli run` só vale com um arquivo `.runbook`: `kli run the tests`
-  continua sendo um pedido ao modelo.
+  continua sendo um pedido ao modelo. Um nome de runbook com algo colado depois (`kli run ola.runbookcd …`, duas linhas
+  de comando que viraram uma no terminal do VS Code) para com `runbook not found` e não vai a um modelo; para pedir a um
+  modelo uma frase assim, ela vai entre aspas (`kli "run …"`).
 - **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
   nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, um exemplo
   `ex(…)` cuja resposta não é um dos `case`. O que vem nas próximas fatias (`superpose`, `thread`) é dito
@@ -989,7 +996,10 @@ foreach (d in achadas)
   `examples/docs-em-dia.runbook` inclui o `examples/achar-codigo.runbook`, como no desenho. O incluído **começa do
   ambiente de quem chama** e pode trocar os modelos só para ele: um `env.model` lá dentro não muda o de fora, e o
   `env.mode` dele só restringe o de quem chamou. Os problemas dele (na conferência ou rodando) aparecem no arquivo
-  dele, com a linha de lá. Um ciclo (`a` inclui `b`, que inclui `a`) é recusado antes de rodar.
+  dele, com a linha de lá. Um ciclo (`a` inclui `b`, que inclui `a`) é recusado antes de rodar. No `--dry`, a chamada
+  é uma linha com os pontos do incluído (e dos que ele inclui), e a contagem do fim soma esses pontos, não a chamada:
+  um incluído que não pergunta nada (só roda o `check()`) dá `no point where a model is asked`. Nas medidas por linha
+  e nas lentes, a chamada mostra quantas inferências fez ao todo (`1× · 0.1s each · 0 inferences`).
 - **`run(caminho, args…)`:** um runbook decidido na hora, até por um modelo. Ele é lido com a permissão da pasta (como
   o `read`), conferido como o `kli run` confere, e o `main` dele recebe os argumentos em ordem. Um problema nele para
   a linha do `run()`, dizendo o arquivo e a linha.
@@ -1103,9 +1113,12 @@ mostra o que o `kli run` veria, enquanto se escreve.
   de ser salvo. Quando um runbook termina e grava as medidas no rastro, o servidor pede ao editor que leia as lentes
   de novo.
 - **A extensão do VS Code** (`editors/vscode/`) é fina: a gramática TextMate das cores, o cliente do `kli lsp` e os
-  botões **Run** e **Dry** no título do editor, que chamam o `kli run` num terminal, a partir da pasta do workspace.
-  O Run pergunta os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem
-  a quem perguntar. A outra configuração é `kli.path`, o binário do Kli.
+  botões **Run** e **Dry** no título do editor, que chamam o `kli run` como uma task do VS Code, a partir da pasta do
+  workspace: um terminal só dela, limpo a cada vez, que diz como o `kli` terminou. Até a 0.11.0 o comando era digitado
+  num terminal, e se juntava ao que estivesse no prompt. **F5** e **Ctrl+F5** fazem o Run do runbook aberto (sem
+  pedir uma extensão de depuração, até o `kli dap`, [#13](https://github.com/pacmanalx/kli/issues/13)). O Run pergunta
+  os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem a quem
+  perguntar. A outra configuração é `kli.path`, o binário do Kli.
   - **As dependências são da extensão, não do Kli:** o `vscode-languageclient`, empacotado dentro dela com as dele (todas
     MIT, ISC ou BlueOak), e o `@types/vscode`, só de tipos. As duas foram aprovadas em 29/11. O binário do Kli não ganha
     nenhuma.

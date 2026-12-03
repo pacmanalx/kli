@@ -22,6 +22,11 @@ export type Token =
 
 type CallExpr = Extract<Expr, { kind: "call" }>;
 
+/** The points where a model is asked: a call to an included runbook counts the ones it has, not itself. */
+export function askedIn(points: Point[]): number {
+  return points.reduce((n, p) => n + (p.runbook ? p.runbook.points : 1), 0);
+}
+
 /** What checking can know of a value. */
 type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "struct" | "shell" | "any" | "void";
 
@@ -641,9 +646,10 @@ class Checker {
     if (e.args.length < required || e.args.length > f.params.length)
       this.err(`${f.name}() takes ${required === f.params.length ? required : `${required} to ${f.params.length}`} argument${f.params.length === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
     e.args.forEach((a, i) => this.expr(a, scope, f.params[i] ? wantOf(f.params[i]!.type) : undefined));
-    // a call to an included runbook is a point of --dry, with the points it has
+    // a call to an included runbook is a line of --dry, with the points where it asks a model (the ones of the
+    // runbooks it calls too): the call itself asks no one
     const child = this.uses.get(e.callee);
-    if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: child.points.length } });
+    if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: askedIn(child.points) } });
     return typeOf(f.returns);
   }
 

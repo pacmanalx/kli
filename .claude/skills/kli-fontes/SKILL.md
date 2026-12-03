@@ -116,7 +116,9 @@ Por baixo, há quatro protocolos:
   `llama-server` sobe sem `--alias`. O Kli lista o nome do arquivo (`fileModelName`: sem pasta, sem `.gguf`, sem
   `-00001-of-00003`), porque com um modelo só o servidor responde a qualquer nome (conferido em 30/11/2026 com
   `qualquer-coisa`). Com vários (o modo roteador), o nome escolhe o modelo: não mexa. Nunca encurte o id do vLLM,
-  que confere o nome.
+  que confere o nome. Por responder a qualquer nome, um servidor que trocou de modelo segue atendendo pelo nome
+  antigo da configuração, e a tela e o rastro mostram esse nome: o `kli check` lista o servidor e avisa quando o
+  modelo que ele serve não é o do nome (`ModelInfo.anyName`, `Core.servesOther`; 03/12/2026, Kli 0.11.1).
 - **Teste com servidor falso** (`Bun.serve`) em `test/<nome>.test.ts`. Depois, teste com o provedor real por uma
   cópia da configuração (skill `kli-entrega`).
 - **Coisas já descobertas:**

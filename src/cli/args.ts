@@ -89,6 +89,10 @@ export function parseArgs(argv: string[]): Args {
     }
     return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }) };
   }
+  // a runbook's name with something stuck after it is a typo or two command lines joined, not a prompt: in the VS Code
+  // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026)
+  if (first === "run" && rest[0]?.includes(".runbook"))
+    throw new ArgsError(`runbook not found: ${rest[0]} (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")`);
   if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
   const takes = first ? SUBCOMMANDS[first as Command] : undefined;
   if (!print && takes !== undefined && rest.length <= takes) return { command: first as Command, id: rest[0], model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };

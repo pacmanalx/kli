@@ -2,7 +2,7 @@
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
   "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), and Run and Dry.",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,
@@ -61,6 +61,20 @@
         { "command": "kli.runbook.dry", "when": "editorLangId == runbook" }
       ]
     },
+    "keybindings": [
+      { "command": "kli.runbook.run", "key": "f5", "when": "editorLangId == runbook && !inDebugMode" },
+      { "command": "kli.runbook.run", "key": "ctrl+f5", "when": "editorLangId == runbook && !inDebugMode" }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "kli",
+        "required": ["file"],
+        "properties": {
+          "file": { "type": "string", "description": "The runbook, from the workspace folder." },
+          "dry": { "type": "boolean", "description": "kli run --dry: where it asks a model, and which one, without asking." }
+        }
+      }
+    ],
     "configuration": {
       "title": "Kli",
       "properties": {

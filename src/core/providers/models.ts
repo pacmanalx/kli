@@ -9,6 +9,8 @@ import { getJson } from "./http.ts";
 export interface ModelInfo {
   id: string;
   detail?: string;
+  /** llama.cpp serving this model alone: it answers to any name, so a name in the config does not choose it. */
+  anyName?: boolean;
 }
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
@@ -62,7 +64,7 @@ async function openaiModels(url: string, apiKeyEnv: string | undefined, signal?:
   return data.map((m) => {
     const meta = m.meta;
     const llamacpp = meta ? [meta.n_params ? params(meta.n_params) : "", meta.ftype ?? "", meta.size ? gb(meta.size) : ""].filter(Boolean).join(" · ") : "";
-    return { id: single ? fileModelName(m.id) : m.id, detail: ollama.get(m.id) || llamacpp || m.owned_by };
+    return { id: single ? fileModelName(m.id) : m.id, detail: ollama.get(m.id) || llamacpp || m.owned_by, ...(single && { anyName: true }) };
   });
 }
 

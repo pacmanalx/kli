@@ -1,7 +1,8 @@
 /**
  * Kli runbooks in VS Code. The extension is thin on purpose, and the language lives in Kli: the grammar colors the
  * text, `kli lsp` gives the rest (the problems as you type, the hover, the completion, the definition, the last run's
- * measures above each line, the colors of what a model is asked), and Run and Dry call kli run in a terminal.
+ * measures above each line, the colors of what a model is asked), and Run and Dry call kli run as a task. F5 and
+ * Ctrl+F5 run the runbook open, until Kli debugs one (kli dap).
  */
 import { dirname, relative } from "node:path";
 import * as vscode from "vscode";
@@ -37,8 +38,8 @@ export function deactivate(): Promise<void> | undefined {
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /**
- * Run or Dry: kli run in a terminal named Kli, from the runbook's workspace folder (the folder kli run works in and
- * asks about), the file saved first. Run asks for main's arguments, as they go on the command line.
+ * Run or Dry: kli run as a task, from the runbook's workspace folder (the folder kli run works in and asks about), the
+ * file saved first. Run asks for main's arguments, as they go on the command line.
  */
 async function run(uri: vscode.Uri | undefined, dry: boolean): Promise<void> {
   const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
@@ -59,7 +60,11 @@ async function run(uri: vscode.Uri | undefined, dry: boolean): Promise<void> {
   const mode = config.get<string>("runbook.permissionMode") ?? "default";
   const kli = quote(config.get<string>("path") || "kli");
   const command = dry ? `${kli} run --dry ${quote(file)}` : `${kli} run ${quote(file)}${args ? ` ${args}` : ""}${mode !== "default" ? ` --permission-mode ${mode}` : ""}`;
-  const terminal = vscode.window.terminals.find((t) => t.name === "Kli") ?? vscode.window.createTerminal({ name: "Kli", cwd: folder });
-  terminal.show();
-  terminal.sendText(`cd ${quote(folder)} && ${command}`);
+  // a task, and not text typed into a terminal: typed text joins what is left on the prompt, and two Runs once became
+  // one line ("kli run 'ola.runbook'cd …"), which went to a model as a prompt (03/12/2026). A task has a terminal of
+  // its own, cleared, in the folder, and says how kli ended.
+  const scope = vscode.workspace.getWorkspaceFolder(doc.uri) ?? vscode.TaskScope.Workspace;
+  const task = new vscode.Task({ type: "kli", file, dry }, scope, `${dry ? "dry" : "run"} ${file}`, "kli", new vscode.ShellExecution(command, { cwd: folder }));
+  task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Shared, clear: true, focus: true, echo: true, showReuseMessage: false };
+  await vscode.tasks.executeTask(task);
 }
