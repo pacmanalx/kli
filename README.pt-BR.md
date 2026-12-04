@@ -1,9 +1,16 @@
 # Kli (כלי)
 
-**Um terminal para todas as suas fontes de inferência** (servidores locais, outras máquinas por SSH, APIs e CLIs de
-programação como o Claude Code), **e model stacks**: grafos de modelos que respondem como um só.
+[![Release](https://img.shields.io/github/v/release/pacmanalx/kli)](https://github.com/pacmanalx/kli/releases/latest)
+[![Test](https://github.com/pacmanalx/kli/actions/workflows/test.yml/badge.svg)](https://github.com/pacmanalx/kli/actions/workflows/test.yml)
+![macOS e Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+[![Licença: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
 
-[English](README.md)
+**Um terminal para todas as suas fontes de inferência** (servidores locais, outras máquinas por SSH, APIs e CLIs de
+programação como o Claude Code), **model stacks**: grafos de modelos que respondem como um só, **e runbooks**:
+programas com a estrutura de C em que o Kli roda os laços e as contas, e um modelo só decide onde é preciso julgamento.
+
+[English](README.md) · [O que faz](#o-que-faz) · [Instalar](#instalar) · [Começo rápido](#começo-rápido) ·
+[Stacks](#stacks) · [Runbooks](#runbooks) · [Comandos](#comandos) · [Medido, não adivinhado](#medido-não-adivinhado)
 
 ![O stackbuilder: dois modelos respondem, o Gemini junta, um verificador julga o resultado](landing/assets/stackbuilder.jpg)
 
@@ -25,6 +32,10 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
 - **Model stacks.** O mesmo pedido a dois ou mais modelos lado a lado, um agregador que junta as respostas, um
   verificador que julga cada uma contra o pedido, uma escolha feita por você ou por um modelo, e agentes que mudam o
   código cada um numa cópia da pasta enquanto você aplica a que escolher. Cada etapa é medida.
+- **Runbooks.** Um programa num arquivo `.runbook`: o Kli roda as variáveis, os laços, o `switch` e as somas, e um
+  modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais forte
+  com a escrita. O `kli run` roda, o `--dry` mostra onde ele perguntaria a um modelo sem perguntar, e você escreve no
+  navegador (`kli runbookbuilder`) ou no VS Code.
 
 ## Instalar
 
@@ -46,6 +57,8 @@ bun install && bun test && bun run build      # dist/kli
 Prefere que a sua IA faça? Diga ao Claude Code ou ao Antigravity: *"Leia o docs/instalacao.md de
 https://github.com/pacmanalx/kli e instale o Kli para mim."*
 
+A extensão do VS Code para os runbooks também vem em cada release: `code --install-extension kli-runbook-<versão>.vsix`.
+
 ## Começo rápido
 
 É preciso pelo menos uma fonte: um CLI de programação logado (`claude`, `agy`, `opencode`, `kimi`), um servidor local
@@ -55,8 +68,9 @@ com um modelo (`ollama pull qwen3:4b`) ou uma chave de API em `~/.kli/.env`. Par
 kli init                                    # acha o que esta máquina tem e grava ~/.kli/config.json
 kli check                                   # manda "ok" a cada modelo e mede
 kli --stack compare "o que é um golem?"     # dois modelos, lado a lado
-kli                                         # uma sessão nesta pasta: /model, /stack, /help
+kli                                         # uma sessão nesta pasta: /model, /stack, /runbook, /help
 kli stackbuilder                            # desenhe, teste e salve stacks no navegador
+kli runbookbuilder                          # escreva, experimente e rode runbooks no navegador
 ```
 
 O `kli init` procura os CLIs no `PATH`, os servidores nas portas de sempre (com os modelos deles) e as chaves de API
@@ -161,26 +175,99 @@ text main(text quem = "mundo") {
 ```
 
 ```sh
-kli run --dry examples/hello.runbook                                   # onde pergunta a um modelo, a qual, quantas vezes
-kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits  # o andamento no stderr, o return no stdout
+curl -fLO https://raw.githubusercontent.com/pacmanalx/kli/main/examples/hello.runbook
+kli run --dry hello.runbook                                   # onde pergunta a um modelo, a qual, quantas vezes
+kli run hello.runbook quem=Ana --permission-mode acceptEdits  # o andamento no stderr, o return no stdout
 ```
 
-Um `!("…")` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a
-última mensagem dele é o valor. Uma `list<T>` ou um `struct` pede JSON dessa forma; `#include <skill>` põe uma skill à
-força nas tarefas e no que o modelo escreve; `?("…") think` pede algumas linhas de raciocínio antes; e uma stack pode
-responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
-"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O `check()`
-roda a checagem do próprio projeto (os testes que o Kli acha no `package.json`, no `go.mod` e nos outros), sem pedir e
-na mesma cerca do nó de uma stack que grava: um runbook chama um modelo forte só quando os testes falham. O
-`examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
-`/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). Um texto
-sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa: `if ("$doc tem algum link quebrado?")`, `"corrija
-os links quebrados de $doc";`. No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o texto e, pelo
-`kli lsp`, mostra os problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última
-rodada acima de cada linha; qualquer editor que fale o protocolo de linguagem pode usar o `kli lsp`. O `kli
-runbookbuilder` (ou o `/runbookbuilder`) abre uma página para escrevê-los: o editor, o fluxo tirado do programa e cada
-pergunta experimentada sozinha em modelos lado a lado, com o pedido que o `kli run` manda. O resto vem fatia a fatia
-([#15](https://github.com/pacmanalx/kli/issues/15)).
+Uma rodada de verdade, com um modelo local pequeno decidindo (`env.decide`) e um modelo de API escrevendo
+(`env.model`):
+
+```
+hello.runbook · main(quem = "mundo") · tools: write (asks)
+  L14  ?("\"$idioma\" é uma língua de um povo de verdade?")  bool  laptop/ollama/qwen2.5:7b             per idioma
+  L15  ?("escreva 'olá, $quem' em $idioma, só a frase")      text  vertex/google/gemini-3.5-flash-lite  per idioma · if L14 is yes
+2 points where a model is asked; nothing was asked now
+
+● runbook hello (quem=Ana)
+  L14 ?("\"$idioma\" é uma língua de um povo de verdade?") → yes · qwen2.5:7b · 0.2s
+  L15 ?("escreva 'olá, $quem' em $idioma, só a frase") → "olá, Ana" · gemini-3.5-flash-lite · 1.9s
+  L14 ?("\"$idioma\" é uma língua de um povo de verdade?") → yes · qwen2.5:7b · 0.2s
+  L15 ?("escreva 'olá, $quem' em $idioma, só a frase") → "Hello, Ana" · gemini-3.5-flash-lite · 1.1s
+  L14 ?("\"$idioma\" é uma língua de um povo de verdade?") → yes · qwen2.5:7b · 0.2s
+  L15 ?("escreva 'olá, $quem' em $idioma, só a frase") → "שלום, אנה" · gemini-3.5-flash-lite · 1.0s
+  L14 ?("\"$idioma\" é uma língua de um povo de verdade?") → no · qwen2.5:7b · 0.1s
+  pulei klingon
+  ● Write(hello.txt) ⎿ Wrote 3 lines to hello.txt
+by line
+  L14  bool  4×  0.2s each  yes 3 · no 1 · 316→8 tokens
+  L15  text  3×  1.3s each  text 3 · 204→12 tokens
+✓ runbook hello · 4.7s · 7 inferences · 520→20 tokens
+```
+
+**Os marcadores.** O lugar de um marcador diz o que volta e quem responde:
+
+| O marcador | O que o modelo devolve | Quem responde |
+|---|---|---|
+| `?("…")` num `if`, num `while`, junto de `and`, `or`, `not` | sim ou não | `env.decide` |
+| `?("…")` como `switch` | um dos rótulos dos `case` | `env.decide` |
+| `?("…")` num `int` ou num `num` | um número | `env.decide` |
+| `?("…")` numa `list<T>` ou num `struct` | JSON dessa forma | `env.model` |
+| `?("…")` em qualquer outro lugar | um texto | `env.model` |
+| `!("…")` | uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a última mensagem dele é o valor | `env.model` |
+
+O `env.decide` é o modelo da triagem, quando há uma (um modelo pequeno já escolhido para responder com uma palavra),
+e o `env.model` quando não há; um runbook pode definir os dois (`env.decide = "local/ollama/qwen3:14b";`). Um texto
+sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa: `if ("$doc tem algum link quebrado?")`,
+`"corrija os links quebrados de $doc";`. Uma pergunta pode levar exemplos (`ex("ECONNRESET ao baixar o bun",
+"instavel")`), pedir algumas linhas de raciocínio antes (`?("…") think`), ir a um modelo só dela (`model forte =
+"…";` e depois `?forte("…")`) ou escolher um item de uma lista que só se conhece ao rodar (`?("…") from lista`).
+
+**Composição.** O `#include <skill>` põe uma skill à força nas tarefas e no que o modelo escreve; o `#include
+"achar-codigo.runbook"` traz outro runbook como função; o `run(?("…") from runbooks("ops/*.runbook"))` roda um
+escolhido na hora; e uma stack pode responder um marcador (`model banca = stack("revisao");`).
+
+**A checagem do projeto.** O `check()` roda a checagem do próprio projeto (os testes que o Kli acha no
+`package.json`, no `go.mod` e nos outros), sem pedir e na mesma cerca do nó de uma stack que grava: um runbook chama
+um modelo forte só quando os testes falham, sem modelo nenhum no meio dessa decisão.
+
+**Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
+sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
+experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.
+
+**Onde escrever.** O `kli runbookbuilder` (ou o `/runbookbuilder`) abre uma página em `127.0.0.1`: o editor, o fluxo
+tirado do programa e cada pergunta experimentada sozinha em modelos lado a lado, com o pedido que o `kli run` manda.
+
+![O runbookbuilder: o hello.runbook no editor, com as medidas da última rodada acima de cada marcador, e o fluxo dele com o modelo de cada pergunta](landing/assets/runbookbuilder.jpg)
+
+No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o texto e, pelo `kli lsp`, mostra os
+problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última rodada acima de cada
+linha; o Run, o Dry e o F5 rodam o `kli run` como uma tarefa do VS Code. Qualquer editor que fale o protocolo de
+linguagem pode usar o `kli lsp`. Na sessão, o `/runbook` lista os runbooks de `runbooks/` daqui e de
+`~/.kli/runbooks/` e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
+`examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. O resto vem
+fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `kli` | uma sessão nesta pasta |
+| `kli "pedido"` · `cat x \| kli "pedido"` | responde e sai; o que vem pelo pipe vira contexto |
+| `kli init` | acha os CLIs, os servidores locais e as chaves de API desta máquina e grava uma configuração com stacks de exemplo |
+| `kli locations` | onde a inferência roda: os locais, os provedores deles, as credenciais |
+| `kli models [onde]` | os modelos que um local ou um provedor oferece |
+| `kli check [onde]` | um pedido de uma palavra ao modelo de cada provedor (ou de um), medido |
+| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar |
+| `kli stackbuilder` · `kli runbookbuilder [arquivo]` | as duas páginas no navegador |
+| `kli lsp` | o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o inicia) |
+| `kli sessions [id]` | as sessões recentes, ou o rastro de uma |
+| `kli stats [--days N]` | desfechos, latência e tokens por modelo, respostas por dia |
+| `kli golem` | o mascote e as poses dele |
+
+Opções: `-m, --model <local/provedor/modelo>` (só desta vez), `--stack <nome>`, `-p, --print` (nunca uma sessão),
+`--permission-mode default|acceptEdits|plan` e `--json` (a saída para programas). Códigos de saída: 0 ok, 1 o
+provedor falhou, 2 uso ou configuração, 130 interrompido.
 
 ## Configuração
 
@@ -204,20 +291,37 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/model [nome]` | escolhe o modelo, ou inclui, edita e exclui fontes |
 | `/stack [nome]` | uma stack responde no lugar do modelo (`/stack off`) |
 | `/triage [nome]` | o modelo pequeno que lê cada mensagem antes de uma stack com finalidade |
-| `/stackbuilder` | a página de montar stacks |
+| `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
+| `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
+| `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |
 | Shift+Tab | padrão → aceitar edições → plan mode |
 | `!comando` | você roda um comando, com o terminal (senha e login funcionam); o modelo recebe o que apareceu |
 | Esc | para a resposta (todos os nós de uma stack) |
-| Ctrl+B | manda para o segundo plano um comando que está rodando |
+| Ctrl+B | manda para o segundo plano um comando ou um runbook que está rodando |
 
 Os CLIs de programação trabalham como agentes na pasta onde o `kli` roda, com as próprias ferramentas, permissões e
 logins (o Claude Code e o Antigravity com `--dangerously-skip-permissions`; no plan mode, só leem). Os modelos locais
 e as APIs usam as ferramentas do próprio Kli, que perguntam antes de gravar ou de rodar qualquer coisa.
 
+## Medido, não adivinhado
+
+O Kli também é um laboratório: um comportamento que depende de um modelo é medido antes de sair, e os números ficam
+em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
+
+| A pergunta | O que se mediu | O que o Kli faz |
+|---|---|---|
+| Quem roda um runbook, o Kli ou o modelo? (03/12/2026) | O mesmo runbook de triagem sobre 30 logs de CI com gabarito, três rodadas cada. Pelo Kli, um modelo barato acertou 28 ou 29 causas e as 30 contagens, e os totais bateram com as linhas todas as vezes. Com o runbook inteiro na mão, o mesmo modelo acertou de 13 a 15 causas e de 5 a 11 contagens, e as próprias somas saíram erradas. Um modelo de fronteira acertou tudo, por 8 vezes o custo e sem rastro de cada decisão. | O Kli roda a estrutura; um modelo só responde os marcadores. |
+| Como um marcador pergunta? (29/11/2026, 50 modelos) | Uma linha de sistema em inglês, os valores em blocos `<var>`, a pergunta como foi escrita e o formato. O mesmo pedido todo em português derrubou um modelo de 1,7B de 59 para 46 de 88. | Todo marcador manda esse pedido. |
+| O valor no lugar do `$nome`, ou num bloco? (03/12/2026, 5 modelos, 855 decisões) | 725 acertos com o bloco, 680 com o valor solto na pergunta, 696 com ele entre aspas; os modelos pequenos foram os que mais perderam. | O valor fica no bloco, e um nome que também é palavra vai entre aspas (`"$idioma"`). |
+| Um erro de digitação pode virar uma inferência? (30/11/2026, cerca de 121 mil erros de um caractere) | Sem as guardas, 14 erros criavam uma tarefa nova (um `=` digitado como `;`) e 12 apagavam uma pergunta. | Quatro regras no parser e no `check` levaram os dois a zero. |
+| Uma skill inteira num sim ou não? (29/11/2026) | A skill inteira derrubou o qwen2.5-7b de 61 para 53 de 70; a seção certa foi tão bem quanto a skill inteira, com um quinto dos tokens. | As skills vão nas tarefas e no que o modelo escreve; nas decisões, só uma seção nomeada, quando pedida. |
+| Que modelo lê cada mensagem para uma stack? (03/11/2026, 78 mensagens) | O qwen2.5-7b num `llama-server`: 74 acertos em 0,3 s; o Gemini 3.5 Flash Lite: 75 em 1 s. | Um modelo local pequeno faz a triagem, com uma resposta de uma palavra cortada em 32 tokens. |
+
 ## Estado
 
-Versão 0.1. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto. Ainda sem MCP.
+Antes da 1.0: a configuração e a linguagem dos runbooks ainda podem mudar entre versões. macOS e Linux; Windows só
+pelo WSL, sem teste. Por enquanto, só texto. Ainda sem MCP.
 
 O comportamento inteiro, com o porquê de cada decisão, está em [`docs/kli.md`](docs/kli.md). O guia de instalação
 para a sua IA seguir está em [`docs/instalacao.md`](docs/instalacao.md). O programa em si, as mensagens e o código
@@ -234,7 +338,7 @@ bun test               # sem rede, sem os CLIs de verdade; a sua configuração,
 bun run typecheck
 bun run build          # dist/kli
 bun run dev "pedido"   # direto do código
-bun run release        # dist/release: os quatro binários e o SHA256SUMS
+bun run release        # dist/release: os quatro binários, a extensão do VS Code e o SHA256SUMS
 ```
 
 Uma tag `v<versão>` compila os binários e publica o release no GitHub.
