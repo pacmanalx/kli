@@ -219,6 +219,10 @@ sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `th
 
 Decisões do desenho que já valem para as próximas (medidas no lab):
 
+- **O Kli é o intérprete** (03/12, 30 logs de CI): pelo Kli, um modelo barato acertou as contas todas as vezes e só
+  errou o julgamento de 1 ou 2 itens. O mesmo modelo como intérprete do runbook inteiro errou metade e as próprias
+  contas, e um de fronteira acertou por 8 vezes o custo, sem rastro por decisão. Não troque a estrutura do Kli por um
+  pedido com o runbook inteiro.
 - **Skill nas decisões:** nas tarefas e no que o `env.model` escreve; nas decisões do `env.decide`, só quando pedida e
   só a seção que interessa. Modelo de 2B ou menos, nenhuma.
 - **`env.decide` de 7B para cima**, e nunca um CLI (2 a 6 s e 3 a 15 mil tokens por decisão).

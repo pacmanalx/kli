@@ -805,6 +805,12 @@ executa a estrutura (variáveis, `if`, laços, `switch`, `return`); o modelo só
 devolve um **token decisório**: sim ou não, uma opção, um número, um texto. Contar, percorrer a lista e decidir a
 ordem é do Kli, que não pula item nem erra conta; o modelo decide onde há julgamento, e cada decisão fica no rastro.
 
+**Por que o Kli interpreta, e não o modelo** (medido em 03/12/2026, numa triagem de 30 logs de CI com gabarito, três
+execuções de cada): pelo Kli, um modelo barato (o Flash Lite, ou um qwen2.5 de 7B num servidor local) acertou 28 ou 29
+causas e os 30 números, e os totais bateram com as linhas todas as vezes. Entregue inteiro ao mesmo Flash Lite, que o
+"executou", o runbook acertou 13 a 15 causas e 5 a 11 números, e as próprias contas saíram erradas. Um modelo de
+fronteira (o Opus) acertou tudo, por 8 vezes o custo e sem o rastro de cada decisão.
+
 ```c
 // examples/hello.runbook
 text main(text quem = "mundo") {
