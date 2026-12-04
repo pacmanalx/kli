@@ -1,4 +1,4 @@
-# Kli — o harness de estudo (v0.1, 30/10/2026)
+# Kli — o harness de estudo (desde 30/10/2026)
 
 **Kli** (כלי) quer dizer "instrumento", "ferramenta", "vaso". Na Cabala, os *kelim* são os vasos que recebem e
 conduzem a luz.
@@ -59,7 +59,7 @@ da pessoa (Claude Code, Antigravity) seguir: pré-requisitos, build, link no PAT
 conferências.
 
 ```
-bun install                 # só as dependências de desenvolvimento (tipos e tsc)
+bun install                 # as dependências das páginas (React, React Flow, CodeMirror, Lezer) e as de desenvolvimento
 bun run dev "pergunta"      # roda direto do código
 bun test                    # testes
 bun run typecheck           # confere os tipos
@@ -1217,9 +1217,14 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   (esperam a chave). Para começar sem editar nada, `kli init` acha as fontes desta máquina; o `examples/` tem
   configurações prontas só com Ollama, só com CLIs e só com APIs. Bedrock fica para depois (exige assinatura SigV4 da AWS).
 - **Laço:** planejar, chamar ferramenta, observar e responder, sem teto de passos nem de tempo: só a pessoa para.
-- **Ferramentas:** servidores MCP declarados numa lista. Um servidor fora da lista não conecta, e uma ferramenta sem
-  recurso declarado não é oferecida ao modelo.
-- **Conhecimento:** busca antes da inferência, no Qdrant local com `bge-m3`.
+- **Ferramentas:** as do Claude Code (Read, Glob, Grep, Write, Edit, Bash, BashOutput e KillBash), que o Kli executa
+  nesta máquina (ver "Ferramentas"). O MCP vem depois ("Próximas fatias"), com os servidores declarados numa lista: um
+  servidor fora dela não conecta, e uma ferramenta sem recurso declarado não é oferecida ao modelo.
+- **Conhecimento:** hoje, o balizamento das stacks (o nó `ground`, com a fonte de arquivos locais). A busca antes da
+  inferência, num Qdrant local com `bge-m3`, vem com as outras fontes ("Balizamento (`ground`): desenho").
+- **Runbooks:** `src/core/runbook/` (parser, conferência, pedido de cada marcador, execução) e a tela do `kli run` em
+  `src/cli/runbook-view.ts`; o editor em `src/core/runbook/lang.ts` e `src/cli/lsp.ts`, e a extensão em
+  `editors/vscode/` (ver "Runbooks").
 - **Rastro:** JSONL em `~/.kli/sessions/<id>.jsonl`.
 - **Página do `/stackbuilder`:** `src/cli/stackbuilder/`. O `server.ts` sobe o `Bun.serve` com a página (import de
   `.html`, que o Bun empacota e o `bun build --compile` embute no binário) e a API (estado, conferir, salvar, apagar,
@@ -1228,8 +1233,9 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   `bun run typecheck` confere os dois. O build define `process.env.NODE_ENV="production"`: sem isso, o binário
   serviria o React de desenvolvimento (1,5 MB em vez de 1 MB, e mais lento). Junto, o `tsconfig.json` raiz diz
   `"jsx": "react-jsx"`: sem ele, o `bun build --compile` gera o JSX de desenvolvimento (`jsxDEV`), que o React de
-  produção não tem, e a página abre em branco; um teste compila o binário e confere o JavaScript que ele serve. React, React DOM e `@xyflow/react` são
-  as únicas dependências do Kli, e só servem a essa página.
+  produção não tem, e a página abre em branco; um teste compila o binário e confere o JavaScript que ele serve. React, React DOM e `@xyflow/react` só
+  servem a essa página, e o CodeMirror 6 e o Lezer só ao editor do runbookbuilder (ver "O runbookbuilder"): o resto
+  do Kli não tem dependência.
 
 **Reserva:** o `fallback` da configuração é uma lista de modelos, tentada em ordem quando o modelo falha antes de
 responder; cada falha aparece no rodapé e no rastro. A cascata vai ser redesenhada depois dos modelos.

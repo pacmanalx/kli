@@ -169,6 +169,8 @@ message is the value. A `list<T>` or a `struct` asks for JSON of that form; `#in
 tasks and on what the model writes; `?("…") think` asks for a few lines of reasoning first; and a stack can answer a
 marker (`model banca = stack("revisao");`). A runbook includes another as a function (`#include
 "achar-codigo.runbook"`), or runs one chosen as it goes (`run(?("…") from runbooks("ops/*.runbook"))`).
+`check()` runs the project's own check (the tests Kli finds in `package.json`, `go.mod` and the like) without asking,
+behind the same fence as a stack's writing node, so a runbook calls a strong model only when the tests fail.
 `examples/docs-em-dia.runbook` checks whether the docs still say what the code does, and fixes the details. In a
 session, `/runbook` lists them and runs one, with its tree on screen (Esc stops it, Ctrl+B sends it to the background).
 A text alone in a condition is a question, and alone on a line a task: `if ("does $doc have a broken link?")`, `"fix the
@@ -221,8 +223,9 @@ The docs that describe every behavior and the reasons behind it are in Portugues
 
 ## Development
 
-TypeScript on Bun, with no runtime dependencies except React and React Flow for the stack builder page, bundled into
-the binary. Providers are spoken to over plain HTTP (no SDKs); the agent loop and the terminal UI are Kli's own.
+TypeScript on Bun, with no runtime dependencies except those of the two pages, bundled into the binary: React and
+React Flow for the stack builder, and CodeMirror and Lezer for the runbookbuilder's editor. Providers are spoken to
+over plain HTTP (no SDKs); the agent loop and the terminal UI are Kli's own.
 
 ```sh
 bun test               # no network, no real CLIs; your config, keys and sessions are left alone

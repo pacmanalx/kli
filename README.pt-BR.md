@@ -169,7 +169,9 @@ Um `!("…")` é uma tarefa: o modelo trabalha na pasta com as ferramentas (o la
 última mensagem dele é o valor. Uma `list<T>` ou um `struct` pede JSON dessa forma; `#include <skill>` põe uma skill à
 força nas tarefas e no que o modelo escreve; `?("…") think` pede algumas linhas de raciocínio antes; e uma stack pode
 responder um marcador (`model banca = stack("revisao");`). Um runbook inclui outro como função (`#include
-"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O
+"achar-codigo.runbook"`), ou roda um escolhido na hora (`run(?("…") from runbooks("ops/*.runbook"))`). O `check()`
+roda a checagem do próprio projeto (os testes que o Kli acha no `package.json`, no `go.mod` e nos outros), sem pedir e
+na mesma cerca do nó de uma stack que grava: um runbook chama um modelo forte só quando os testes falham. O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. Na sessão, o
 `/runbook` lista os runbooks e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). Um texto
 sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa: `if ("$doc tem algum link quebrado?")`, `"corrija
@@ -223,8 +225,9 @@ são em inglês.
 
 ## Desenvolvimento
 
-TypeScript no Bun, sem dependências de execução além do React e do React Flow da página do stackbuilder, empacotados
-no binário. Os provedores são chamados por HTTP direto (sem SDK); o laço do agente e a tela são do próprio Kli.
+TypeScript no Bun, sem dependências de execução além das que servem às duas páginas, empacotadas no binário: o React
+e o React Flow do stackbuilder, e o CodeMirror e o Lezer do editor do runbookbuilder. Os provedores são chamados por
+HTTP direto (sem SDK); o laço do agente e a tela são do próprio Kli.
 
 ```sh
 bun test               # sem rede, sem os CLIs de verdade; a sua configuração, as chaves e as sessões ficam intactas
