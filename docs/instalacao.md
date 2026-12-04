@@ -173,8 +173,9 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
   pasta.
 - **Runbooks no VS Code (opcional):** baixe o `kli-runbook-<versão>.vsix` do mesmo release e instale com
   `code --install-extension kli-runbook-<versão>.vsix`. A extensão usa o `kli` do PATH (o `kli lsp`): as cores, os
-  problemas enquanto se escreve, o hover, o completar e os botões Run e Dry. Em outro editor que fale o protocolo de
-  linguagem, aponte o servidor para `kli lsp`.
+  problemas enquanto se escreve, o hover, o completar e os botões Run e Dry, que rodam o `kli run` como uma task do VS
+  Code; F5 e Ctrl+F5 rodam o runbook aberto. Em outro editor que fale o protocolo de linguagem, aponte o servidor para
+  `kli lsp`.
 - **O Kli não retoma uma conversa.** Ao sair, ela fica no histórico do terminal e o rastro, em `kli sessions`.
 
 ## 6. Atualizar

@@ -57,6 +57,9 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
   atualize os dois.
 - **`docs/instalacao.md`:** escrito para a IA de quem instala; mudou o build, o binário, a configuração ou um
   pré-requisito, atualize.
+- **`landing/index.html`:** a vitrine, em português; além da versão, ela mostra o que o Kli faz. Uma função que se vê
+  (um comando, uma página, uma linguagem) entra nela na mesma entrega: os runbooks ficaram fora da página da 0.4.0 à
+  0.11.2 (04/12/2026).
 - **Skills (`.claude/skills/kli-*`):** mudou uma regra, atualize a skill no mesmo PR.
 
 ## 4. Branch e commit
