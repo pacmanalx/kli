@@ -1,10 +1,11 @@
 import { createHmac } from "node:crypto";
 
 /**
- * A runbook's luck: one master seed per run, and every draw of Kli's (random, pick, shuffle, a from list's order)
- * derived from it by HMAC-SHA-256. A draw depends only on the seed, on its place in the runbook and on how many
- * times that place drew before in the run: with the seed, anyone redoes the same draws, in Kli or anywhere else, and
- * a model that answers differently somewhere else does not move them.
+ * A runbook's luck: one master seed per run, and two layers derived from it by HMAC-SHA-256. Kli's draws (random,
+ * pick, shuffle, a from list's order) always repeat with the seed; the seed of each request to a model (a question
+ * asked with a temperature above 0) repeats an answer where the server honors it. Each depends only on the master
+ * seed, on its place in the runbook and on how many times that place drew before in the run: with the seed, anyone
+ * redoes them, in Kli or anywhere else, and a model that answers differently somewhere else does not move them.
  */
 
 /** A master seed is 32 bytes, written as 64 hex digits. */
@@ -41,6 +42,9 @@ export function numbers(seed: string, draw: string): () => number {
   };
 }
 
+/** The largest seed a request carries, plus one: 31 bits fit every API's (Gemini's is an int32, llama.cpp's a uint32). */
+export const REQUEST_SEEDS = 2 ** 31;
+
 /** A whole number from 0 to n - 1. */
 export function below(n: number, next: () => number): number {
   return Math.floor(next() * n);
@@ -57,12 +61,16 @@ export function shuffled<T>(items: readonly T[], next: () => number): T[] {
 }
 
 /**
- * The luck of one run, shared with the runbooks it calls: the master seed, how many draws there were, and how many
- * times each place drew.
+ * The luck of one run, shared with the runbooks it calls: the master seed, how many draws and seeded requests there
+ * were, and how many times each place drew.
  */
 export class Chance {
   /** How many draws the run made. */
   draws = 0;
+  /** How many questions had seeds derived for their requests. */
+  asked = 0;
+  /** How many answers came from a request that went with its seed (the provider took one). */
+  seeded = 0;
   private readonly places = new Map<string, number>();
 
   /** `given`: the seed came with kli run --seed, and env.seed does not change it. */
@@ -76,10 +84,30 @@ export class Chance {
    * numbers. The draw's message is "draw:<runbook>:<line>:<column>:<k>", k counting the place's draws from 1.
    */
   draw(runbook: string, at: { line: number; col: number }): () => number {
-    const place = `${runbook}:${at.line}:${at.col}`;
+    this.draws++;
+    return this.next("draw", runbook, at);
+  }
+
+  /**
+   * The seeds of the requests of the next question at a place (its first request, its asks again): request i goes
+   * with the first 31 bits of HMAC-SHA-256(seed, "seed:<runbook>:<line>:<column>:<k>:<i>"), k counting the place's
+   * questions from 1.
+   */
+  seeds(runbook: string, at: { line: number; col: number }): () => number {
+    this.asked++;
+    const next = this.next("seed", runbook, at);
+    return () => below(REQUEST_SEEDS, next);
+  }
+
+  /** How many times the run used its seed: env.seed may only change it before the first. */
+  get used(): number {
+    return this.draws + this.asked;
+  }
+
+  private next(kind: "draw" | "seed", runbook: string, at: { line: number; col: number }): () => number {
+    const place = `${kind}:${runbook}:${at.line}:${at.col}`;
     const k = (this.places.get(place) ?? 0) + 1;
     this.places.set(place, k);
-    this.draws++;
-    return numbers(this.seed, `draw:${place}:${k}`);
+    return numbers(this.seed, `${place}:${k}`);
   }
 }

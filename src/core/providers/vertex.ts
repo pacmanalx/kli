@@ -90,7 +90,7 @@ export class VertexProvider implements Provider {
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     if (this.compatible) return this.compatible.chat(request);
-    const { messages, tools, temperature, maxTokens, signal, onDelta } = request;
+    const { messages, tools, temperature, maxTokens, seed, signal, onDelta } = request;
     const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
     const { generationConfig, ...extra } = (this.config.extra ?? {}) as { generationConfig?: Record<string, unknown> };
     const model = this.config.model.replace(/^google\//, "");
@@ -111,6 +111,7 @@ export class VertexProvider implements Provider {
           ...generationConfig,
           ...(temperature !== undefined && { temperature }),
           ...((maxTokens ?? this.config.maxTokens) && { maxOutputTokens: maxTokens ?? this.config.maxTokens }),
+          ...(seed !== undefined && { seed }),
         },
       },
       signal,
@@ -139,6 +140,7 @@ export class VertexProvider implements Provider {
       outputTokens: output,
       ...(usage?.thoughtsTokenCount && { thinkingTokens: usage.thoughtsTokenCount }),
       ...(toolCalls.length && { toolCalls, raw: { provider: "gemini", parts: kept } }),
+      ...(seed !== undefined && { seed }),
     };
   }
 }

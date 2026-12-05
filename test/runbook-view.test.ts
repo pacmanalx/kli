@@ -55,7 +55,7 @@ test("the run as it goes: a decision with its value, model and time; a tool; the
     '  L3 ?("x?") → no · c · 0.1s · asked again, ?? value\n      not in the format asked: "hmm"',
   );
   expect(runbookLine({ type: "tool", line: 20, label: "Write(hello.txt)", ok: true, summary: "Wrote 3 lines to hello.txt" }, false)).toBe("  ● Write(hello.txt) ⎿ Wrote 3 lines to hello.txt");
-  const r = { ok: false, error: new RunbookError("x", { start: 0, end: 1, line: 20, col: 5 }), ms: 30_700, seed: "", draws: 0, inferences: 7, inputTokens: 578, outputTokens: 23, costUsd: 0, fallbacks: 0, lines: [] };
+  const r = { ok: false, error: new RunbookError("x", { start: 0, end: 1, line: 20, col: 5 }), ms: 30_700, seed: "", draws: 0, seeded: 0, inferences: 7, inputTokens: 578, outputTokens: 23, costUsd: 0, fallbacks: 0, lines: [] };
   expect(runbookFooter("hello", r, "20261130-073435-ad69", false)).toBe("✕ runbook hello stopped at line 20 · 30.7s · 7 inferences · 578→23 tokens · session 20261130-073435-ad69");
   // the fallback answered in the place of the model asked: on the line, and counted at the end (the lab, 03/12)
   expect(runbookLine({ type: "decide", line: 4, question: "é falha de código?", token: { kind: "bool" }, model: "mac/ollama/lfm3", fallbackOf: "mac/ollama/qwen2.5:7b-16k", value: true, ms: 3800, retried: false }, false)).toBe(
@@ -65,7 +65,9 @@ test("the run as it goes: a decision with its value, model and time; a tool; the
   expect(runbookFooter("triagem", { ...r, ok: true, error: undefined, fallbacks: 60 }, "s1", false)).toBe("✓ runbook triagem · 30.7s · 7 inferences · 578→23 tokens · session s1 · 60 answered by the fallback");
   // with draws, the seed they came from, whole: what --seed takes to draw them again
   expect(seedLine(r, false)).toBeUndefined();
-  expect(seedLine({ seed: "9f2c", draws: 3 }, false)).toBe("  3 draws from seed 9f2c · --seed draws them again");
+  expect(seedLine({ seed: "9f2c", draws: 3, seeded: 0 }, false)).toBe("  3 draws from seed 9f2c · --seed repeats them");
+  expect(seedLine({ seed: "9f2c", draws: 1, seeded: 2 }, false)).toBe("  1 draw and 2 seeded answers from seed 9f2c · --seed repeats them");
+  expect(seedLine({ seed: "9f2c", draws: 0, seeded: 1 }, false)).toBe("  1 seeded answer from seed 9f2c · --seed repeats them");
   expect(returned("olá\n")).toBe("olá\n");
   expect(returned(["a", "b"])).toBe('[\n  "a",\n  "b"\n]\n');
   expect(returned(null)).toBeUndefined();
@@ -162,7 +164,7 @@ test("/runbook on the full screen: the head, the loop it is in, what it did, the
   expect(runbookRows(view, 80, 1500, false, 3)).toEqual(["● runbook hello (quem=Ana) · 1.5s · 2 inferences", "  ├ foreach idioma 2/4  inglês", '  L15 ?("escreva") → "Olá" · qwen · 0.9s']);
   view.background = "r1";
   expect(runbookRows(view, 120, 2000, false)[0]).toBe("● runbook hello (quem=Ana) · 2.0s · 2 inferences · in the background as r1 · /jobs");
-  view.result = { ok: true, ms: 4100, seed: "", draws: 0, inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, fallbacks: 0, lines: [] };
+  view.result = { ok: true, ms: 4100, seed: "", draws: 0, seeded: 0, inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, fallbacks: 0, lines: [] };
   expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?(\"é língua?\") → yes · qwen · 0.5s"]);
 });
 

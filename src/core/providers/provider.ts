@@ -14,6 +14,11 @@ export interface ChatRequest {
   temperature?: number;
   /** A cap on this answer's tokens, over the config's (the triage wants one word: a small model goes on talking). */
   maxTokens?: number;
+  /**
+   * A seed for the sampling (a runbook's question asked with a temperature above 0): sent where the API takes one (the
+   * OpenAI-compatible ones, Gemini), and said back in the response's `seed`; the others answer without it.
+   */
+  seed?: number;
   /** Interruption requested by the user (Ctrl+C). */
   signal?: AbortSignal;
   /** Called for every piece of text as it arrives. */
@@ -79,6 +84,8 @@ export interface ChatResponse {
   raw?: Message["raw"];
   /** Something the person should know about this answer (e.g. the server took no tools). */
   notice?: string;
+  /** The seed the request went with, when the provider sent it: the answer repeats with it where the server honors it. */
+  seed?: number;
   /**
    * A CLI agent's last message: the text after its last tool step, when it said something before (what it would do,
    * what it found). The text has all of it, for the screen; the next steps of a stack get only this.

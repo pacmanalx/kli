@@ -55,7 +55,9 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
       calls.push({ model: cfg.model, request });
       if (cfg.model === "down") throw new ProviderError(name, "cannot connect");
       const a = answer(cfg.model, request.messages.at(-1)!.content, request);
-      return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2 } : { outputTokens: 2, ...a, inputTokens: 10 };
+      // a provider that takes a seed says it went (a model called "noseed" stands for one that does not)
+      const seed = request.seed !== undefined && cfg.model !== "noseed" ? { seed: request.seed } : {};
+      return typeof a === "string" ? { text: a, inputTokens: 10, outputTokens: 2, ...seed } : { outputTokens: 2, ...a, inputTokens: 10, ...seed };
     },
   }));
   const resolve = (ref: string) => router.target(ref).ref;
@@ -819,7 +821,7 @@ test("slice 5: env.seed sets the run's seed before the first draw; after one, it
   expect(kept.trace.find((e) => e.type === "seed")).toMatchObject({ seed, ignored: true });
   // after a draw, the seed is no longer the run's to change; a value that is not a seed stops at its line too
   const late = await run('int main() {\n    num x = random();\n    env.seed = "1";\n    return 1;\n}', () => "");
-  expect(late.r.error?.message).toBe("env.seed goes before the first draw (random, pick, shuffle, a from list's order): this run already drew once from its seed");
+  expect(late.r.error?.message).toBe("env.seed goes before the seed's first use (a draw: random, pick, shuffle, a from list's order; a question asked with a temperature above 0): this run already used it once");
   expect(late.r.error?.at?.line).toBe(3);
   const bad = await run('int main() {\n    text s = "zz";\n    env.seed = s;\n    return 1;\n}', () => "");
   expect(bad.r.error?.message).toBe('env.seed is a text of hex digits, up to 64 (a run\'s seed, as kli sessions and the end of kli run show it): env.seed = "9f2c";');
@@ -851,4 +853,46 @@ test("slice 5: the runbooks a run calls draw from its seed, at their own places;
   expect(empty.r.error?.message).toBe("pick() takes a list with something in it, and this is an empty list");
   const none = await run('text main() {\n    return join(shuffle(json("3")), ",");\n}', () => "");
   expect(none.r.error?.message).toBe("shuffle() takes a list, and this is int");
+});
+
+test("slice 5, part 2: with a temperature above 0, each request of a question goes with a seed from the run's; at 0, none", async () => {
+  const source = `text main() {
+    text a = ?("escreva um nome");
+    env.temperature = 0.8;
+    text b = "";
+    for (i = 0; i < 2; i++) b += ?("escreva outro nome");
+    int n = ?("quantos?") ?? 0;
+    return a + b;
+}`;
+  // the number is out of format the first time: asked again, with a seed of its own
+  let numbers = 0;
+  const answer: Answerer = (_, last) => (last.includes("<format>") && last.includes("number") ? (numbers++ % 2 ? "3" : "três") : "Rex");
+  const seed = seedOf("9f2c")!;
+  const a = await run(source, answer, { seed });
+  const seeds = (x: typeof a) => x.calls.map((c) => c.request.seed);
+  expect(seeds(a)[0]).toBeUndefined();
+  const sent = seeds(a).slice(1) as number[];
+  expect(sent).toHaveLength(4);
+  for (const s of sent) expect(Number.isInteger(s) && s >= 0 && s < 2 ** 31).toBe(true);
+  expect(new Set(sent).size).toBe(4);
+  expect(a.r).toMatchObject({ ok: true, seeded: 4, draws: 0, seed });
+  // the trace: each answer with its seed, each question with the seeds of its answers, the end with how many
+  expect(a.trace.flatMap((e) => (e.type === "response" ? [e.seed] : []))).toEqual([undefined, ...sent]);
+  expect(a.trace.flatMap((e) => (e.type === "decide" ? [e.seeds] : []))).toEqual([undefined, [sent[0]!], [sent[1]!], [sent[2]!, sent[3]!]]);
+  expect(a.trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", seed, seeded: 4 });
+  expect(a.trace.at(-1)).not.toHaveProperty("draws");
+  // the same seed, the same seeds; another, others
+  numbers = 0;
+  const b = await run(source, answer, { seed });
+  numbers = 0;
+  const c = await run(source, answer, { seed: seedOf("1")! });
+  expect(seeds(b)).toEqual(seeds(a));
+  expect(seeds(c).slice(1)).not.toEqual(sent);
+  // a provider that takes no seed: the request had one, the answer did not go with it
+  const none = await run('text main() {\n    env.model = "laptop/o/noseed";\n    env.temperature = 1;\n    return ?("escreva");\n}', () => "x", { config: { locations: { laptop: { type: "machine", providers: { o: { type: "server", port: 1, model: "noseed" } } } }, model: "laptop/o/noseed" } });
+  expect(none.calls[0]!.request.seed).toBeNumber();
+  expect(none.r).toMatchObject({ ok: true, seeded: 0 });
+  // a seeded question used the seed: env.seed after it stops
+  const late = await run('text main() {\n    env.temperature = 0.5;\n    text x = ?("escreva");\n    env.seed = "1";\n    return x;\n}', () => "y");
+  expect(late.r.error?.message).toBe("env.seed goes before the seed's first use (a draw: random, pick, shuffle, a from list's order; a question asked with a temperature above 0): this run already used it once");
 });

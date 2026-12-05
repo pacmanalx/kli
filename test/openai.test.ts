@@ -11,6 +11,8 @@ const server = Bun.serve({
     if (url.pathname === "/api/ps") return Response.json({ models: [{ name: "qwen3:14b", model: "qwen3:14b", context_length: 4096 }] });
     receivedBody = (await req.json()) as Record<string, unknown>;
     if (url.pathname === "/error/v1/chat/completions") return new Response("model not loaded", { status: 503 });
+    // an API that refuses a field it does not know
+    if (url.pathname === "/noseed/v1/chat/completions" && "seed" in receivedBody) return Response.json({ detail: [{ msg: "Extra inputs are not permitted", loc: ["body", "seed"] }] }, { status: 422 });
     // a model that writes its tool call as text, in two pieces
     const written = url.pathname === "/written/v1/chat/completions";
     if (url.pathname === "/full/v1/chat/completions") {
@@ -134,4 +136,22 @@ test("a conversation that reached the context the server keeps is said once: Oll
   // below the context, or 2048 tokens in all, nothing is said; an API with a key is never asked
   expect((await new OpenAIProvider("mac/ollama", { type: "openai", url: `${server.url}full/v1`, model: "other" }).chat({ messages: [] })).notice).toBeUndefined();
   expect((await new OpenAIProvider("api", { type: "openai", url: `${server.url}full/v1`, model: "qwen3:14b", apiKeyEnv: "X_KEY" }).chat({ messages: [] })).notice).toBeUndefined();
+});
+
+test("a seed goes in the request and comes back in the response; an API that refuses one answers without it from then on", async () => {
+  const p = new OpenAIProvider("fake", { type: "openai", url: `${server.url}v1`, model: "m" });
+  const r = await p.chat({ messages: [{ role: "user", content: "hi" }], temperature: 0.8, seed: 123456 });
+  expect(receivedBody).toMatchObject({ temperature: 0.8, seed: 123456 });
+  expect(r.seed).toBe(123456);
+  await p.chat({ messages: [{ role: "user", content: "hi" }] });
+  expect(receivedBody).not.toHaveProperty("seed");
+  const strict = new OpenAIProvider("api/mistral", { type: "openai", url: `${server.url}noseed/v1`, model: "m" });
+  const refused = await strict.chat({ messages: [{ role: "user", content: "hi" }], temperature: 0.8, seed: 7 });
+  expect(refused).toMatchObject({ text: "Hello, world" });
+  expect(refused.seed).toBeUndefined();
+  expect(refused.notice).toStartWith("api/mistral does not take a seed (");
+  expect(receivedBody).not.toHaveProperty("seed");
+  const after = await strict.chat({ messages: [{ role: "user", content: "hi" }], temperature: 0.8, seed: 8 });
+  expect(after.notice).toBeUndefined();
+  expect(receivedBody).not.toHaveProperty("seed");
 });

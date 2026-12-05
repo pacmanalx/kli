@@ -271,8 +271,8 @@ const ENV_DOCS: Record<string, string> = {
   model: "who writes the texts, the JSON and the tasks",
   decide: "who answers yes or no, a case, a number",
   fallback: "the models a question or a task tries when its model fails before answering (by default, the config's fallback when its effort is on; none when it only explains)",
-  temperature: "the markers' temperature",
-  seed: "the run's master seed (64 hex digits): random, pick, shuffle and a from list's order draw from it; set it before the first draw to draw as another run did (kli run --seed holds its own)",
+  temperature: "the markers' temperature; above 0, each request goes with a seed from the run's (a local server repeats the answer with it)",
+  seed: "the run's master seed (64 hex digits): random, pick, shuffle, a from list's order and the seeds of the requests come from it; set it before its first use to repeat another run (kli run --seed holds its own)",
 };
 
 // ------------------------------------------------------------------ hover

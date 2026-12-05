@@ -81,6 +81,8 @@ export function callsInText(text: string, offered: string[]): { calls: ToolCall[
 
 /** A server that does not take tools says so in a 400 (llama-server without --jinja, models without a tool template). */
 const NO_TOOLS = /tool|function|jinja/i;
+/** An API that does not take a seed says so in a 400 or a 422 that names it. */
+const NO_SEED = /seed/i;
 
 /**
  * OpenAI-compatible chat API over plain HTTP (no SDK). `auth` replaces the API key when the endpoint needs another
@@ -89,6 +91,8 @@ const NO_TOOLS = /tool|function|jinja/i;
 export class OpenAIProvider implements Provider {
   /** The server refused tools once: from then on it is asked without them. */
   private noTools = false;
+  /** The API refused a seed once: from then on it is asked without one. */
+  private noSeed = false;
   /** The model wrote a tool call as text once: said on screen that time only. */
   private wroteCalls = false;
   /** The context the server keeps for the model (Ollama's /api/ps), null when it does not say; asked once. */
@@ -108,17 +112,26 @@ export class OpenAIProvider implements Provider {
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     const offered = request.tools?.length && !this.noTools ? request.tools : undefined;
+    const seed = request.seed !== undefined && !this.noSeed ? request.seed : undefined;
     try {
-      return await this.call(request, offered);
+      return await this.call(request, offered, seed);
     } catch (e) {
-      if (!offered || !(e instanceof ProviderError) || e.status !== 400 || !NO_TOOLS.test(e.message)) throw e;
+      if (!(e instanceof ProviderError)) throw e;
+      // a seed is a nicety: an API that refuses one answers without it, and is not sent one again
+      if (seed !== undefined && (e.status === 400 || e.status === 422) && NO_SEED.test(e.message)) {
+        this.noSeed = true;
+        const r = await this.chat(request);
+        const notice = `${this.name} does not take a seed (${e.message.slice(0, 120)}): it answered without one`;
+        return { ...r, notice: r.notice ? `${r.notice} · ${notice}` : notice };
+      }
+      if (!offered || e.status !== 400 || !NO_TOOLS.test(e.message)) throw e;
       this.noTools = true;
-      const r = await this.call(request, undefined);
+      const r = await this.call(request, undefined, seed);
       return { ...r, notice: `${this.name} does not take tools (${e.message.slice(0, 120)}): it answered without them` };
     }
   }
 
-  private async call({ messages, temperature, maxTokens, signal, onDelta }: ChatRequest, tools: ChatRequest["tools"]): Promise<ChatResponse> {
+  private async call({ messages, temperature, maxTokens, signal, onDelta }: ChatRequest, tools: ChatRequest["tools"], seed: number | undefined): Promise<ChatResponse> {
     const apiKey = this.config.apiKeyEnv ? secret(this.config.apiKeyEnv) : undefined;
     const headers = this.auth ? await this.auth() : apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
     let text = "";
@@ -137,6 +150,7 @@ export class OpenAIProvider implements Provider {
         stream_options: { include_usage: true },
         ...(temperature !== undefined && { temperature }),
         ...(maxTokens !== undefined && { max_tokens: maxTokens }),
+        ...(seed !== undefined && { seed }),
         ...(tools && { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }),
       },
       signal,
@@ -173,7 +187,7 @@ export class OpenAIProvider implements Provider {
     if (written && !this.wroteCalls) notices.push(`${this.name}: the model wrote its tool calls as text; Kli runs them as calls`);
     if (written) this.wroteCalls = true;
     const notice = notices.filter(Boolean).join(" · ");
-    return { text: written ? written.text : text, ...counts, ...(written ? { toolCalls: written.calls } : toolCalls.length && { toolCalls }), ...(notice && { notice }) };
+    return { text: written ? written.text : text, ...counts, ...(written ? { toolCalls: written.calls } : toolCalls.length && { toolCalls }), ...(notice && { notice }), ...(seed !== undefined && { seed }) };
   }
 
   /**

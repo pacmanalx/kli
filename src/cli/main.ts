@@ -43,7 +43,7 @@ import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
-import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine } from "./runbook-view.ts";
+import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine, used } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -436,7 +436,7 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  request      ${e.provider} · ${e.model} · ${e.messages} messages`;
     case "response": {
       const tokens = e.inputTokens !== undefined ? ` · ${e.inputTokens}→${e.outputTokens} tokens` : "";
-      return `${time}  response     ${e.provider} · ${secs(e.ms)}${tokens}  ${short(e.content)}`;
+      return `${time}  response     ${e.provider} · ${secs(e.ms)}${tokens}${e.seed !== undefined ? ` · seed ${e.seed}` : ""}  ${short(e.content)}`;
     }
     case "failure":
       return `${time}  failure      ${e.provider}${e.model ? ` · ${e.model}` : ""} · ${secs(e.ms)} · ${e.error}${e.afterText ? " (after the answer started)" : ""}`;
@@ -459,7 +459,7 @@ function describeEvent(e: StoredEvent): string {
     case "runbook":
       return e.phase === "start"
         ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.given ? " (--seed)" : ""}`
-        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws ? ` · ${e.draws} draw${e.draws === 1 ? "" : "s"} from seed ${e.seed}` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
+        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws || e.seeded ? ` · ${used(e.draws ?? 0, e.seeded ?? 0)} from seed ${e.seed}` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
     case "seed":
       return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: kli run --seed gave the run's seed" : ""}`;
     case "decide": {
@@ -474,6 +474,7 @@ function describeEvent(e: StoredEvent): string {
         ...(e.retried ? ["asked again"] : []),
         ...(e.default ? ["?? value"] : []),
         ...(e.fallbackOf ? [`fallback of ${e.fallbackOf}`] : []),
+        ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),
       ];
       return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${flags.map((f) => ` · ${f}`).join("")}  ${short(e.content)}`;

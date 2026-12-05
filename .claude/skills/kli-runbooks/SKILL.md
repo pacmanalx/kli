@@ -184,8 +184,16 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     Web Crypto. Mudar a mensagem ou o jeito de tirar o número quebra o `--seed` das rodadas antigas;
   - o `pick` de uma lista vazia para na linha; o `check` dá ao `pick` o tipo do item (um `struct` também) e ao
     `shuffle` o da lista, e um marcador dentro deles é pedido como lista.
+- **A semente de cada pedido** (fatia 5, parte 2; Kli 0.14.0): com `env.temperature` acima de 0, cada pedido de uma
+  pergunta (o primeiro, o da folga para pensar, a nova tentativa) leva uma `seed`: os primeiros 31 bits de
+  `HMAC-SHA-256(semente, "seed:<runbook>:<linha>:<coluna>:<k>:<i>")` (`Chance.seeds`, `decideSeeded`). Com temperatura
+  0 nenhuma vai: a resposta não depende dela, e uma API a menos recebe um campo que pode recusar. 31 bits cabem em toda
+  API. A resposta diz se a semente foi (`ChatResponse.seed`): o `decide` guarda as `seeds`, e só elas contam em
+  `seeded`. As tarefas e a stack num marcador não levam semente. No Ollama, com o qwen2.5:7b a 1,2, a mesma semente
+  repetiu a resposta em 8 de 8 pares, e sem ela em 0 de 8 (05/12/2026).
 - **`env.seed` e `--seed`** (`seedOf`): hex até 64 dígitos, com zeros à esquerda, iguais no `kli run --seed`, no
-  `/runbook … --seed` e no `env.seed`. O `env.seed` só vale antes do primeiro sorteio (depois, o runbook para na linha);
+  `/runbook … --seed` e no `env.seed`. O `env.seed` só vale antes do primeiro uso da semente, um sorteio ou uma
+  pergunta com temperatura (`Chance.used`; depois, o runbook para na linha);
   com o `--seed`, a semente dada fica (`Chance.given`), e o `env.seed` vai para o rastro como deixado de lado. O `check`
   confere uma semente escrita no texto.
 - **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
@@ -210,10 +218,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 
 - **`runbook`** no começo (nome, arquivo, argumentos e a semente mestra, 64 hex, **desde a primeira fatia**, para o
   replay valer sempre; `given` quando veio do `--seed`) e no fim (ok, interrompido ou o erro com a linha; a semente de
-  que os sorteios vieram e quantos foram, `draws`; o `return` no `content`).
+  que os sorteios e as respostas com semente vieram, e quantos foram, `draws` e `seeded`; o `return` no `content`).
 - **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` a manteve. Os sorteios
-  em si não vão para o rastro: a semente basta para refazê-los. O fim do `kli run` e do `/runbook` mostra a semente
-  inteira quando houve sorteio (`seedLine`), para o `--seed`.
+  em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
+  `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve
+  sorteio ou resposta com semente (`seedLine`), para o `--seed`.
 - **`decide`** por marcador: a linha (marca `line`), o tipo, quem respondeu, o tempo, o valor (um texto não: vai o
   tamanho, e o texto está no `response`), `retried`, `default` (o `??`), o motivo, e no `content` a **mensagem exata**
   que o modelo recebeu, com os valores. Sem ela, não se audita nem se repete uma decisão.
@@ -242,8 +251,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
-Kli 0.8.0). Da quinta (incerteza e sorte), a parte 1 está feita: os sorteios, o `env.seed` e o `--seed` (Kli 0.13.0).
-Faltam dela a `seed` de cada pedido a um modelo (a segunda camada), as amostras e o `p()`, e as fontes de entropia.
+Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 e 2 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
+0.13.0), e a semente de cada pedido a um modelo (Kli 0.14.0). Faltam dela as amostras e o `p()`, e as fontes de
+entropia.
 Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
