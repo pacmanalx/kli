@@ -101,6 +101,10 @@ test("the editor's grammar: the parser in the repository is the one the grammar 
   const t = 'if (?forte("a $x") ?? b) !("faça");';
   parser.parse(t).iterate({ enter: (n) => void (["QuestionSign", "TaskSign", "Coalesce", "VarRef", "Keyword"].includes(n.name) && names.push(`${n.name}:${t.slice(n.from, n.to)}`)) });
   expect(names).toEqual(["Keyword:if", "QuestionSign:?forte", "VarRef:$x", "Coalesce:??", "TaskSign:!"]);
+  const worlds = 'superpose ("a") { case "b": break; } collapse ?("c") from l orders 2;';
+  const words: string[] = [];
+  parser.parse(worlds).iterate({ enter: (n) => void (["Keyword", "MarkerWord"].includes(n.name) && words.push(`${n.name}:${worlds.slice(n.from, n.to)}`)) });
+  expect(words).toEqual(["Keyword:superpose", "Keyword:case", "Keyword:break", "Keyword:collapse", "MarkerWord:from", "MarkerWord:orders"]);
 });
 
 // ---------- the page's server ----------

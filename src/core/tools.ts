@@ -215,6 +215,15 @@ export class Workspace {
     }
   }
 
+  /**
+   * Asks, as an edit in the folder is asked, to bring what was changed elsewhere (a superpose's world, in its copy)
+   * into the folder: undefined when it may, else why not. Plan mode changes nothing.
+   */
+  async permitEdits(title: string, diff?: DiffLine[]): Promise<ToolResult | undefined> {
+    if (this.mode === "plan") return { ok: false, denied: true, output: `Not allowed: ${title} changes the folder, and plan mode only reads.`, summary: "plan mode: read only" };
+    return this.allowed({ tool: "Apply", title, ...(diff && { diff }), scope: { kind: "edits" } });
+  }
+
   /** `onOutput` gets a command's output as it comes. */
   async run(call: ToolCall, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
     const i = call.input;

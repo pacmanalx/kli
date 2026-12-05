@@ -19,7 +19,8 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Onde uma skill do `#include` mora, o corpo, a seção | `src/core/runbook/skills.ts` |
 | Executar: escopos, laços, `env`, as funções do Kli, as tarefas, a stack num marcador, o rastro | `src/core/runbook/run.ts` |
 | A semente mestra e os sorteios (`random`, `pick`, `shuffle`, a ordem do `from`) | `src/core/runbook/chance.ts` (`Chance`, `numbers`, `seedOf`) |
-| A incerteza: a distribuição dos `logprobs`, as parcelas de uma lista, a entropia | `src/core/runbook/uncertainty.ts` (`spreadOf`, `shares`, `entropy`, `minEntropy`); as respostas de cada pergunta em `answersOf` (`ask.ts`) |
+| A incerteza: a distribuição dos `logprobs`, as parcelas de uma lista, a entropia, o χ² | `src/core/runbook/uncertainty.ts` (`spreadOf`, `shares`, `entropy`, `minEntropy`, `chiSquare`); as respostas de cada pergunta em `answersOf` (`ask.ts`) |
+| As ordens, a medição conjunta e os mundos do `superpose` | `run.ts` (`inOrders`, `joint`, `superpose`, `applyWorld`, `worldReport`); as combinações e o que muda a pasta no `check.ts` (`combinations`, `JOINT_MAX`, `touches`, `Checked.copies`); as cópias são as das stacks (`src/core/copies.ts`) |
 | O farol do NIST: buscar, esperar e conferir um pulso; as horas de um pulso | `src/core/entropy.ts` (`nistPulse`, `pulseSeed`, `zonedTime`, `givenTime`); o farol falso dos testes em `test/fixtures/fake-beacon.ts`, com dois pulsos de verdade |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
@@ -73,8 +74,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   três numa linha, um `$` fora de um texto, e `corrija tudo;` no `check`), e um erro de digitação nunca vira
   inferência. Por isso não há confirmação na primeira vez. O `--dry` lista as linhas livres como o marcador que são e
   diz quais são.
-- **O que vem depois** (`superpose`, `collapse`, `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER`
-  no `parser.ts`), e não como erro de sintaxe.
+- **O que vem depois** (o `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER` no `parser.ts`), e
+  não como erro de sintaxe.
+- **`?("…") … orders N`** (depois do `from`, antes do `??`), **`(a, b) = ?("…");`** e **`superpose (…) { case "x": … }
+  collapse ?("…");`** (fatia 5, parte 5; Kli 0.17.0): a sintaxe é a do desenho, com o `orders N` escolhido para as
+  várias ordens. O `superpose` só dentro de uma função; o `collapse` fora dele é erro com a dica.
 
 ## 3. O marcador `?("…")`
 
@@ -212,7 +216,33 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   a que os `logprobs` medem). O tipo de cada resposta vem da lista (`list<bool> r = sample(…)`); fora de uma lista com
   tipo, texto. O primeiro argumento tem de ser um marcador (um texto num argumento é texto). O `--dry` diz `20
   samples`. Cada amostra é uma decisão na tela e no rastro (`sample: [i, n]`), e as medidas da linha as somam.
-- **`env.seed` e `--seed`** (`seedOf`): hex até 64 dígitos, com zeros à esquerda, iguais no `kli run --seed`, no
+- **`orders N`** (fatia 5, parte 5; Kli 0.17.0): a pergunta vai em `N` ordens das opções de um `switch`, de um `from`
+  ou das combinações de uma medição conjunta (um sim ou não não tem ordem: o `check` recusa, e mais ordens que opções
+  também). A ordem `j` é a primeira girada `floor(j·n/N)` lugares, um quadrado latino quando `N = n`; a primeira é a
+  do `from` embaralhada pela semente ou a dos `case`. Cada ordem é um pedido e um `decide` (`order`, `position`). O
+  valor é o que mais ordens deram, e o empate é sorteado por `Chance.tie`, num lugar próprio (`tie:`), para não mexer
+  nos sorteios do lugar. O `p()` é a parcela das ordens (`{probs: shares, mass: respondidas/N}`), e os `logprobs` não
+  vão.
+- **A medição conjunta** (`joint`): as variáveis declaradas antes, com tipo; as combinações vêm dos tipos (`bool`,
+  `int(a..b)`, até `JOINT_MAX` = 50) ou de um `from` de listas, cada valor ajustado ao tipo da variável. É um token
+  `choice` com `joint`: uma combinação por linha (`tipo: bug; urgente: yes`), embaralhadas pela semente, o leitor do
+  `from`, e o rótulo é o valor no rastro. O `??` é uma combinação. Sem `orders`, não há distribuição
+  (`JOINT_UNSPREAD`: as linhas começam iguais); com elas, cada variável recebe a parcela marginal.
+- **O `superpose`:** cada caso roda como um mundo, do mesmo retrato das variáveis (`structuredClone`) e do mesmo
+  `env`. Um rótulo por caso, sem `default` e sem seguir adiante; o `break` termina o mundo; o `return` e a troca de
+  `env.root`, `env.mode` e `env.seed` ficam fora dos mundos (o `check` diz). A pergunta do `superpose` não é feita:
+  é o `<var name="decision">` do juiz, e por isso não leva modelo, `think`, `from`, `orders`, `??` nem `ex(…)`.
+  - **O juiz (`collapse`)** é um token de opção entre os mundos que terminaram, com um `<var name="world x">` por
+    mundo (`worldReport`: o que as tarefas disseram e o que ele imprimiu, até `WORLD_SAID` = 4 mil; as variáveis que
+    mudou, com os valores; os arquivos e o diff, até `WORLD_DIFF` = 20 mil). Aceita `orders`, até o número de mundos.
+    Com um mundo só de pé, não há pergunta (`by: "alone"`); com nenhum, o runbook para. Ficam as variáveis do
+    escolhido.
+  - **Um mundo que pode mudar a pasta** (`touches`, sintático: uma tarefa, `write`, `append`, `bash`, `check`, `run`,
+    as funções que os chamam e os runbooks incluídos que os têm) trabalha numa `Copy` da pasta, em
+    `<rastro>.copies` (`claimCopies`, `removeLeftovers`), com um `Workspace` em `acceptEdits` ali (ou `plan` se a
+    pessoa está em `plan`), com o `ask` e o `alone` de quem roda. Só o escolhido chega à pasta, pelo
+    `Workspace.permitEdits` (o escopo das edições, com o diff; recusado em `plan` e no `kli run` sem `acceptEdits`, e
+    aí o runbook para dizendo onde está o `.patch`). As cópias e o `.snapshots` somem; os `.patch` ficam. hex até 64 dígitos, com zeros à esquerda, iguais no `kli run --seed`, no
   `/runbook … --seed` e no `env.seed`. O `env.seed` só vale antes do primeiro uso da semente, um sorteio ou uma
   pergunta com temperatura (`Chance.used`; depois, o runbook para na linha);
   com o `--seed`, a semente dada fica (`Chance.given`), e o `env.seed` vai para o rastro como deixado de lado. O `check`
@@ -268,6 +298,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
   `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve
   sorteio ou resposta com semente (`seedLine`), para o `--seed`.
+- **`orders`** por pergunta em várias ordens (as respostas, os lugares, o valor, a parcela, `tie` e `default`), depois
+  dos `decide` de cada ordem; a tela diz `the 4 orders agreed` ou `3 of 4 orders · the place decided some`.
+- **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
+  apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
   as respostas) quando o runbook lê a distribuição, ou `unread` com o motivo; `temperature` acima de 0; `sample` numa
   amostra. A linha da tela mostra `p 0.52` e `sample 3/30`.
@@ -301,8 +335,9 @@ stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `fr
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
 Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 a 4 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
 0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), o `p()`, a entropia e as amostras (Kli 0.15.0), e o
-pulso do NIST e o pré-registro (Kli 0.16.0). Faltam dela a medição conjunta e o `superpose`/`collapse` (sintaxe em
-aberto) e a fonte física (`rfentropy`), que vem com as fontes na configuração (`"entropy": { … }`).
+pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição conjunta, o `superpose`/`collapse` e o
+`chi2()` (Kli 0.17.0). Falta dela a fonte física (`rfentropy`), que vem com as fontes na configuração
+(`"entropy": { … }`).
 Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 

@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { KLI_DIR } from "../config.ts";
-import { repoOf, runIn } from "../copies.ts";
+import { claimCopies, Copy, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type Repo } from "../copies.ts";
+import { patchDiff } from "../diff.ts";
 import { Fence } from "../fence.ts";
 import { cascade, coverRunbookMessage, explainFailure, fallbackOf, rescueTrace, type Failure } from "../fallback.ts";
 import { nistPulse, pulseSeed, shownTime, ZONED_FORMAT, zonedTime, type Pulse } from "../entropy.ts";
@@ -17,9 +18,9 @@ import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { below, Chance, newSeed, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
-import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
+import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
-import { entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
+import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { findSkill, skillFolders } from "./skills.ts";
 import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
@@ -68,8 +69,16 @@ export type RunbookEvent = (
       p?: number;
       /** One of sample()'s answers: which, of how many. */
       sample?: [number, number];
+      /** Asked in several orders: which order, of how many. */
+      order?: [number, number];
       error?: string;
     }
+  /** A question asked in several orders, after them: each order's answer, the one kept and its share; a tie was drawn. */
+  | { type: "orders"; line: number; question: string; orders: number; answers: (string | null)[]; value?: string; share: number; tie?: boolean; default?: boolean }
+  /** A world of a superpose starts and ends: its case, and what it changed (variables, files), or why it failed. */
+  | { type: "world"; phase: "start" | "end"; line: number; label: string; ms?: number; vars?: string[]; changed?: string[]; error?: string }
+  /** A superpose collapsed into one of its worlds: by collapse's question, or the only one that ended; the files it brought. */
+  | { type: "collapse"; line: number; chosen: string; alone?: boolean; applied?: string[] }
   /** A task starts (before its tools show) and ends. */
   | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; fallbackOf?: string; ms?: number; steps?: number; changed?: string[]; error?: string }
   /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
@@ -163,6 +172,32 @@ export function listRunbooks(root: string, home = join(KLI_DIR, "runbooks")): { 
 
 type Completion = undefined | { kind: "break" } | { kind: "continue" } | { kind: "return"; value: Value };
 
+/** What a question is asked with, besides its marker: a joint measurement's combinations, a collapse's worlds, a sample's place. */
+interface AskWith {
+  temperature?: number;
+  sample?: [number, number];
+  joint?: { names: string[]; items: Value[][]; labels: string[] };
+  judge?: { labels: string[]; vars: [string, string][] };
+}
+
+/** A question as it is asked, once or in several orders: the same text, values, model and settings each time. */
+interface Asking {
+  e: Ask;
+  line: number;
+  question: string;
+  vars: [string, string][];
+  examples: [string, string][];
+  model: string;
+  skills?: string;
+  temperature: number;
+  /** It asks for the logprobs, to read the distribution behind the answer. */
+  spreads: boolean;
+  sample?: [number, number];
+}
+
+/** Why a joint measurement's answer has no distribution in its first word. */
+const JOINT_UNSPREAD = "it is a joint measurement: its options all begin alike, so the first word says nothing; asked in several orders (orders 4), p() is the share of the orders";
+
 interface Slot {
   value: Value;
   type?: TypeRef;
@@ -179,6 +214,42 @@ class Frame {
   define(name: string, slot: Slot): void {
     this.vars.set(name, slot);
   }
+  /** Every variable seen from here, the nearest of each name: what a superpose's worlds start from and leave. */
+  all(): [string, Slot][] {
+    const out = new Map<string, Slot>();
+    for (let f: Frame | undefined = this; f; f = f.parent) for (const [n, slot] of f.vars) if (!out.has(n)) out.set(n, slot);
+    return [...out];
+  }
+}
+
+/** A world of a superpose: its case, how it ended, and what it left (variables, env, the files in its copy). */
+interface World {
+  label: string;
+  ok: boolean;
+  error?: string;
+  ms: number;
+  values: Value[];
+  spreads: (Spread | Unread | undefined)[];
+  env: Env;
+  /** The variables it changed, with their values then. */
+  vars: [string, Value][];
+  /** What its tasks said and what it printed, in order, for the question that chooses. */
+  said: string[];
+  copy?: Copy;
+  changes?: Changes;
+}
+
+/** How much of a world the question that chooses reads: a task's last message, a variable, the diff. */
+const WORLD_SAID = 4000;
+const WORLD_DIFF = 20_000;
+
+/** A world as the question after collapse reads it, in its <var> block: what its tasks said and printed, the variables and the files it changed. */
+function worldReport(w: World): string {
+  const parts = [...w.said];
+  if (w.vars.length) parts.push(`The variables it changed:\n${w.vars.map(([n, v]) => `${n} = ${cutMiddle(typeof v === "string" ? JSON.stringify(v) : asText(v), WORLD_SAID)}`).join("\n")}`);
+  const c = w.changes;
+  if (c?.files.length) parts.push(`The files it changed:\n${c.files.map((f) => `${f.path} (${f.binary ? "binary" : `+${f.added} −${f.removed}`})`).join("\n")}\n${cutMiddle(c.patch, WORLD_DIFF)}`);
+  return parts.join("\n\n") || "It changed nothing.";
 }
 
 /** How much a mode lets through: env.mode only ever takes the stricter one (a runbook never loosens). */
@@ -281,8 +352,12 @@ export class RunbookRunner {
   private readonly functions = new Map<string, Func>();
   /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): their short answers get room from the start, and `think` gives them only that. */
   private reasoners = new Set<string>();
+  /** The world of a superpose running now: what its tasks say and it prints goes to the question that chooses. */
+  private world?: World;
+  /** How many superposes this run has split: each one's copies have a folder of their own. */
+  private superposed = 0;
   /** The last question answered and the distribution behind its answer: what a variable it goes into keeps for p(). */
-  private answered?: { from: Ask; spread: Spread | Unread };
+  private answered?: { from: Ask; spread: Spread | Unread; answers?: (Value | undefined)[] };
   private depth = 0;
   private ticks = { n: 0 };
   private line = 0;
@@ -606,12 +681,175 @@ export class RunbookRunner {
           }
         return;
       }
+      case "joint":
+        await this.joint(s, frame);
+        return;
+      case "superpose":
+        await this.superpose(s, frame);
+        return;
       case "break":
       case "continue":
         return { kind: s.kind };
       case "return":
         return { kind: "return", value: s.value ? await this.eval(s.value, frame) : null };
     }
+  }
+
+  /**
+   * (a, b) = ?("…"): one answer among the combinations gives each variable its value, so they never contradict each
+   * other. The combinations come from the list after from (one list of values each, fitted to the variables' types),
+   * or from the types: yes and no, an int(a..b)'s numbers.
+   */
+  private async joint(s: Extract<Stmt, { kind: "joint" }>, frame: Frame): Promise<void> {
+    const e = s.value;
+    const names = s.targets.map((t) => t.name);
+    const slots = s.targets.map((t) => frame.find(t.name) ?? this.fail(`${t.name} is not declared`, t.span));
+    let items: Value[][];
+    if (e.from) {
+      const list = await this.eval(e.from, frame);
+      if (!Array.isArray(list) || !list.length) return this.fail(`from takes the combinations, a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list)}`, e.from.span);
+      items = list.map((c, i) => {
+        if (!Array.isArray(c) || c.length !== names.length) return this.fail(`from's combination ${i + 1}, ${show(c)}, is not a list of ${names.length} values, one for each of ${names.join(", ")}`, e.from!.span);
+        return c.map((v, k) => (slots[k]!.type ? this.fit(v, slots[k]!.type!, e.from!.span) : v));
+      });
+    } else items = combinations(slots.map((sl) => sl.type!)) ?? this.fail(`(${names.join(", ")}) has no combinations of its own: give them with from`, e.span);
+    const value = await this.ask(e, frame, { joint: { names, items, labels: items.map((c) => combinationLabel(names, c)) } });
+    // the ?? value, too, is a combination
+    if (!Array.isArray(value) || value.length !== names.length) return this.fail(`a joint measurement's ?? value is a list of ${names.length} values, one for each of ${names.join(", ")}, and this is ${show(value)}`, e.orElse?.span ?? e.span);
+    // in several orders, each variable's distribution is the share of the orders that gave each of its values
+    const orders = this.answered?.from === e ? this.answered.answers : undefined;
+    for (const [i, t] of s.targets.entries()) {
+      await this.store({ kind: "name", name: t.name, span: t.span }, value[i]!, frame);
+      const given = orders?.filter((c): c is Value[] => Array.isArray(c)).map((c) => c[i]!);
+      slots[i]!.spread = given?.length ? { probs: shares(given), mass: given.length / orders!.length } : { why: JOINT_UNSPREAD };
+    }
+  }
+
+  /**
+   * superpose (?("…")) { case "a": … } collapse ?("…");: every case runs, one after the other, each a world that starts
+   * from the variables as they were (and env); a world that may change the folder works in a copy of it, as a stack's
+   * nodes that write do. Then the question after collapse sees what each world that ended did, with the decision
+   * superposed, and chooses one: its variables stay, and what it changed in its copy comes to the folder, asked as an
+   * edit is (kli run lets it through with acceptEdits). Every copy goes away; the diffs stay next to the trace.
+   */
+  private async superpose(s: Extract<Stmt, { kind: "superpose" }>, frame: Frame): Promise<void> {
+    if (this.world) this.fail("a superpose inside a world: the worlds do not split again", s.span);
+    const line = s.span.line;
+    const decision = await this.cite(s.subject.parts, frame);
+    const slots = frame.all();
+    const start: Pick<World, "values" | "spreads" | "env"> = { values: structuredClone(slots.map(([, sl]) => sl.value)), spreads: slots.map(([, sl]) => sl.spread), env: { ...this.env } };
+    const back = (w: Pick<World, "values" | "spreads" | "env">) => {
+      const values = structuredClone(w.values);
+      slots.forEach(([, sl], i) => {
+        sl.value = values[i]!;
+        if (w.spreads[i]) sl.spread = w.spreads[i];
+        else delete sl.spread;
+      });
+      this.env = { ...w.env };
+    };
+    const home = this.ws;
+    const n = ++this.superposed;
+    let store: { dir: string; snapshots: Snapshots; repo?: Repo } | undefined;
+    const worlds: World[] = [];
+    try {
+      for (const [i, c] of s.cases.entries()) {
+        back(start);
+        const label = String(c.labels[0]);
+        const w: World = { label, ok: true, ms: 0, ...start, vars: [], said: [] };
+        worlds.push(w);
+        this.o.onEvent?.({ type: "world", phase: "start", line, label });
+        if (this.checked.copies.has(s)) {
+          try {
+            store ??= await this.copiesStore();
+            w.copy = await Copy.make(home.root, join(store.dir, `${this.name}-L${line}-${n}-${i + 1}`), store.snapshots, store.repo);
+          } catch (err) {
+            return this.fail(`superpose: ${(err as Error).message}`, s.span);
+          }
+          // the copy is the world's own: its edits ask no one, and what comes to the folder is asked when it collapses
+          const ws = new Workspace(w.copy.root);
+          ws.mode = home.mode === "plan" ? "plan" : "acceptEdits";
+          ws.ask = home.ask;
+          ws.alone = home.alone;
+          this.ws = ws;
+        }
+        const started = performance.now();
+        this.world = w;
+        try {
+          const inner = new Frame(frame);
+          // break ends the world
+          for (const x of c.body) if (await this.exec(x, inner)) break;
+        } catch (err) {
+          if (this.o.signal?.aborted || !(err instanceof Error)) throw err;
+          w.ok = false;
+          w.error = err instanceof RunbookError && err.at ? `line ${err.at.line}: ${err.message}` : err.message;
+        } finally {
+          this.world = undefined;
+          if (this.ws !== home) await this.ws.close();
+          this.ws = home;
+        }
+        w.ms = Math.round(performance.now() - started);
+        w.values = structuredClone(slots.map(([, sl]) => sl.value));
+        w.spreads = slots.map(([, sl]) => sl.spread);
+        w.env = { ...this.env };
+        w.vars = slots.flatMap(([name, sl], k) => (equal(start.values[k]!, sl.value) ? [] : [[name, sl.value] as [string, Value]]));
+        if (w.copy) {
+          w.changes = await w.copy.changes();
+          if (w.changes.files.length) w.changes.patchFile = w.copy.savePatch(w.changes);
+        }
+        const files = w.changes?.files.map((f) => f.path) ?? [];
+        this.sink(c.span.line).record({ type: "world", case: label, ok: w.ok, ms: w.ms, ...(w.vars.length && { vars: w.vars.map(([v]) => v) }), ...(files.length && { changed: files, added: w.changes!.added, removed: w.changes!.removed }), ...(w.changes?.patchFile && { patch: w.changes.patchFile }), ...(w.error && { error: w.error }) });
+        this.o.onEvent?.({ type: "world", phase: "end", line, label, ms: w.ms, ...(w.vars.length && { vars: w.vars.map(([v]) => v) }), ...(files.length && { changed: files }), ...(w.error && { error: w.error }) });
+      }
+      back(start);
+      this.line = line;
+      const ended = worlds.filter((w) => w.ok);
+      if (!ended.length) return this.fail(`every world of the superpose failed: ${worlds.map((w) => `${w.label} (${w.error})`).join("; ")}`, s.span);
+      let chosen = ended[0]!;
+      if (ended.length > 1) {
+        const vars: [string, string][] = [...decision.vars, ["decision", decision.text], ...ended.map((w): [string, string] => [`world ${w.label}`, worldReport(w)])];
+        const label = await this.ask(s.judge, frame, { judge: { labels: ended.map((w) => w.label), vars } });
+        chosen = ended.find((w) => typeof label === "string" && w.label.toLowerCase() === label.toLowerCase()) ?? this.fail(`collapse chose ${show(label)}, which is not one of the worlds that ended (${ended.map((w) => w.label).join(", ")})`, s.judge.span);
+      }
+      const applied = chosen.changes?.files.length ? await this.applyWorld(chosen, s.span) : [];
+      back(chosen);
+      this.sink(line).record({ type: "collapse", worlds: ended.map((w) => w.label), chosen: chosen.label, by: ended.length > 1 ? "judge" : "alone", ...(applied.length && { applied }) });
+      this.o.onEvent?.({ type: "collapse", line, chosen: chosen.label, ...(ended.length === 1 && { alone: true }), ...(applied.length && { applied }) });
+    } finally {
+      this.world = undefined;
+      this.ws = home;
+      await Promise.all(worlds.map((w) => w.copy?.remove()));
+      await store?.snapshots.remove();
+    }
+  }
+
+  /** Where a superpose's copies go: next to the trace, as a stack's (the diffs stay there); what a Kli that died left goes first. */
+  private async copiesStore(): Promise<{ dir: string; snapshots: Snapshots; repo?: Repo }> {
+    const dir = this.o.trace.file.replace(/\.jsonl$/, "") + ".copies";
+    await removeLeftovers(dirname(dir), dir).catch(() => {});
+    claimCopies(dir);
+    const repo = await repoOf(this.ws.root);
+    const snapshots = await Snapshots.open(join(dir, `.snapshots-${this.name}-${this.superposed}`), repo);
+    return { dir, snapshots, ...(repo && { repo }) };
+  }
+
+  /**
+   * What the chosen world changed in its copy comes to the folder: asked as an edit is, with its diff (kli run, with
+   * no one to ask, lets it through with acceptEdits). If the person changed one of those files meanwhile, nothing comes.
+   */
+  private async applyWorld(w: World, at: Span): Promise<string[]> {
+    const c = w.changes!;
+    const files = c.files.map((f) => f.path);
+    const title = `Apply the world ${w.label} of line ${at.line}: ${files.length} file${files.length === 1 ? "" : "s"} (+${c.added} −${c.removed})`;
+    const started = performance.now();
+    const stop = await this.ws.permitEdits(title, patchDiff(c.patch));
+    if (stop) return this.fail(`collapse chose ${w.label}, and what it changed did not come to the folder: ${stop.output} Its diff is in ${c.patchFile}`, at);
+    try {
+      await w.copy!.apply(c);
+    } catch (e) {
+      return this.fail(`collapse chose ${w.label}: ${(e as Error).message}; its diff is in ${c.patchFile}`, at);
+    }
+    this.tool("Apply", `Apply(${w.label})`, { ok: true, output: "", summary: `${files.length} file${files.length === 1 ? "" : "s"}: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} (+${c.added} −${c.removed})` }, Math.round(performance.now() - started), at);
+    return files;
   }
 
   private async assign(s: Extract<Stmt, { kind: "assign" }>, frame: Frame): Promise<void> {
@@ -985,54 +1223,54 @@ export class RunbookRunner {
   /**
    * A question to a model, as a marker or one of sample()'s (`sample`, at its temperature). When the runbook reads the
    * distribution behind an answer (p() of a variable), a question of yes or no or of a from list asks for the
-   * logprobs of its first word, and the variable the answer goes into keeps it.
+   * logprobs of its first word, and the variable the answer goes into keeps it. With `orders n`, it is asked once in
+   * each of n orders of its options (inOrders). A joint measurement gives its combinations in `o.joint`, and a
+   * collapse the worlds that ended in `o.judge`.
    */
-  private async ask(e: Ask, frame: Frame, o: { temperature?: number; sample?: [number, number] } = {}): Promise<Value> {
+  private async ask(e: Ask, frame: Frame, o: AskWith = {}): Promise<Value> {
     let token = this.checked.tokens.get(e)!;
     const line = e.span.line;
     this.line = line;
-    const { text: question, vars } = await this.cite(e.parts, frame);
+    const cited = await this.cite(e.parts, frame);
+    const question = cited.text;
+    // a collapse's question also sees the decision superposed and what each world did
+    const vars = [...cited.vars, ...(o.judge?.vars.filter(([n]) => !cited.vars.some(([m]) => m === n)) ?? [])];
     // from list: the options are its items, in an order drawn from the run's seed (the order of a list sways a
-    // choice with no right answer: the lab saw a model choose by position)
+    // choice with no right answer: the lab saw a model choose by position); a joint measurement's combinations too
     let items: Value[] = [];
-    if (e.from) {
+    if (o.joint) {
+      const order = shuffled(o.joint.items.map((_, i) => i), this.chance.draw(this.name, e.span));
+      items = order.map((i) => o.joint!.items[i]!);
+      token = { kind: "choice", options: order.map((i) => o.joint!.labels[i]!), joint: o.joint.names };
+    } else if (e.from) {
       const list = await this.eval(e.from, frame);
       if (!Array.isArray(list) || !list.length) return this.fail(`from takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list)}`, e.from.span);
       items = shuffled(list as Value[], this.chance.draw(this.name, e.span));
       token = { kind: "choice", options: items.map(show) };
-    }
+    } else if (o.judge) token = { kind: "option", labels: o.judge.labels };
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
-    const cited = vars[0]?.[0];
-    const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited, x.input), x.answer]);
+    const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited.vars[0]?.[0], x.input), x.answer]);
     const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
     const skills = this.skillsFor(token);
-    // reasoning asked for: a few lines before the answer, or, for a model that reasons by itself, only room for it. A
-    // short answer (yes or no, an option, a number) from a model seen reasoning in this run gets the room from the
-    // start, think or not: in the cut of 32 it spends them thinking, says nothing and is asked again (gpt-oss-20b on
-    // llama.cpp, 03/12/2026: 10 of 11 decisions paid two requests, about 3.5 s each)
-    const cut = token.kind !== "text" && token.kind !== "json";
-    const think = this.reasoners.has(model) && (e.think || cut) ? "own" : e.think ? "cot" : undefined;
-    const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
     const temperature = o.temperature ?? this.env.temperature ?? 0;
     const shapeless = unspread(token);
-    // a switch's answer goes into no variable: no p() reads it
-    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option";
-    const d = model.startsWith(STACK)
-      ? await this.askStack(model.slice(STACK.length), request, line)
-      : await this.decideSeeded(request, model, e.span, temperature, spreads);
-    if (d.thought || d.thinkingTokens > 0) this.reasoners.add(model);
-    this.totals.inferences++;
-    if (d.fallbackOf) this.totals.fallbacks++;
-    this.totals.inputTokens += d.inputTokens;
-    this.totals.outputTokens += d.outputTokens;
-    this.totals.costUsd += d.costUsd;
+    const joint = token.kind === "choice" && !!token.joint;
+    // collapse's question in several orders: no more than the worlds that ended
+    const k = o.judge ? Math.min(e.orders ?? 1, o.judge.labels.length) : (e.orders ?? 1);
+    // a switch's answer goes into no variable: no p() reads it; in several orders, the distribution is theirs; a joint
+    // measurement's options all begin alike
+    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint;
+    const a: Asking = { e, line, question, vars, examples, model, ...(skills && { skills }), temperature, spreads, ...(o.sample && { sample: o.sample }) };
+    if (k > 1) return this.inOrders(a, token, items, k, frame);
+    const d = await this.once(a, token);
     let value = d.value;
-    // a choice gives the item itself (a struct, a path), not its text
+    // a choice gives the item itself (a struct, a path, a combination), not its text
     if (token.kind === "choice" && typeof value === "string") value = items[token.options!.indexOf(value)] ?? value;
     const fallback = value === undefined && e.orElse !== undefined;
     if (fallback) value = await this.eval(e.orElse!, frame);
     // the distribution behind the answer; a choice's answers are its items
     let spread: Spread | Unread = shapeless ? { why: shapeless }
+      : joint ? { why: JOINT_UNSPREAD }
       : o.sample ? { why: "it is one of sample()'s answers: p() of the list counts them" }
       : !spreads ? { why: "the runbook did not ask for its distribution" }
       : fallback ? { why: "the answer was the ?? value, not the model's" }
@@ -1044,14 +1282,50 @@ export class RunbookRunner {
     }
     this.answered = { from: e, spread };
     const p = "probs" in spread && value !== undefined ? (spread.probs[keyOf(value)] ?? 0) : undefined;
+    this.decided(a, token, d, value, { ...(fallback && { fallback }), ...(p !== undefined && "probs" in spread && { p, spread }), ...(spreads && "why" in spread && { unread: spread.why }) });
+    if (value === undefined)
+      this.fail(
+        d.error
+          ? `${d.model}: ${d.error}`
+          : `${d.model} did not answer in the format asked (${formatOf(token)}), even when asked again; it said ${JSON.stringify(d.raw.trim().slice(0, 200))}. With ?? and a value after the marker, the runbook goes on with that value.`,
+        e.span,
+      );
+    return value!;
+  }
+
+  /**
+   * One request of a question (and its asking again): to a model, or to a stack. A model seen reasoning by itself in
+   * this run gets room for it from the start on a short answer, think or not: in the cut of 32 it spends them
+   * thinking, says nothing and is asked again (gpt-oss-20b on llama.cpp, 03/12/2026: 10 of 11 decisions paid two
+   * requests, about 3.5 s each).
+   */
+  private async once(a: Asking, token: Token): Promise<Decision> {
+    const cut = token.kind !== "text" && token.kind !== "json";
+    const think = this.reasoners.has(a.model) && (a.e.think || cut) ? "own" : a.e.think ? "cot" : undefined;
+    const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.skills && { skills: a.skills }), ...(think && { think }) };
+    const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads);
+    if (d.thought || d.thinkingTokens > 0) this.reasoners.add(a.model);
+    this.totals.inferences++;
+    if (d.fallbackOf) this.totals.fallbacks++;
+    this.totals.inputTokens += d.inputTokens;
+    this.totals.outputTokens += d.outputTokens;
+    this.totals.costUsd += d.costUsd;
+    return d;
+  }
+
+  /** A decision, where it is kept: the line's measures, the trace (with the exact message the model got) and the screen. */
+  private decided(a: Asking, token: Token, d: Decision, value: Value | undefined, x: { fallback?: boolean; p?: number; spread?: Spread; unread?: string; order?: [number, number]; position?: number } = {}): void {
+    const { line, question } = a;
+    // a joint measurement's answer as the model chose it: tipo: bug; urgente: yes
+    const said = token.kind === "choice" && token.joint && typeof d.value === "string" && value !== undefined && !x.fallback ? d.value : undefined;
     this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
       ms: d.ms,
       inputTokens: d.inputTokens,
       outputTokens: d.outputTokens,
       costUsd: d.costUsd,
-      answer: value === undefined ? "✕" : token.kind === "text" ? "text" : token.kind === "json" ? (Array.isArray(value) ? `${value.length} items` : "1 object") : typeof value === "boolean" ? (value ? "yes" : "no") : show(value as Value),
+      answer: value === undefined ? "✕" : said ?? (token.kind === "text" ? "text" : token.kind === "json" ? (Array.isArray(value) ? `${value.length} items` : "1 object") : typeof value === "boolean" ? (value ? "yes" : "no") : show(value as Value)),
       retried: d.retried,
-      default: fallback,
+      default: x.fallback,
     });
     const why = d.error ?? (d.value === undefined ? `not in the format asked: ${JSON.stringify(d.raw.slice(0, 200))}` : undefined);
     const scalar = typeof value === "boolean" || typeof value === "number" || typeof value === "string";
@@ -1061,19 +1335,21 @@ export class RunbookRunner {
       model: d.model,
       ...(d.fallbackOf && { fallbackOf: d.fallbackOf }),
       ms: d.ms,
-      ...(scalar && token.kind !== "text" && { value: value as boolean | number | string }),
-      ...(token.kind === "choice" && value !== undefined && !scalar && { value: show(value as Value) }),
+      ...(said !== undefined ? { value: said } : scalar && token.kind !== "text" && { value: value as boolean | number | string }),
+      ...(said === undefined && token.kind === "choice" && value !== undefined && !scalar && { value: show(value as Value) }),
       ...(token.kind === "text" && typeof value === "string" && { chars: value.length }),
       ...(token.kind === "json" && value !== undefined && value !== null && { items: Array.isArray(value) ? value.length : 1 }),
       retried: d.retried,
       ...(d.thought && { thought: true }),
       ...(d.think && { think: d.think }),
-      ...(fallback && { default: true }),
-      ...(temperature > 0 && { temperature }),
+      ...(x.fallback && { default: true }),
+      ...(a.temperature > 0 && { temperature: a.temperature }),
       ...(d.seeds && { seeds: d.seeds }),
-      ...(o.sample && { sample: o.sample }),
-      ...(p !== undefined && "probs" in spread && { p: rounded(p), spread: Object.fromEntries(Object.entries(spread.probs).map(([k, x]) => [k, rounded(x)])), mass: rounded(spread.mass) }),
-      ...(spreads && "why" in spread && { unread: spread.why }),
+      ...(a.sample && { sample: a.sample }),
+      ...(x.order && { order: x.order }),
+      ...(x.position !== undefined && { position: x.position }),
+      ...(x.p !== undefined && x.spread && { p: rounded(x.p), spread: Object.fromEntries(Object.entries(x.spread.probs).map(([k, p]) => [k, rounded(p)])), mass: rounded(x.spread.mass) }),
+      ...(x.unread && { unread: x.unread }),
       ...(why && { error: why }),
       content: d.asked,
     });
@@ -1084,24 +1360,72 @@ export class RunbookRunner {
       token,
       model: d.model,
       ...(d.fallbackOf && { fallbackOf: d.fallbackOf }),
-      ...(value !== undefined && { value }),
+      ...(value !== undefined && { value: said ?? value }),
       ms: d.ms,
       retried: d.retried,
       ...(d.thought && { thought: true }),
       ...(d.think && { think: d.think }),
-      ...(fallback && { default: true }),
-      ...(p !== undefined && { p }),
-      ...(o.sample && { sample: o.sample }),
+      ...(x.fallback && { default: true }),
+      ...(x.p !== undefined && { p: x.p }),
+      ...(a.sample && { sample: a.sample }),
+      ...(x.order && { order: x.order }),
       ...(why && { error: why }),
     });
-    if (value === undefined)
-      this.fail(
-        d.error
-          ? `${d.model}: ${d.error}`
-          : `${d.model} did not answer in the format asked (${formatOf(token)}), even when asked again; it said ${JSON.stringify(d.raw.trim().slice(0, 200))}. With ?? and a value after the marker, the runbook goes on with that value.`,
-        e.span,
-      );
-    return value!;
+  }
+
+  /**
+   * A question asked in k orders of its options (`orders k`): order j is the first order turned by j·n/k places, so
+   * with k = n each option is once in each place, as the rows of a Latin square (a from list's first order is drawn
+   * from the seed; a switch's is its cases as written). Each order is a decision of its own, with the place its answer
+   * had. The answer is the one most orders gave (a tie is drawn from the seed); when they disagreed, the place decided
+   * some of them, and the trace says so. p() of the variable is the share of the orders that gave each answer.
+   */
+  private async inOrders(a: Asking, token: Token, items: Value[], k: number, frame: Frame): Promise<Value> {
+    const { e, line } = a;
+    const first = token.kind === "option" ? token.labels : token.kind === "choice" ? token.options! : [];
+    const n = first.length;
+    if (k > n) return this.fail(`orders ${k} of ${n} options: ${n} at most, each option once in each place`, e.span);
+    const answers: (Value | undefined)[] = [];
+    const said: (string | null)[] = [];
+    const positions: (number | null)[] = [];
+    for (let j = 0; j < k; j++) {
+      const turn = Math.floor((j * n) / k);
+      const turned = <T>(l: T[]): T[] => [...l.slice(turn), ...l.slice(0, turn)];
+      const t: Token = token.kind === "option" ? { kind: "option", labels: turned(token.labels) } : { ...(token as Extract<Token, { kind: "choice" }>), options: turned(first) };
+      const options = t.kind === "option" ? t.labels : (t as Extract<Token, { kind: "choice" }>).options!;
+      const d = await this.once(a, t);
+      const place = typeof d.value === "string" ? options.indexOf(d.value) : -1;
+      const value = place < 0 ? d.value : t.kind === "choice" ? turned(items)[place] : d.value;
+      answers.push(value);
+      said.push(place < 0 ? null : options[place]!);
+      positions.push(place < 0 ? null : place + 1);
+      this.decided(a, t, d, value, { order: [j + 1, k], ...(place >= 0 && { position: place + 1 }) });
+    }
+    const answered = answers.filter((v): v is Value => v !== undefined);
+    let value: Value | undefined;
+    let tie = false;
+    if (answered.length) {
+      const counts = new Map<string, { v: Value; n: number }>();
+      for (const v of answered) {
+        const c = counts.get(keyOf(v));
+        if (c) c.n++;
+        else counts.set(keyOf(v), { v, n: 1 });
+      }
+      const most = Math.max(...[...counts.values()].map((c) => c.n));
+      const top = [...counts.values()].filter((c) => c.n === most);
+      tie = top.length > 1;
+      // a tie is drawn from the seed, in a place of its own: the from list's order does not move with it
+      value = (tie ? top[below(top.length, this.chance.tie(this.name, e.span))]! : top[0]!).v;
+    }
+    const share = value === undefined ? 0 : answered.filter((v) => keyOf(v) === keyOf(value!)).length / k;
+    const kept = value === undefined ? undefined : said[answers.findIndex((v) => v !== undefined && keyOf(v) === keyOf(value!))] ?? show(value);
+    const fallback = value === undefined && e.orElse !== undefined;
+    if (fallback) value = await this.eval(e.orElse!, frame);
+    this.answered = { from: e, spread: answered.length ? { probs: shares(answered), mass: answered.length / k } : { why: "no order was answered" }, answers };
+    this.sink(line).record({ type: "orders", orders: k, answers: said, positions, ...(value !== undefined && { value: kept ?? show(value) }), share: rounded(share), ...(tie && { tie: true }), ...(fallback && { default: true }) });
+    this.o.onEvent?.({ type: "orders", line, question: a.question, orders: k, answers: said, ...(value !== undefined && { value: kept ?? show(value) }), share, ...(tie && { tie: true }), ...(fallback && { default: true }) });
+    if (value === undefined) return this.fail(`${a.model} answered none of the ${k} orders in the format asked (${formatOf(token)}). With ?? and a value after the marker, the runbook goes on with that value.`, e.span);
+    return value;
   }
 
   /**
@@ -1206,6 +1530,7 @@ export class RunbookRunner {
     const fallbackOf = r.fallback && (r.fallback.failed[0]?.provider ?? r.fallback.from);
     if (fallbackOf) this.totals.fallbacks++;
     this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(fallbackOf && { fallbackOf }), ...(r.notice && { error: r.notice }), content: message });
+    this.world?.said.push(`Line ${line}, the task !("${text}") ended saying:\n${cutMiddle(r.text, WORLD_SAID)}`);
     this.o.onEvent?.({ type: "task", phase: "end", line, text, model: r.ref, ...(fallbackOf && { fallbackOf }), ms, steps: r.steps, changed: files, ...(r.notice && { error: r.notice }) });
     return r.text;
   }
@@ -1280,6 +1605,7 @@ export class RunbookRunner {
       case "print": {
         const out = show(args[0] ?? null);
         this.sink(at.line).record({ type: "print", content: out });
+        this.world?.said.push(`Line ${at.line} printed: ${cutMiddle(out, WORLD_SAID)}`);
         this.o.onEvent?.({ type: "print", line: at.line, text: out });
         return null;
       }
@@ -1343,6 +1669,15 @@ export class RunbookRunner {
         const list = args[0];
         if (!Array.isArray(list)) return this.fail(`shuffle() takes a list, and this is ${kindOf(list ?? null)}`, e.args[0]?.span ?? at);
         return shuffled(list, this.chance.draw(this.name, at));
+      }
+      case "chi2":
+        return this.chi2(args, e);
+      case "round": {
+        const [x, digits = 0] = args;
+        if (typeof x !== "number") return this.fail(`round() takes a number, and this is ${kindOf(x ?? null)}`, e.args[0]!.span);
+        if (typeof digits !== "number" || !Number.isInteger(digits) || digits < 0 || digits > 15) return this.fail("round()'s second argument is how many digits after the point, 0 to 15", e.args[1]!.span);
+        const k = 10 ** digits;
+        return Math.round(x * k) / k;
       }
       case "pulse": {
         // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
@@ -1422,6 +1757,26 @@ export class RunbookRunner {
     }
     const all = Object.values(probs);
     return f === "p" ? p : f === "entropy" ? entropy(all) : minEntropy(all);
+  }
+
+  /**
+   * chi2(list, categories): the p-value of Pearson's χ² of the list's answers against equal shares of the categories
+   * (the answers a question could give: [1, 2, 3, 4, 5, 6] for a die). Without them, the answers that came, and yes
+   * and no both for a list of yes or no. An answer that is not a category stops: it would be counted nowhere.
+   */
+  private chi2(args: Value[], e: Extract<Expr, { kind: "call" }>): Value {
+    const [list, given] = args;
+    if (!Array.isArray(list) || !list.length) return this.fail(`chi2() counts a list of answers, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list ?? null)}`, e.args[0]!.span);
+    if (given !== undefined && !Array.isArray(given)) return this.fail(`chi2()'s categories are a list, and this is ${kindOf(given)}`, e.args[1]!.span);
+    const categories = given ? [...new Set(given.map(keyOf))] : [...new Set([...(list.every((v) => typeof v === "boolean") ? ["yes", "no"] : []), ...list.map(keyOf)])];
+    if (categories.length < 2) return this.fail(`chi2() compares 2 or more categories, and ${given ? "the list of categories has" : "the answers have"} ${categories.length === 1 ? `only ${categories[0]}` : "none"}: give the ones the answers could be, chi2(r, [1, 2, 3, 4, 5, 6])`, e.args[given ? 1 : 0]!.span);
+    const counts = new Map(categories.map((c) => [c, 0]));
+    for (const v of list) {
+      const k = keyOf(v);
+      if (!counts.has(k)) return this.fail(`chi2(): the answer ${show(v)} is not one of the categories (${categories.join(", ")})`, e.args[0]!.span);
+      counts.set(k, counts.get(k)! + 1);
+    }
+    return chiSquare([...counts.values()]).p;
   }
 
   /**

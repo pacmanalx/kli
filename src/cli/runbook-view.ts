@@ -94,6 +94,8 @@ export function dryRun(
   const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), p.runbook ? "runbook" : tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
+  // a superpose whose worlds change the folder: each works in a copy, and only the chosen one comes to the folder
+  const copies = [...checked.copies].map((s) => dim(`  L${s.span.line} superpose: each world works in a copy of the folder; only the one collapse chooses comes to it, as an edit (it asks; kli run, with --permission-mode acceptEdits)`, color));
   const warnings = points.flatMap((p) => {
     const tokens = pointSkills(p, skills).reduce((n, s) => n + approxTokens(s.text), 0);
     const model = who(p);
@@ -109,7 +111,7 @@ export function dryRun(
   const through = inCalls ? `, ${inCalls} of them in the runbooks it calls` : "";
   const count = asked ? `${asked} point${asked === 1 ? "" : "s"} where a model is asked${through}${alone}; nothing was asked now` : "no point where a model is asked";
   if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
-  return [head, ...lines, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
+  return [head, ...lines, ...copies, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
 }
 
 /** A value on one line, for the screen: yes and no, a text in quotes and cut. */
@@ -140,6 +142,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       const flags = [
         ...(e.p !== undefined ? [`p ${e.p.toFixed(2)}`] : []),
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
+        ...(e.order ? [`order ${e.order[0]}/${e.order[1]}`] : []),
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),
@@ -162,6 +165,21 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
     case "print":
       return `  ${e.text}`;
+    case "orders": {
+      // every order agreed, or the place decided some: said, as the lab's experiment 7 asks
+      const q = `?("${cutText(escaped(e.question).replace(/\s+/g, " "), 48)}")`;
+      const value = e.value === undefined ? red("✕", color) : e.value;
+      const agreed = e.share === 1 ? `the ${e.orders} orders agreed` : `${Math.round(e.share * e.orders)} of ${e.orders} orders${e.tie ? ", a tie drawn" : ""}`;
+      const note = e.share < 1 && e.value !== undefined ? ` · ${yellow("the place decided some", color)}` : "";
+      return `  ${at(e.line)} ${q} → ${value}${dim(` · ${agreed}${e.default ? ", ?? value" : ""}`, color)}${note}`;
+    }
+    case "world": {
+      if (e.phase === "start") return `  ${at(e.line)} ${dim("superpose ·", color)} world ${e.label}`;
+      const did = [...(e.vars?.length ? [`changed ${e.vars.join(", ")}`] : []), ...(e.changed?.length ? [`files ${e.changed.join(", ")}`] : [])];
+      return `  ${at(e.line)} ${dim("superpose ·", color)} world ${e.label} → ${e.error ? red("✕", color) : dim(`${((e.ms ?? 0) / 1000).toFixed(1)}s${did.length ? ` · ${did.join(" · ")}` : " · changed nothing"}`, color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
+    }
+    case "collapse":
+      return `  ${at(e.line)} collapse → ${e.chosen}${dim(`${e.alone ? " · the only world that ended" : ""}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`, color)}`;
   }
 }
 

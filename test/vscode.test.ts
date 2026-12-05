@@ -65,6 +65,10 @@ test("the grammar's expressions compile, and each one takes what it should and l
   const keywords = grammar.repository.keywords.patterns.map((p: { match: string }) => new RegExp(p.match, "u"));
   expect(keywords.some((k: RegExp) => k.test("foreach (x in l)"))).toBe(true);
   expect(keywords.some((k: RegExp) => k.test("ifá = 1"))).toBe(false);
+  expect(keywords.some((k: RegExp) => k.test("} collapse ?(\"qual?\");"))).toBe(true);
+  // orders is a marker's word before its number; a variable of that name is a variable
+  expect(keywords.some((k: RegExp) => k.test('?("x") from l orders 4'))).toBe(true);
+  expect(keywords.some((k: RegExp) => k.test("orders = 2;"))).toBe(false);
   const interpolated = new RegExp(grammar.repository.interpolation.patterns[1].match, "u");
   expect(first(interpolated, '"corrija $d.trecho."')).toBe("$d.trecho");
   expect(first(interpolated, '"olá, $quem"')).toBe("$quem");

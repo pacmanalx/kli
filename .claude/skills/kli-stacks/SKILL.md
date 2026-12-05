@@ -163,6 +163,9 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 
 ## 2c. Ramos que gravam (`src/core/copies.ts`)
 
+- **As cópias também são dos mundos de um runbook** (o `superpose`, Kli 0.17.0; skill `kli-runbooks`): a `Copy`, o
+  `Snapshots`, o `claimCopies` e o `removeLeftovers` são os mesmos, em `<rastro>.copies`. Mudou um deles, rode também
+  os testes do `superpose` (`test/runbook-run.test.ts`).
 - **Um nó só grava na pasta (`Here`):** o `StackRunner.copy` devolve um `Here` em vez de uma `Copy` quando
   `writesInFolder(stack)`. Mesma forma (`root`, `path` para o `.patch`, `changes`, `savePatch`, `remove` que não faz
   nada), então o resto do motor não muda:

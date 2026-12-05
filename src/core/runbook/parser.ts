@@ -79,6 +79,11 @@ export interface Ask {
   think?: boolean;
   /** `from list`: the answer is one of the list's items, known only as it runs (files, runbooks). */
   from?: Expr;
+  /**
+   * `orders 4`: asked once in each of 4 orders of its options (a from list's, a switch's cases, a joint
+   * measurement's), as the rows of a Latin square; the answer is the one most orders gave.
+   */
+  orders?: number;
   orElse?: Expr;
   /** A text alone where a condition goes (`if ("…")`): the free line, read as ?("…"). */
   free?: boolean;
@@ -140,6 +145,14 @@ export type Stmt =
   | { kind: "for"; init?: Stmt; cond?: Expr; step?: Stmt; body: Stmt; span: Span }
   | { kind: "foreach"; name: string; type?: TypeRef; list: Expr; body: Stmt; span: Span }
   | { kind: "switch"; subject: Expr; cases: Case[]; span: Span }
+  /** `(tipo, urgente) = ?("…");`: one answer, chosen among the combinations, gives each variable its value. */
+  | { kind: "joint"; targets: { name: string; span: Span }[]; value: Ask; span: Span }
+  /**
+   * `superpose (?("…")) { case "a": … case "b": … } collapse ?("…");`: every case runs, each a world of its own (the
+   * variables as they were, a copy of the folder when it works in it), and the question after collapse sees what
+   * each did and chooses the one that stays.
+   */
+  | { kind: "superpose"; subject: Ask; cases: Case[]; judge: Ask; span: Span }
   | { kind: "break" | "continue"; span: Span }
   | { kind: "return"; value?: Expr; span: Span };
 
@@ -318,11 +331,9 @@ function isMarker(source: string, at: number): boolean {
 
 /** The language's types and words: a name is never one of them (the editor colors and completes them too). */
 export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
-export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not"]);
+export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not", "superpose", "collapse"]);
 /** Parts of the language that come in later slices: said by name, not as a syntax error. */
 const LATER: Record<string, string> = {
-  superpose: "superpose and collapse come with uncertainty (kli#7)",
-  collapse: "superpose and collapse come with uncertainty (kli#7)",
   thread: "a thread between markers is still an open decision",
 };
 
@@ -348,6 +359,7 @@ export function parseRunbook(source: string, file = "runbook"): Program {
       continue;
     }
     if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
+    if (p.at("superpose")) p.fail("superpose goes inside a function", t);
     if (!p.declares()) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
     const type = p.type();
     const name = p.name("a name");
@@ -594,6 +606,10 @@ class Parser {
       return { kind: "foreach", name, ...(type && { type }), list, body: this.statement(), span: this.spanFrom(start) };
     }
     if (this.eat("switch")) return this.switchBody(start);
+    if (this.eat("superpose")) return this.superpose(start);
+    if (this.at("collapse")) this.fail('collapse goes after the } of a superpose: superpose (?("…")) { case "a": … } collapse ?("which is right?");', t);
+    // (a, b) = ?("…"): C has no comma operator, so a name and a comma after a parenthesis are a joint measurement
+    if (this.at("(") && this.peek(1).kind === "name" && !KEYWORDS.has(this.peek(1).text) && this.at(",", 2)) return this.joint(start);
     if (this.eat("break") || this.eat("continue")) {
       this.expect(";");
       return { kind: t.text as "break" | "continue", span: this.spanFrom(start) };
@@ -653,7 +669,7 @@ class Parser {
   private bare(e: Expr): void {
     if ((e.kind !== "ask" && e.kind !== "task") || !e.free) return;
     const t = this.peek();
-    if (!this.at("??") && !this.at("think") && !this.at("from")) return;
+    if (!this.at("??") && !this.at("think") && !this.at("from") && !this.at("orders")) return;
     if (e.kind === "task") this.fail(t.text === "??" ? "a task has no ?? value: when it cannot be done, the runbook stops at its line" : "a task takes only its text", t);
     this.fail(`a text alone is asked as it is: with ${t.text}, write the marker, ?("…") ${t.text} …`, t);
   }
@@ -686,6 +702,66 @@ class Parser {
       cases.push(c);
     }
     return { kind: "switch", subject, cases, span: this.spanFrom(start) };
+  }
+
+  /**
+   * `superpose (?("…")) { case "a": … } collapse ?("…");` (after the word superpose): the question whose answers all
+   * run, one world per case, and the one that chooses a world. Every case runs on its own: there is no default, and
+   * one case does not go on into the next.
+   */
+  private superpose(start: number): Stmt {
+    this.expect("(", "after superpose");
+    const s = this.peek();
+    if (s.kind === "name" && this.peek(1).kind === "name" && !KEYWORDS.has(s.text) && !KEYWORDS.has(this.peek(1).text)) this.fail('a question in words goes in quotes: superpose ("…")', s);
+    const subject = this.asked(this.expr());
+    if (subject.kind !== "ask") this.fail('superpose takes the question whose answers all run: superpose (?("…")) { case "a": … }', s);
+    this.bare(subject);
+    this.expect(")");
+    const open = this.expect("{", "to open the worlds of superpose");
+    const cases: Case[] = [];
+    while (!this.eat("}")) {
+      const t = this.peek();
+      if (this.done()) this.fail("this superpose has no closing }", open);
+      if (this.at("default")) this.fail("superpose runs every case: a default has no place in it", t);
+      if (!this.at("case")) this.fail("expected case inside the superpose: one per world", t);
+      this.i++;
+      const label = this.label();
+      if (typeof label === "number") this.fail('a world is named by a text: case "detalhe":', t);
+      this.expect(":");
+      if (this.at("case") || this.at("}")) this.fail("superpose runs each case on its own, as a world: one label each, with its body (a world that does nothing is break;)", this.peek());
+      const c: Case = { labels: [label], isDefault: false, body: [], span: this.spanFrom(t.start) };
+      while (!this.at("case") && !this.at("default") && !this.at("}")) {
+        if (this.done()) this.fail("this superpose has no closing }", open);
+        c.body.push(this.statement());
+      }
+      c.span = this.spanFrom(t.start);
+      cases.push(c);
+    }
+    const w = this.peek();
+    if (!this.eat("collapse")) this.fail('a superpose ends with collapse and the question that chooses a world: } collapse ?("which result is right?");', w);
+    const j = this.peek();
+    const judge = this.asked(this.expr());
+    if (judge.kind !== "ask") this.fail('collapse takes a question, ?("…"): a model sees what each world did and chooses one', j);
+    this.bare(judge);
+    this.expect(";");
+    return { kind: "superpose", subject, cases, judge, span: this.spanFrom(start) };
+  }
+
+  /** `(a, b) = ?("…");`: the variables measured together, and the question that gives all of them their values. */
+  private joint(start: number): Stmt {
+    this.expect("(");
+    const targets: { name: string; span: Span }[] = [];
+    do {
+      const t = this.peek();
+      targets.push({ name: this.name("a variable"), span: this.spanFrom(t.start) });
+    } while (this.eat(","));
+    this.expect(")", "to close the variables measured together");
+    this.expect("=", 'after (a, b): (a, b) = ?("…"), one answer for all of them');
+    const v = this.peek();
+    const value = this.expr();
+    if (value.kind !== "ask") this.fail('(a, b) = takes a question, ?("…"): one answer gives each its value', v);
+    this.expect(";");
+    return { kind: "joint", targets, value: value as Ask, span: this.spanFrom(start) };
   }
 
   /** A case's label: a text (`case "detalhe":`) or a number. */
@@ -994,7 +1070,7 @@ class Parser {
     if (buf) parts.push({ text: buf });
   }
 
-  /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `?? value`. */
+  /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `orders n`, then `?? value`. */
   private ask(t: Token): Expr {
     const { parts, examples } = this.markerArgs(t, true);
     const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts, examples, span: this.spanFrom(t.start) };
@@ -1006,6 +1082,14 @@ class Parser {
     if (this.eat("from")) {
       node.from = this.unary();
       node.span = this.lines.span(t.start, node.from.span.end);
+    }
+    if (this.at("orders")) {
+      this.i++;
+      const n = this.peek();
+      if (n.kind !== "number" || !/^\d+$/.test(n.text)) this.fail('orders takes how many orders, a whole number: ?("…") from list orders 4', n);
+      this.i++;
+      node.orders = Number(n.text);
+      node.span = this.lines.span(t.start, n.end);
     }
     if (this.eat("??")) {
       node.orElse = this.unary();
