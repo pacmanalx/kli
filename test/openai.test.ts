@@ -13,6 +13,8 @@ const server = Bun.serve({
     if (url.pathname === "/error/v1/chat/completions") return new Response("model not loaded", { status: 503 });
     // an API that refuses a field it does not know
     if (url.pathname === "/noseed/v1/chat/completions" && "seed" in receivedBody) return Response.json({ detail: [{ msg: "Extra inputs are not permitted", loc: ["body", "seed"] }] }, { status: 422 });
+    // a reasoning model of OpenAI's, which gives no logprobs
+    if (url.pathname === "/nologprobs/v1/chat/completions" && receivedBody.logprobs) return Response.json({ error: { message: "logprobs are not supported with reasoning models" } }, { status: 400 });
     // a model that writes its tool call as text, in two pieces
     const written = url.pathname === "/written/v1/chat/completions";
     if (url.pathname === "/full/v1/chat/completions") {
@@ -26,8 +28,11 @@ const server = Bun.serve({
       { choices: [], usage: { prompt_tokens: 20, completion_tokens: 9 } },
     ] : [
       { choices: [{ delta: { role: "assistant" } }] },
-      { choices: [{ delta: { content: "Hello" } }] },
-      { choices: [{ delta: { content: ", world" } }] },
+      // a model that reasons: its reasoning's tokens come in pieces with no content, and are not the answer's
+      ...(receivedBody.logprobs ? [{ choices: [{ delta: { content: "", reasoning: "Hmm" }, logprobs: { content: [{ token: "<|channel|>", logprob: 0, top_logprobs: [] }, { token: "Hmm", logprob: -1 }] } }] }] : []),
+      // with logprobs asked, each piece carries its tokens and the alternatives
+      { choices: [{ delta: { content: "Hello" }, ...(receivedBody.logprobs ? { logprobs: { content: [{ token: "Hello", logprob: -0.1, top_logprobs: [{ token: "Hello", logprob: -0.1 }, { token: "Hi", logprob: -2.5 }] }] } } : {}) }] },
+      { choices: [{ delta: { content: ", world" }, ...(receivedBody.logprobs ? { logprobs: { content: [{ token: ",", logprob: -0.01, top_logprobs: [] }, { token: " world", logprob: -0.2 }] } } : {}) }] },
       { choices: [], usage: { prompt_tokens: 12, completion_tokens: 3 } },
     ];
     const body = lines.map((l) => `data: ${JSON.stringify(l)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -154,4 +159,26 @@ test("a seed goes in the request and comes back in the response; an API that ref
   const after = await strict.chat({ messages: [{ role: "user", content: "hi" }], temperature: 0.8, seed: 8 });
   expect(after.notice).toBeUndefined();
   expect(receivedBody).not.toHaveProperty("seed");
+});
+
+test("logprobs are asked with how many alternatives and come back token by token, the answer's only; an API that refuses them answers without from then on", async () => {
+  const p = new OpenAIProvider("fake", { type: "openai", url: `${server.url}v1`, model: "m" });
+  const r = await p.chat({ messages: [{ role: "user", content: "hi" }], logprobs: 20 });
+  expect(receivedBody).toMatchObject({ logprobs: true, top_logprobs: 20 });
+  expect(r.logprobs).toEqual([
+    { token: "Hello", logprob: -0.1, top: [{ token: "Hello", logprob: -0.1 }, { token: "Hi", logprob: -2.5 }] },
+    { token: ",", logprob: -0.01, top: [] },
+    { token: " world", logprob: -0.2, top: [] },
+  ]);
+  const plain = await p.chat({ messages: [{ role: "user", content: "hi" }] });
+  expect(receivedBody).not.toHaveProperty("logprobs");
+  expect(plain.logprobs).toBeUndefined();
+  const reasoning = new OpenAIProvider("api/o5", { type: "openai", url: `${server.url}nologprobs/v1`, model: "m" });
+  const refused = await reasoning.chat({ messages: [{ role: "user", content: "hi" }], logprobs: 20 });
+  expect(refused).toMatchObject({ text: "Hello, world" });
+  expect(refused.logprobs).toBeUndefined();
+  expect(refused.notice).toStartWith("api/o5 does not give logprobs (");
+  const after = await reasoning.chat({ messages: [{ role: "user", content: "hi" }], logprobs: 20 });
+  expect(after.notice).toBeUndefined();
+  expect(receivedBody).not.toHaveProperty("logprobs");
 });

@@ -238,6 +238,11 @@ again. The seed goes to the trace and to the end of `kli run`; `kli run x.runboo
 the answers where the server honors a seed; `env.seed = "…";` fixes it in the text. A model that answers otherwise
 somewhere does not move the draws elsewhere.
 
+**How sure a decision was.** `p(x)` of a yes or no (or a `from` list's option) is the probability of the answer, read
+from the logprobs of its first word, where the server gives them (llama.cpp, vLLM, Ollama); the `if` still decides by
+the answer, and `if (p(x) < 0.8)` can ask a bigger model. `sample(?("…"), n)` asks the same question n times, each
+with its own seed, and `p`, `entropy` and `minentropy` (in bits) read how the answers spread.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.

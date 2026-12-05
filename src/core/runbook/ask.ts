@@ -1,9 +1,11 @@
 import { cutMiddle } from "../jobs.ts";
+import type { TokenChoice } from "../providers/provider.ts";
 import type { Router } from "../router.ts";
 import type { TraceSink } from "../trace.ts";
 import type { Message } from "../types.ts";
 import type { Token } from "./check.ts";
 import { jsonFormat, readJson } from "./shape.ts";
+import { keyOf, spreadOf, TOP_LOGPROBS, type Spread, type Unread } from "./uncertainty.ts";
 
 /**
  * A marker's request and the reading of its answer, as the lab measured them (experiments of 29/11/2026): an
@@ -123,6 +125,17 @@ export function unwrap(text: string): string {
 const YES = new Set(["yes", "sim", "true"]);
 const NO = new Set(["no", "não", "nao", "false"]);
 
+/**
+ * The answers a question has, each with the words that say it, as the reader takes them: yes or no, the cases of a
+ * switch, the options of a from list. A text, JSON or a number has none: its distribution is not in one word.
+ */
+export function answersOf(t: Token): [string, string[]][] | undefined {
+  if (t.kind === "bool") return [["yes", [...YES]], ["no", [...NO]]];
+  if (t.kind === "option") return t.labels.map((l) => [l, [l.toLowerCase()]]);
+  if (t.kind === "choice") return (t.options ?? []).map((o) => [o, [o.toLowerCase()]]);
+  return undefined;
+}
+
 /** The value in an answer, read by the token's type; undefined when it is not there. */
 export function readAnswer(t: Token, text: string): Value | undefined {
   if (t.kind === "json") return readJson(t.shape, text);
@@ -220,6 +233,8 @@ export interface Decision {
   error?: string;
   /** The seeds the answers came with, in order, where the provider took one (asked with a temperature above 0). */
   seeds?: number[];
+  /** The distribution behind the answer, when asked for (a runbook's p()), or why it could not be read. */
+  spread?: Spread | Unread;
 }
 
 export interface AskOptions {
@@ -228,6 +243,8 @@ export interface AskOptions {
   temperature?: number;
   /** The seed of each request, one after the other (the run's, for a question asked with a temperature above 0). */
   seeds?: () => number;
+  /** Read the distribution behind the answer, from the logprobs of its first word (yes or no, a from list's option). */
+  logprobs?: boolean;
   signal?: AbortSignal;
 }
 
@@ -245,9 +262,12 @@ export async function decide(router: Router, trace: TraceSink, r: AskRequest, o:
   const read = r.think === "cot" ? readReasoned : readAnswer;
   const d: Decision = { asked: messages.at(-1)!.content, raw: "", model: o.model, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
   let thinking = false;
+  // the tokens of the answer that is read, the last one
+  let tokens: TokenChoice[] | undefined;
   const call = async (m: Message[]) => {
-    const a = await router.chat(m, { model: o.model, fallback: o.fallback ?? [], temperature: o.temperature ?? 0, ...(maxTokens && { maxTokens }), ...(o.seeds && { seed: o.seeds() }), signal: o.signal }, trace);
+    const a = await router.chat(m, { model: o.model, fallback: o.fallback ?? [], temperature: o.temperature ?? 0, ...(maxTokens && { maxTokens }), ...(o.seeds && { seed: o.seeds() }), ...(o.logprobs && r.think !== "cot" && { logprobs: TOP_LOGPROBS }), signal: o.signal }, trace);
     if (a.seed !== undefined) (d.seeds ??= []).push(a.seed);
+    tokens = a.logprobs;
     d.ms += a.ms;
     d.inputTokens += a.inputTokens ?? 0;
     d.outputTokens += a.outputTokens ?? 0;
@@ -272,9 +292,25 @@ export async function decide(router: Router, trace: TraceSink, r: AskRequest, o:
       value = await call([...messages, { role: "assistant", content: d.raw }, { role: "user", content: again(r) }]);
     }
     if (value !== undefined) d.value = value;
+    if (o.logprobs && value !== undefined) d.spread = spread(r, value, tokens, d.model);
   } catch (e) {
     if (o.signal?.aborted) throw e;
     d.error = (e as Error).message;
   }
   return d;
+}
+
+/** Why a question's answer has no distribution to read, when it has none: a text, JSON or a number. */
+export function unspread(t: Token): string | undefined {
+  if (answersOf(t)) return undefined;
+  return `its question gives ${t.kind === "int" || t.kind === "num" ? "a number" : t.kind === "text" ? "a text" : "JSON"}, and only yes or no and a from list's option have their distribution in the first word`;
+}
+
+/** The distribution behind an answer, or why it is not there. */
+function spread(r: AskRequest, value: Value, tokens: TokenChoice[] | undefined, model: string): Spread | Unread {
+  const answers = answersOf(r.token);
+  if (!answers) return { why: unspread(r.token)! };
+  if (r.think === "cot") return { why: "it was asked with think, and the answer came after the reasoning, not in the first word" };
+  if (!tokens?.length) return { why: `${model} gave no logprobs (the OpenAI-compatible servers give them: llama.cpp, vLLM, Ollama)` };
+  return spreadOf(answers, tokens, keyOf(value));
 }

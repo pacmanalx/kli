@@ -134,6 +134,12 @@ Por baixo, há quatro protocolos:
   ou 422 que fala em `seed`) recebe o pedido de novo sem ele, com um aviso uma vez, e dali em diante não recebe semente
   (`noSeed`, como o `noTools`). Hoje só um runbook a manda, numa pergunta com temperatura acima de 0 (skill
   `kli-runbooks`).
+- **Uma chamada pode pedir os `logprobs`** (`ChatRequest.logprobs`, quantas alternativas por token; 05/12/2026, Kli
+  0.15.0): `logprobs: true` e `top_logprobs` no OpenAI, lidos de cada pedaço do streaming
+  (`choices[0].logprobs.content`) para o `ChatResponse.logprobs` (`TokenChoice`: o token, o logprob e as
+  alternativas). O Ollama 0.40 os dá no `/v1` com streaming, até 20. O Gemini, a Anthropic e os CLIs ficam sem. Uma API
+  que recusa (400 ou 422 que fala em `logprob`, como um modelo de raciocínio da OpenAI) recebe o pedido de novo sem
+  eles, com um aviso uma vez (`noLogprobs`). Hoje só um runbook os pede, quando lê o `p()` de uma resposta.
 - **A mensagem final de um CLI (`ChatResponse.final`, 06/11/2026):** o `HarnessProvider` guarda onde o texto estava a
   cada ferramenta do CLI (`cuts`) e o `lastMessage` devolve o que veio depois da última (ou o trecho de antes, se ele
   terminou numa ferramenta); sem ferramenta, ou quando isso é o texto todo, fica `undefined`. Não use o campo final

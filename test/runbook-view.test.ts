@@ -106,6 +106,9 @@ test("the run with slice 2: a task as it starts and ends, the tools it used, a d
     "  L33 !(\"em $doc, corrija\") → 3 steps · sonnet · 12.1s · changed docs/kli.md",
   );
   expect(runbookLine({ type: "decide", line: 4, question: "é primo?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 900, retried: false, think: "cot" }, false)).toBe("  L4 ?(\"é primo?\") → yes · c · 0.9s · reasoned first");
+  // the probability of the answer, from the logprobs (p()), and which of sample()'s answers it is
+  expect(runbookLine({ type: "decide", line: 3, question: "vale a pena?", token: { kind: "bool" }, model: "a/b/c", value: true, ms: 100, retried: false, p: 0.5188 }, false)).toBe("  L3 ?(\"vale a pena?\") → yes · c · 0.1s · p 0.52");
+  expect(runbookLine({ type: "decide", line: 5, question: "vale a pena?", token: { kind: "bool" }, model: "a/b/c", value: false, ms: 100, retried: false, sample: [3, 30] }, false)).toBe("  L5 ?(\"vale a pena?\") → no · c · 0.1s · sample 3/30");
   const many = Array.from({ length: 12 }, (_, i) => ({ trecho: `trecho ${i}`, codigo: "x" }));
   expect(runbookLine({ type: "decide", line: 5, question: "onde?", token: { kind: "json", shape: { kind: "list", of: { kind: "text" } } }, model: "a/b/c", value: many, ms: 2000, retried: false }, false)).toBe("  L5 ?(\"onde?\") → 12 items · c · 2.0s");
 });

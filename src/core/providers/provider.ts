@@ -19,6 +19,11 @@ export interface ChatRequest {
    * OpenAI-compatible ones, Gemini), and said back in the response's `seed`; the others answer without it.
    */
   seed?: number;
+  /**
+   * How many alternatives to give back with each token of the answer, with their logprobs (a runbook's p() of an
+   * answer): where the API gives them (the OpenAI-compatible ones); the others answer without.
+   */
+  logprobs?: number;
   /** Interruption requested by the user (Ctrl+C). */
   signal?: AbortSignal;
   /** Called for every piece of text as it arrives. */
@@ -33,6 +38,13 @@ export interface ChatRequest {
    * node), the answer waits until the CLI leaves.
    */
   onLater?: (job: CliJobLike) => void;
+}
+
+/** A token of an answer, with its logprob (natural log), and the most likely ones the model weighed in its place. */
+export interface TokenChoice {
+  token: string;
+  logprob: number;
+  top: { token: string; logprob: number }[];
 }
 
 /** What a CLI said in a turn of its own, after its answer came back: work it left running ended, a schedule fired. */
@@ -86,6 +98,8 @@ export interface ChatResponse {
   notice?: string;
   /** The seed the request went with, when the provider sent it: the answer repeats with it where the server honors it. */
   seed?: number;
+  /** The answer's tokens, each with its logprob and the alternatives the model weighed, when asked and given. */
+  logprobs?: TokenChoice[];
   /**
    * A CLI agent's last message: the text after its last tool step, when it said something before (what it would do,
    * what it found). The text has all of it, for the screen; the next steps of a stack get only this.

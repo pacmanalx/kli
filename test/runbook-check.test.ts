@@ -318,3 +318,33 @@ text main() {
   // a marker given to shuffle or pick is asked for a list
   expect(c.points.map((p) => p.token)).toEqual([{ kind: "json", shape: { kind: "list", of: { kind: "text" } } }]);
 });
+
+test("slice 5, part 3: sample() asks what its list holds, n times; p(), entropy() and minentropy() take an answer's variable or a list", () => {
+  const c = check(`struct D { text trecho; };
+text main() {
+    list<bool> r = sample(?("é trabalho da stack?"), 20);
+    list<D> ds = sample(?("um trecho"), 3);
+    list<text> fs = sample(?("qual arquivo?") from ["a", "b"], 5);
+    num x = p(r) + entropy(fs) + minentropy(sample(?("cor?"), 2));
+    list<bool> t = sample("é trabalho?", 3);
+    list<bool> z = sample(?("sim?"), 0);
+    int n = ?("quantos?");
+    D d = ?("um trecho");
+    num y = p(n) + p(d) + entropy(3);
+    return "";
+}`);
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
+    '7: sample() takes a question and how many times to ask it: sample(?("…"), 20)',
+    '8: sample() asks a question 1 or more times: sample(?("…"), 20)',
+    '11: p() of n, int: only yes or no and a from list\'s option have their distribution in one answer; sample the question: list<int> r = sample(?("…"), 20); p(r)',
+    '11: p() of d, struct: only yes or no and a from list\'s option have their distribution in one answer; sample the question: list<D> r = sample(?("…"), 20); p(r)',
+    '11: entropy() takes the variable a question answered, entropy(limpo), or a list of answers, entropy(sample(?("…"), 20))',
+  ]);
+  // each sample's question is the list's item: yes or no, a struct's JSON, a choice; a list with no type, a text
+  expect(c.points.slice(0, 4).map((p) => [p.token?.kind, p.where])).toEqual([
+    ["bool", "20 samples"], ["json", "3 samples"], ["choice", "5 samples"], ["text", "2 samples"],
+  ]);
+  // only a variable's answer asks for logprobs; lists count
+  expect(c.spreads).toBe(false);
+  expect(check('text main() {\n    bool b = ?("sim?");\n    return "${p(b)}";\n}').spreads).toBe(true);
+});

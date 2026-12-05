@@ -474,6 +474,10 @@ function describeEvent(e: StoredEvent): string {
         ...(e.retried ? ["asked again"] : []),
         ...(e.default ? ["?? value"] : []),
         ...(e.fallbackOf ? [`fallback of ${e.fallbackOf}`] : []),
+        ...(e.p !== undefined ? [`p ${e.p}${e.spread ? ` (${Object.entries(e.spread).map(([k, x]) => `${k} ${x}`).join(", ")}; mass ${e.mass})` : ""}`] : []),
+        ...(e.unread ? [`no p: ${e.unread}`] : []),
+        ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
+        ...(e.temperature ? [`temperature ${e.temperature}`] : []),
         ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),
       ];

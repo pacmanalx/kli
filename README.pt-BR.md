@@ -240,6 +240,12 @@ resposta de novo. A semente vai para o rastro e para o fim do `kli run`; o `kli 
 sorteios, e as respostas onde o servidor respeita a semente; o `env.seed = "…";` a fixa no texto. Um modelo que
 responde diferente num lugar não mexe nos sorteios dos outros.
 
+**O quão certa foi uma decisão.** O `p(x)` de um sim ou não (ou de uma opção de um `from`) é a probabilidade da
+resposta, lida dos `logprobs` da primeira palavra, onde o servidor os dá (llama.cpp, vLLM, Ollama); o `if` continua
+decidindo pela resposta, e um `if (p(x) < 0.8)` pode perguntar a um modelo maior. O `sample(?("…"), n)` faz a mesma
+pergunta n vezes, cada uma com a sua semente, e o `p`, a `entropy` e a `minentropy` (em bits) medem como as respostas
+se espalham.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.

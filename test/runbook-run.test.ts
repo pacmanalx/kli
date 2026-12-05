@@ -896,3 +896,108 @@ test("slice 5, part 2: with a temperature above 0, each request of a question go
   const late = await run('text main() {\n    env.temperature = 0.5;\n    text x = ?("escreva");\n    env.seed = "1";\n    return x;\n}', () => "y");
   expect(late.r.error?.message).toBe("env.seed goes before the seed's first use (a draw: random, pick, shuffle, a from list's order; a question asked with a temperature above 0): this run already used it once");
 });
+
+/** A token of an answer with its alternatives, as a server gives them: probabilities, not logs. */
+const tok = (token: string, p: number, top: [string, number][] = []) => ({ token, logprob: Math.log(p), top: top.map(([t, q]) => ({ token: t, logprob: Math.log(q) })) });
+
+test("slice 5, part 3: p(), entropy() and minentropy() of a variable read the distribution behind its answer, from the logprobs of its first word", async () => {
+  const source = `num f(bool x) {
+    return p(x);
+}
+text main() {
+    bool limpo = ?("o código trata erro de rede?");
+    text arquivo = ?("qual arquivo trata a rede?") from ["net.ts", "db.ts"];
+    text resumo = ?("resuma");
+    bool copia = limpo;
+    return "\${p(limpo)} \${entropy(limpo)} \${minentropy(limpo)} \${p(arquivo)} \${p(copia)} \${f(limpo)}";
+}`;
+  const answer: Answerer = (_, last, request) =>
+    !request.logprobs ? "um resumo"
+    : last.includes("yes or no") ? { text: "yes", logprobs: [tok("yes", 0.75, [["yes", 0.75], ["No", 0.25]])] }
+    : { text: "net.ts", logprobs: [tok("net", 0.9, [["net", 0.9], ["db", 0.1]]), tok(".ts", 1)] };
+  const { r, calls, trace, events } = await run(source, answer);
+  expect(r.ok).toBe(true);
+  const [p, h, min, pFile, pCopy, pParam] = (r.value as string).split(" ").map(Number);
+  expect(p).toBeCloseTo(0.75, 10);
+  expect(h).toBeCloseTo(0.8112781, 6);
+  expect(min).toBeCloseTo(0.4150375, 6);
+  expect(pFile).toBeCloseTo(0.9, 10);
+  // the distribution goes with the value: into another variable, into a function's parameter
+  expect([pCopy, pParam]).toEqual([p!, p!]);
+  // only yes or no and the options ask for logprobs; a text does not
+  expect(calls.map((c) => c.request.logprobs)).toEqual([20, 20, undefined]);
+  const decide = trace.filter((e) => e.type === "decide");
+  expect(decide[0]).toMatchObject({ value: true, p: 0.75, spread: { yes: 0.75, no: 0.25 }, mass: 1 });
+  expect(decide[1]).toMatchObject({ value: "net.ts", p: 0.9, spread: { "net.ts": 0.9, "db.ts": 0.1 } });
+  // a text asks for none, and the trace says nothing of it
+  expect(decide[2]).not.toHaveProperty("unread");
+  expect(events.flatMap((e) => (e.type === "decide" ? [e.p] : []))).toEqual([0.75, 0.9, undefined]);
+  // a runbook that reads no distribution asks for no logprobs; a switch's answer goes into no variable, and asks none
+  const plain = await run('text main() {\n    bool x = ?("sim?");\n    return "$x";\n}', answer);
+  expect(plain.calls[0]!.request.logprobs).toBeUndefined();
+  const choose = await run('text main() {\n    bool x = ?("sim?");\n    switch (?("qual?")) {\n        case "a": print("a");\n    }\n    return "${p(x)}";\n}', (_, last) => (last.includes("one of") ? "a" : { text: "yes", logprobs: [tok("yes", 1)] }));
+  expect(choose.calls.map((c) => c.request.logprobs)).toEqual([20, undefined]);
+  expect(choose.r).toMatchObject({ ok: true, value: "1" });
+});
+
+test("p() of an answer without its distribution stops and says why, and how to measure it by samples", async () => {
+  const stop = async (source: string, answer: Answerer = () => "yes") => (await run(source, answer)).r.error?.message;
+  // a model that gives no logprobs (an API without them, a CLI)
+  expect(await stop('text main() {\n    bool x = ?("sim?");\n    return "${p(x)}";\n}')).toBe(
+    'p(x): laptop/o/big gave no logprobs (the OpenAI-compatible servers give them: llama.cpp, vLLM, Ollama). Sample the question to measure it: list<bool> r = sample(?("…"), 20); p(r)',
+  );
+  expect(await stop('text main() {\n    bool x = true;\n    return "${entropy(x)}";\n}')).toBe(
+    'entropy(x): x did not get its value from a question. Sample the question to measure it: list<bool> r = sample(?("…"), 20); entropy(r)',
+  );
+  // the ?? value is not the model's answer; with think, the answer comes after the reasoning (no logprobs asked)
+  expect(await stop('text main() {\n    bool x = ?("sim?") ?? false;\n    return "${p(x)}";\n}', () => "talvez")).toStartWith("p(x): the answer was the ?? value, not the model's.");
+  const cot = await run('text main() {\n    bool x = ?("sim?") think;\n    return "${p(x)}";\n}', () => "Thinking.\nANSWER: yes");
+  expect(cot.calls[0]!.request.logprobs).toBeUndefined();
+  expect(cot.r.error?.message).toStartWith("p(x): it was asked with think, and the answer came after the reasoning, not in the first word.");
+  // a first word that is not the answer
+  expect(await stop('text main() {\n    bool x = ?("sim?");\n    return "${p(x)}";\n}', () => ({ text: "Hmm.\nyes", logprobs: [tok("Hmm", 0.9, [["Hmm", 0.9]])] }))).toStartWith('p(x): its first word, "Hmm", is not one of the answers.');
+  // a text has none in its first word
+  expect(await stop('text main() {\n    text t = ?("resuma");\n    return "${p(t)}";\n}')).toStartWith("p(t): its question gives a text, and only yes or no and a from list's option have their distribution in the first word.");
+  // a new value, without a question: the distribution was the old one's
+  expect(await stop('text main() {\n    bool x = ?("sim?");\n    x = false;\n    return "${p(x)}";\n}', () => ({ text: "yes", logprobs: [tok("yes", 1)] }))).toStartWith("p(x): x did not get its value from a question.");
+});
+
+test("sample() asks the same question n times, one after the other, each with its seed, at 1 when the runbook sets no temperature; p() of the list is how often the likeliest answer came", async () => {
+  const source = `text main() {
+    list<bool> r = sample(?("é trabalho da stack?"), 4);
+    env.temperature = 0.5;
+    list<text> nomes = sample(?("escreva um nome"), 2);
+    return "\${len(r)} \${p(r)} \${entropy(r)} \${minentropy(r)} \${len(nomes)}";
+}`;
+  let n = 0;
+  const answer: Answerer = (_, last) => (last.includes("yes or no") ? (++n === 3 ? "no" : "yes") : "Rex");
+  const seed = seedOf("9f2c")!;
+  const a = await run(source, answer, { seed });
+  expect(a.r.ok).toBe(true);
+  const [count, p, h, min, names] = (a.r.value as string).split(" ").map(Number);
+  expect([count, p, names]).toEqual([4, 0.75, 2]);
+  expect(h).toBeCloseTo(0.8112781, 6);
+  expect(min).toBeCloseTo(0.4150375, 6);
+  // the model's own distribution: temperature 1, or the runbook's; a seed each; no logprobs (p() of a list counts)
+  expect(a.calls.map((c) => [c.request.temperature, c.request.maxTokens, c.request.logprobs])).toEqual([
+    [1, 32, undefined], [1, 32, undefined], [1, 32, undefined], [1, 32, undefined], [0.5, undefined, undefined], [0.5, undefined, undefined],
+  ]);
+  const seeds = a.calls.map((c) => c.request.seed);
+  expect(new Set(seeds).size).toBe(6);
+  expect(a.r).toMatchObject({ inferences: 6, seeded: 6 });
+  const decide = a.trace.filter((e) => e.type === "decide");
+  expect(decide.map((e) => e.type === "decide" && [e.sample, e.temperature])).toEqual([
+    [[1, 4], 1], [[2, 4], 1], [[3, 4], 1], [[4, 4], 1], [[1, 2], 0.5], [[2, 2], 0.5],
+  ]);
+  expect(a.events.flatMap((e) => (e.type === "decide" ? [e.sample] : []))).toEqual([[1, 4], [2, 4], [3, 4], [4, 4], [1, 2], [2, 2]]);
+  expect(a.r.lines[0]).toMatchObject({ line: 2, runs: 4, answers: { yes: 3, no: 1 } });
+  // the same seed asks with the same seeds
+  n = 0;
+  const b = await run(source, answer, { seed });
+  expect(b.calls.map((c) => c.request.seed)).toEqual(seeds);
+  // how many times comes from a value too: 0 is no sample
+  const zero = await run('text main() {\n    int n = 0;\n    list<bool> r = sample(?("sim?"), n);\n    return "";\n}', answer);
+  expect(zero.r.error?.message).toBe("sample() asks a question 1 or more times, and this is 0");
+  const empty = await run('text main() {\n    list<bool> r = [];\n    return "${p(r)}";\n}', answer);
+  expect(empty.r.error?.message).toBe("p() of an empty list: there is no answer to count");
+});

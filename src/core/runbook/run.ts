@@ -14,10 +14,11 @@ import type { RescueMode, TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
-import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
+import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { below, Chance, newSeed, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
 import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
+import { entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { findSkill, skillFolders } from "./skills.ts";
 import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
@@ -45,7 +46,25 @@ export interface RunbookOptions {
 
 /** What a surface shows while a runbook runs. */
 export type RunbookEvent = (
-  | { type: "decide"; line: number; question: string; token: Token; model: string; fallbackOf?: string; value?: Value; ms: number; retried: boolean; thought?: boolean; think?: "cot" | "own"; default?: boolean; error?: string }
+  | {
+      type: "decide";
+      line: number;
+      question: string;
+      token: Token;
+      model: string;
+      fallbackOf?: string;
+      value?: Value;
+      ms: number;
+      retried: boolean;
+      thought?: boolean;
+      think?: "cot" | "own";
+      default?: boolean;
+      /** The probability of the answer, read from the logprobs (the runbook reads it with p()). */
+      p?: number;
+      /** One of sample()'s answers: which, of how many. */
+      sample?: [number, number];
+      error?: string;
+    }
   /** A task starts (before its tools show) and ends. */
   | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; fallbackOf?: string; ms?: number; steps?: number; changed?: string[]; error?: string }
   /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
@@ -142,6 +161,8 @@ type Completion = undefined | { kind: "break" } | { kind: "continue" } | { kind:
 interface Slot {
   value: Value;
   type?: TypeRef;
+  /** The distribution behind the value, when a question gave it (p(x) reads it), or why it could not be read. */
+  spread?: Spread | Unread;
 }
 
 class Frame {
@@ -255,6 +276,8 @@ export class RunbookRunner {
   private readonly functions = new Map<string, Func>();
   /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): their short answers get room from the start, and `think` gives them only that. */
   private reasoners = new Set<string>();
+  /** The last question answered and the distribution behind its answer: what a variable it goes into keeps for p(). */
+  private answered?: { from: Ask; spread: Spread | Unread };
   private depth = 0;
   private ticks = { n: 0 };
   private line = 0;
@@ -494,7 +517,8 @@ export class RunbookRunner {
     switch (s.kind) {
       case "var": {
         const value = s.init ? await this.eval(s.init, frame) : zero(s.type, this.checked.structs);
-        frame.define(s.name, { value: this.fit(value, s.type, s.init?.span ?? s.span), type: s.type });
+        const spread = s.init && this.spreadIn(s.init, frame);
+        frame.define(s.name, { value: this.fit(value, s.type, s.init?.span ?? s.span), type: s.type, ...(spread && { spread }) });
         return;
       }
       case "assign":
@@ -590,11 +614,16 @@ export class RunbookRunner {
       return this.setEnv(t.field, value, s.value.span);
     }
     const value = await this.eval(s.value, frame);
+    const spread = s.op === "=" ? this.spreadIn(s.value, frame) : undefined;
     if (t.kind === "name" && !frame.find(t.name)) {
-      frame.define(t.name, { value });
+      frame.define(t.name, { value, ...(spread && { spread }) });
       return;
     }
-    if (s.op === "=") return this.store(t, value, frame);
+    if (s.op === "=") {
+      await this.store(t, value, frame);
+      if (t.kind === "name" && spread) frame.find(t.name)!.spread = spread;
+      return;
+    }
     const old = await this.eval(t, frame);
     await this.store(t, arithmetic(s.op[0] as "+", old, value, s.span), frame);
   }
@@ -605,6 +634,8 @@ export class RunbookRunner {
       const slot = frame.find(t.name);
       if (!slot) return this.fail(`${t.name} is not declared`, t.span);
       slot.value = slot.type ? this.fit(value, slot.type, t.span) : value;
+      // another value: the distribution was the old one's
+      delete slot.spread;
       return;
     }
     if (t.kind === "member") {
@@ -860,8 +891,12 @@ export class RunbookRunner {
     const f = this.functions.get(e.callee);
     if (f) {
       const args: Value[] = [];
-      for (const a of e.args) args.push(await this.eval(a, frame));
-      return this.call(f, args, e.span);
+      const spreads: (Spread | Unread | undefined)[] = [];
+      for (const a of e.args) {
+        args.push(await this.eval(a, frame));
+        spreads.push(this.spreadIn(a, frame));
+      }
+      return this.call(f, args, e.span, undefined, spreads);
     }
     // a function of an included runbook: its main is named after the file
     const from = this.checked.imported.get(e.callee);
@@ -897,14 +932,14 @@ export class RunbookRunner {
   }
 
   /** Calls a function of the runbook: its own frame, over the declarations outside the functions. */
-  private async call(f: Func, args: (Value | undefined)[], at: Span, given?: Map<string, Value>): Promise<Value> {
+  private async call(f: Func, args: (Value | undefined)[], at: Span, given?: Map<string, Value>, spreads: (Spread | Unread | undefined)[] = []): Promise<Value> {
     if (++this.depth > MAX_DEPTH) this.fail(`${f.name}() called itself ${MAX_DEPTH} times deep: a loop with no end?`, at);
     try {
       const frame = new Frame(this.globals);
       for (const [i, p] of f.params.entries()) {
         const v = args[i] !== undefined ? args[i]! : given?.get(p.name) !== undefined ? given.get(p.name)! : p.default ? await this.eval(p.default, frame) : undefined;
         if (v === undefined) this.fail(`${f.name}() needs ${p.name}`, at);
-        frame.define(p.name, { value: this.fit(v!, p.type, at), type: p.type });
+        frame.define(p.name, { value: this.fit(v!, p.type, at), type: p.type, ...(spreads[i] && { spread: spreads[i] }) });
       }
       const done = await this.exec(f.body, frame);
       const value = done?.kind === "return" ? done.value : null;
@@ -940,7 +975,12 @@ export class RunbookRunner {
     return chosen.map((s) => skillBlock(s.name, s.text)).join("\n");
   }
 
-  private async ask(e: Ask, frame: Frame): Promise<Value> {
+  /**
+   * A question to a model, as a marker or one of sample()'s (`sample`, at its temperature). When the runbook reads the
+   * distribution behind an answer (p() of a variable), a question of yes or no or of a from list asks for the
+   * logprobs of its first word, and the variable the answer goes into keeps it.
+   */
+  private async ask(e: Ask, frame: Frame, o: { temperature?: number; sample?: [number, number] } = {}): Promise<Value> {
     let token = this.checked.tokens.get(e)!;
     const line = e.span.line;
     this.line = line;
@@ -966,9 +1006,13 @@ export class RunbookRunner {
     const cut = token.kind !== "text" && token.kind !== "json";
     const think = this.reasoners.has(model) && (e.think || cut) ? "own" : e.think ? "cot" : undefined;
     const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
+    const temperature = o.temperature ?? this.env.temperature ?? 0;
+    const shapeless = unspread(token);
+    // a switch's answer goes into no variable: no p() reads it
+    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option";
     const d = model.startsWith(STACK)
       ? await this.askStack(model.slice(STACK.length), request, line)
-      : await this.decideSeeded(request, model, e.span);
+      : await this.decideSeeded(request, model, e.span, temperature, spreads);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(model);
     this.totals.inferences++;
     if (d.fallbackOf) this.totals.fallbacks++;
@@ -980,6 +1024,19 @@ export class RunbookRunner {
     if (token.kind === "choice" && typeof value === "string") value = items[token.options!.indexOf(value)] ?? value;
     const fallback = value === undefined && e.orElse !== undefined;
     if (fallback) value = await this.eval(e.orElse!, frame);
+    // the distribution behind the answer; a choice's answers are its items
+    let spread: Spread | Unread = shapeless ? { why: shapeless }
+      : o.sample ? { why: "it is one of sample()'s answers: p() of the list counts them" }
+      : !spreads ? { why: "the runbook did not ask for its distribution" }
+      : fallback ? { why: "the answer was the ?? value, not the model's" }
+      : model.startsWith(STACK) ? { why: "a stack answered it, and a stack gives no logprobs" }
+      : (d.spread ?? { why: `${d.model} did not answer` });
+    if ("probs" in spread && token.kind === "choice") {
+      const options = token.options!;
+      spread = { ...spread, probs: Object.fromEntries(Object.entries(spread.probs).map(([o, p]) => [keyOf(items[options.indexOf(o)] ?? o), p])) };
+    }
+    this.answered = { from: e, spread };
+    const p = "probs" in spread && value !== undefined ? (spread.probs[keyOf(value)] ?? 0) : undefined;
     this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
       ms: d.ms,
       inputTokens: d.inputTokens,
@@ -1005,7 +1062,11 @@ export class RunbookRunner {
       ...(d.thought && { thought: true }),
       ...(d.think && { think: d.think }),
       ...(fallback && { default: true }),
+      ...(temperature > 0 && { temperature }),
       ...(d.seeds && { seeds: d.seeds }),
+      ...(o.sample && { sample: o.sample }),
+      ...(p !== undefined && "probs" in spread && { p: rounded(p), spread: Object.fromEntries(Object.entries(spread.probs).map(([k, x]) => [k, rounded(x)])), mass: rounded(spread.mass) }),
+      ...(spreads && "why" in spread && { unread: spread.why }),
       ...(why && { error: why }),
       content: d.asked,
     });
@@ -1022,6 +1083,8 @@ export class RunbookRunner {
       ...(d.thought && { thought: true }),
       ...(d.think && { think: d.think }),
       ...(fallback && { default: true }),
+      ...(p !== undefined && { p }),
+      ...(o.sample && { sample: o.sample }),
       ...(why && { error: why }),
     });
     if (value === undefined)
@@ -1039,10 +1102,9 @@ export class RunbookRunner {
    * from the run's (seeds()): where the server honors it (llama.cpp, vLLM, Ollama), the same seed gives the same
    * answer, and kli run --seed asks the same again. At 0 the answer does not depend on a seed, and none is sent.
    */
-  private async decideSeeded(request: AskRequest, model: string, at: Span): Promise<Decision> {
-    const temperature = this.env.temperature ?? 0;
+  private async decideSeeded(request: AskRequest, model: string, at: Span, temperature: number, logprobs: boolean): Promise<Decision> {
     const seeds = temperature > 0 ? this.chance.seeds(this.name, at) : undefined;
-    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature, ...(seeds && { seeds }), signal: this.o.signal });
+    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature, ...(seeds && { seeds }), ...(logprobs && { logprobs }), signal: this.o.signal });
     this.chance.seeded += d.seeds?.length ?? 0;
     return d;
   }
@@ -1158,6 +1220,8 @@ export class RunbookRunner {
 
   private async builtin(e: Extract<Expr, { kind: "call" }>, frame: Frame): Promise<Value> {
     const at = e.span;
+    if (e.callee === "sample") return this.sample(e, frame);
+    if (e.callee === "p" || e.callee === "entropy" || e.callee === "minentropy") return this.uncertainty(e, frame);
     // what goes into a command goes in shell quotes: a value a model wrote never becomes another command
     if (e.callee === "bash" && e.args[0]?.kind === "text") {
       let command = "";
@@ -1280,6 +1344,56 @@ export class RunbookRunner {
       }
     }
     return this.fail(`${e.callee}() is not one of Kli's functions`, at);
+  }
+
+  /** The distribution a value comes with: an answer's, as the question gave it, or a variable's, which kept one. */
+  private spreadIn(e: Expr, frame: Frame): Spread | Unread | undefined {
+    if (e.kind === "ask") return this.answered?.from === e ? this.answered.spread : undefined;
+    if (e.kind === "name") return (frame.find(e.name) ?? this.globals.find(e.name))?.spread;
+    return undefined;
+  }
+
+  /**
+   * sample(?("…"), n): the same question asked n times, one after the other (a server that batches requests answers
+   * differently), each with a seed of its own from the run's; at the runbook's temperature, or at 1 when it has none:
+   * the model's own distribution, the one its logprobs give. The answers, in order.
+   */
+  private async sample(e: Extract<Expr, { kind: "call" }>, frame: Frame): Promise<Value> {
+    const q = e.args[0] as Ask;
+    const n = await this.eval(e.args[1]!, frame);
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) return this.fail(`sample() asks a question 1 or more times, and this is ${show(n)}`, e.args[1]!.span);
+    const t = this.env.temperature ?? 0;
+    const out: Value[] = [];
+    for (let i = 1; i <= n; i++) out.push(await this.ask(q, frame, { temperature: t > 0 ? t : 1, sample: [i, n] }));
+    return out;
+  }
+
+  /**
+   * p(x), entropy(x), minentropy(x). Of a list (samples), the share of each answer in it, and p is the share of the
+   * one that came most. Of a variable a question answered, the distribution behind its answer, and p is its answer's.
+   */
+  private async uncertainty(e: Extract<Expr, { kind: "call" }>, frame: Frame): Promise<Value> {
+    const f = e.callee;
+    const a = e.args[0]!;
+    const slot = a.kind === "name" ? (frame.find(a.name) ?? this.globals.find(a.name)) : undefined;
+    const value = slot ? slot.value : await this.eval(a, frame);
+    let probs: Record<string, number>;
+    let p: number;
+    if (Array.isArray(value)) {
+      if (!value.length) return this.fail(`${f}() of an empty list: there is no answer to count`, a.span);
+      probs = shares(value);
+      p = Math.max(...Object.values(probs));
+    } else {
+      const spread = slot?.spread;
+      if (!spread || !("probs" in spread)) {
+        const why = a.kind !== "name" ? "it takes a variable a question answered, or a list" : spread ? spread.why : `${a.name} did not get its value from a question`;
+        return this.fail(`${f}(${a.kind === "name" ? a.name : "…"}): ${why}. Sample the question to measure it: list<${typeof value === "boolean" ? "bool" : "text"}> r = sample(?("…"), 20); ${f}(r)`, a.span);
+      }
+      probs = spread.probs;
+      p = probs[keyOf(value)] ?? 0;
+    }
+    const all = Object.values(probs);
+    return f === "p" ? p : f === "entropy" ? entropy(all) : minEntropy(all);
   }
 
   /**
