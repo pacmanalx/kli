@@ -348,3 +348,22 @@ text main() {
   expect(c.spreads).toBe(false);
   expect(check('text main() {\n    bool b = ?("sim?");\n    return "${p(b)}";\n}').spreads).toBe(true);
 });
+
+test("slice 5, part 4: pulse() takes a source Kli knows and, to start from a time, one with its date and zone, the same pulse anywhere", () => {
+  expect(
+    errors(`text main(text t) {
+    env.seed = pulse("nist");
+    text a = pulse("nist", "2026-12-06 14:00 -03:00") + pulse("nist", "2026-12-06T17:00Z") + pulse("nist", t);
+    text b = pulse("rf") + pulse("nist", "14:00") + pulse("nist", "2026-12-06 14:00");
+    text c = pulse();
+    return a + b + c;
+}`),
+  ).toEqual([
+    '4: pulse() takes a source of entropy: "nist" (NIST\'s beacon), not "rf"',
+    '4: pulse()\'s time is a date, a time and its zone, so that it is the same pulse anywhere: "2026-12-06 14:00 -03:00" or "2026-12-06 17:00 UTC", not "14:00"',
+    '4: pulse()\'s time is a date, a time and its zone, so that it is the same pulse anywhere: "2026-12-06 14:00 -03:00" or "2026-12-06 17:00 UTC", not "2026-12-06 14:00"',
+    "5: pulse() takes 1 to 2 arguments, not 0",
+  ]);
+  // a runbook's own function cannot take the name
+  expect(errors(`text pulse() {\n    return "";\n}\ntext main() {\n    return pulse("nist");\n}`)).toEqual(["1: pulse is one of Kli's functions: give yours another name"]);
+});

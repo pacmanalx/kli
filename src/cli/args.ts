@@ -1,7 +1,7 @@
 import { SEED_FORMAT, seedOf } from "../core/index.ts";
 
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
-export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "lsp" | "help" | "version";
+export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "lsp" | "help" | "version";
 
 export interface Args {
   command: Command;
@@ -25,6 +25,10 @@ export interface Args {
   seed?: string;
   /** `kli run <file> name=value…`: main's arguments. */
   vars?: Record<string, string>;
+  /** `kli prereg <file> --pulse <time>`: the time the seed's pulse is taken from, as given (14:00, 2026-12-06 14:00, 10min). */
+  pulse?: string;
+  /** `kli run <file> --prereg <file>`: the pre-registration the run follows; its pulse gives the seed. */
+  prereg?: string;
 }
 
 export class ArgsError extends Error {
@@ -47,6 +51,8 @@ export function parseArgs(argv: string[]): Args {
   let permissionMode: Args["permissionMode"];
   let dry = false;
   let seed: string | undefined;
+  let pulse: string | undefined;
+  let prereg: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") {
@@ -61,6 +67,13 @@ export function parseArgs(argv: string[]): Args {
       const value = a === "--seed" ? argv[++i] : a.slice("--seed=".length);
       seed = value === undefined ? undefined : seedOf(value);
       if (!seed) throw new ArgsError(`--seed takes the seed of a run: ${SEED_FORMAT}`);
+    }
+    else if (a === "--pulse" || a.startsWith("--pulse=")) {
+      pulse = a === "--pulse" ? argv[++i] : a.slice("--pulse=".length);
+      if (!pulse) throw new ArgsError("--pulse needs a time: --pulse 14:00 (NIST's first pulse from then on gives the seed)");
+    } else if (a === "--prereg" || a.startsWith("--prereg=")) {
+      prereg = a === "--prereg" ? argv[++i] : a.slice("--prereg=".length);
+      if (!prereg) throw new ArgsError("--prereg needs the pre-registration's file: kli run x.runbook --prereg x.prereg.json");
     }
     else if (a === "-p" || a === "--print") print = true;
     else if (a === "-m" || a === "--model") {
@@ -86,18 +99,27 @@ export function parseArgs(argv: string[]): Args {
   }
   if (model && stack) throw new ArgsError("--model and --stack: choose one (a stack has its own models)");
   const [first, ...rest] = positional;
-  // kli run takes a .runbook file; "kli run the tests" stays a prompt
-  if (first === "run" && (rest[0]?.endsWith(".runbook") || dry)) {
-    if (stack) throw new ArgsError("--stack does not go with kli run: the runbook says which models it asks (env.model, env.decide)");
+  // kli run takes a .runbook file; "kli run the tests" stays a prompt; kli prereg writes what a run will be
+  if ((first === "run" && (rest[0]?.endsWith(".runbook") || dry)) || first === "prereg") {
+    const verb = first;
+    if (stack) throw new ArgsError(`--stack does not go with kli ${verb}: the runbook says which models it asks (env.model, env.decide)`);
     const [file, ...pairs] = rest;
-    if (!file) throw new ArgsError("kli run needs a runbook: kli run hello.runbook");
+    if (!file) throw new ArgsError(`kli ${verb} needs a runbook: kli ${verb} hello.runbook${verb === "prereg" ? " --pulse 14:00" : ""}`);
     const vars: Record<string, string> = {};
     for (const pair of pairs) {
       const m = /^([\p{L}_][\p{L}\p{N}_]*)=(.*)$/su.exec(pair);
-      if (!m) throw new ArgsError(`after the runbook, kli run takes main's arguments as name=value, not ${pair}`);
+      if (!m) throw new ArgsError(`after the runbook, kli ${verb} takes main's arguments as name=value, not ${pair}`);
       vars[m[1]!] = m[2]!;
     }
-    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }) };
+    if (verb === "prereg") {
+      if (!file.endsWith(".runbook")) throw new ArgsError(`kli prereg takes a file that ends in .runbook, not ${file}`);
+      if (!pulse) throw new ArgsError("kli prereg needs the time of the pulse the seed will come from: kli prereg x.runbook --pulse 14:00 (NIST's first pulse from then on)");
+      if (seed || prereg || dry) throw new ArgsError(`${seed ? "--seed" : prereg ? "--prereg" : "--dry"} does not go with kli prereg: the seed is the pulse's`);
+      return { command: "prereg", id: file, vars, model, pulse, print, json };
+    }
+    if (pulse) throw new ArgsError("--pulse goes with kli prereg; a run takes its pulse from the pre-registration: kli run x.runbook --prereg x.prereg.json");
+    if (seed && prereg) throw new ArgsError("--seed and --prereg: the pre-registration's pulse gives the seed; choose one");
+    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }), ...(prereg && { prereg }) };
   }
   // a runbook's name with something stuck after it is a typo or two command lines joined, not a prompt: in the VS Code
   // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026)
@@ -105,6 +127,8 @@ export function parseArgs(argv: string[]): Args {
     throw new ArgsError(`runbook not found: ${rest[0]} (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")`);
   if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
   if (seed) throw new ArgsError("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
+  if (prereg) throw new ArgsError("--prereg goes with kli run: kli run x.runbook --prereg x.prereg.json");
+  if (pulse) throw new ArgsError("--pulse goes with kli prereg: kli prereg x.runbook --pulse 14:00");
   const takes = first ? SUBCOMMANDS[first as Command] : undefined;
   if (!print && takes !== undefined && rest.length <= takes) return { command: first as Command, id: rest[0], model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
   return { command: "prompt", prompt: positional.join(" ") || undefined, model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
@@ -134,6 +158,8 @@ Usage:
   kli runbookbuilder [f]  a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried
   kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")
   kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
+  kli prereg <file> [a=b…] --pulse <time>
+                          pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed
   kli lsp                 the language server of runbooks, for an editor (the VS Code extension starts it)
   kli golem               show the mascot and its poses
 
@@ -143,6 +169,7 @@ Options:
   -p, --print             answer and exit, never start a session
       --permission-mode <m>  default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)
       --seed <hex>        kli run with an earlier run's seed: the same draws, and the same answers where a server takes a seed
+      --prereg <file>     kli run as pre-registered: the seed from its pulse (waited for), refused if the run differs
       --json              machine-readable output
   -h, --help              show this help
   -v, --version           show the version

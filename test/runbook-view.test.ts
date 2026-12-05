@@ -35,6 +35,11 @@ test("--dry says the command check() runs where kli runs, and why it stops when 
   expect(none[1]).toBe("  check() stops the runbook here: bun.lock shows no tests (no test script, no test files)");
 });
 
+test("--dry says a runbook takes a pulse from NIST's beacon: it goes to the network", () => {
+  const checked = checkRunbook(parseRunbook(`text main() {\n    env.seed = pulse("nist");\n    return "";\n}`, "s.runbook"));
+  expect(dryRun(checked, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main() · tools: pulse (NIST's beacon, on the network)");
+});
+
 test("a problem shows the line it is on, with a mark under the place", () => {
   const source = "text main() {\n  x = y + 1;\n  return \"\";\n}";
   const e = checkRunbook(parseRunbook(source)).errors[0]!;

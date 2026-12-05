@@ -243,6 +243,13 @@ from the logprobs of its first word, where the server gives them (llama.cpp, vLL
 the answer, and `if (p(x) < 0.8)` can ask a bigger model. `sample(?("…"), n)` asks the same question n times, each
 with its own seed, and `p`, `entropy` and `minentropy` (in bits) read how the answers spread.
 
+**A seed no one chose.** `env.seed = pulse("nist");` takes the seed from NIST's Randomness Beacon, a signed public
+pulse a minute; Kli checks its certificate, signature and output, and the trace keeps it whole for anyone to check.
+`kli prereg x.runbook --pulse 14:00` writes, before that pulse exists, what the run will be: its files by SHA-256, its
+arguments, its models and the pulse's time. Commit and push it before then; `kli run x.runbook --prereg
+x.prereg.json` waits for the pulse, refuses a run that differs, and runs with its seed: an experiment anyone can
+redo, whose seed no one could pick.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.
@@ -269,7 +276,8 @@ whether the docs still say what the code does, and fixes the details. The rest c
 | `kli locations` | where inference runs: locations, their providers, credentials |
 | `kli models [where]` | the models a location or provider offers |
 | `kli check [where]` | a one-word prompt to each provider's model (or to one), measured |
-| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking; with `--seed <hex>`, draw as an earlier run did |
+| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking; with `--seed <hex>`, draw as an earlier run did; with `--prereg <file>`, run as pre-registered |
+| `kli prereg <file> [a=b…] --pulse <time>` | pre-register a run: its files, arguments and models, and the NIST pulse its seed comes from |
 | `kli stackbuilder` · `kli runbookbuilder [file]` | the two pages in the browser |
 | `kli lsp` | the runbook language server, for an editor (the VS Code extension starts it) |
 | `kli sessions [id]` | recent sessions, or one session's trace |

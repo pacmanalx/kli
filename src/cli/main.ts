@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import {
   collectStats,
@@ -32,6 +32,21 @@ import {
   RunbookError,
   RunbookRunner,
   rescuers,
+  givenTime,
+  nistPulse,
+  preregDiffers,
+  preregFile,
+  preregister,
+  readPrereg,
+  PreregError,
+  pulseSeed,
+  sha256,
+  shownTime,
+  witness,
+  type Checked,
+  type Prereg,
+  type Pulse,
+  type Value,
   type Failure,
   type NodeResult,
   type RunbookRescue,
@@ -458,10 +473,12 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  ground       ${e.excerpts.length} excerpts · ${e.tokens} tokens${e.cut ? ` (${e.cut} left out)` : ""} · ${e.sources.map((x) => `${x.name} ${x.error ? `✕ ${x.error}` : `${x.kept}/${x.found}`}`).join(" · ")}`;
     case "runbook":
       return e.phase === "start"
-        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.given ? " (--seed)" : ""}`
+        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.prereg ? ` (the pulse of ${e.prereg.file})` : e.given ? " (--seed)" : ""}`
         : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws || e.seeded ? ` · ${used(e.draws ?? 0, e.seeded ?? 0)} from seed ${e.seed}` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
     case "seed":
-      return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: kli run --seed gave the run's seed" : ""}`;
+      return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: the run's seed was given (kli run --seed or --prereg)" : ""}`;
+    case "pulse":
+      return `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}`;
     case "decide": {
       const value =
         e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))
@@ -650,6 +667,7 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "stackbuilder") return serveBuilder(core);
   if (args.command === "runbookbuilder") return serveRunbookBuilder(core, args.id);
   if (args.command === "run") return runRunbook(core, args);
+  if (args.command === "prereg") return preregRunbook(core, args);
   return prompt(core, args);
 }
 
@@ -675,8 +693,8 @@ async function lsp(): Promise<number> {
  * it as kli -p answers: the run on stderr, what main returns on stdout, and what needs permission refused unless
  * --permission-mode lets file edits through.
  */
-async function runRunbook(core: Core, args: Args): Promise<number> {
-  const file = args.id!;
+/** A runbook read and checked as kli run checks it, or the exit code after its problems were said (on stderr). */
+function loadRunbook(core: Core, file: string): { source: string; checked: Checked } | number {
   if (!existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
   const source = readFileSync(file, "utf8");
   const err = useColor(process.stderr);
@@ -684,10 +702,9 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     process.stderr.write(errors.map((e) => runbookProblem(file, source, e, err)).join("\n\n") + "\n");
     return EXIT.usage;
   };
-  if (args.model) core.router.target(args.model);
-  let checked;
   // the skills are looked for from the runbook's folder up; the stacks are the config's, with one answer
   const { resolve: models, options } = runbookChecks(core.config, core.router, dirname(resolve(file)));
+  let checked;
   try {
     checked = checkRunbook(parseRunbook(source, file), models, options);
   } catch (e) {
@@ -695,34 +712,154 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     throw e;
   }
   if (checked.errors.length) return problems(checked.errors);
-  const main = checked.main!;
+  return { source, checked };
+}
+
+/** Who answers a runbook's questions when its text does not say: env.model (-m, else the config's) and env.decide (the triage's model, else env.model). */
+function runbookModels(core: Core, checked: Checked, model?: string): { model: string; decide: string } {
+  const m = checked.models.model ?? (model ? core.router.target(model).ref : core.defaultModel());
+  return { model: m, decide: checked.models.decide ?? core.config.triage?.model ?? m };
+}
+
+/** main's arguments from the command line, or the exit code after the problem was said. */
+function runbookArguments(file: string, source: string, checked: Checked, vars: Record<string, string>): Map<string, Value> | number {
+  try {
+    return mainArguments(checked.main!, vars);
+  } catch (e) {
+    if (e instanceof RunbookError) {
+      process.stderr.write(runbookProblem(file, source, e, useColor(process.stderr)) + "\n");
+      return EXIT.usage;
+    }
+    throw e;
+  }
+}
+
+/**
+ * kli prereg: writes what a run of the runbook will be, before the pulse its seed comes from exists: its files (by
+ * SHA-256), main's arguments, the models and the time of NIST's pulse. Committed and pushed before that time, it shows
+ * no one chose the seed; kli run --prereg follows it.
+ */
+async function preregRunbook(core: Core, args: Args): Promise<number> {
+  const file = args.id!;
+  const err = useColor(process.stderr);
+  if (args.model) core.router.target(args.model);
+  const loaded = loadRunbook(core, file);
+  if (typeof loaded === "number") return loaded;
+  const { source, checked } = loaded;
+  const values = runbookArguments(file, source, checked, args.vars ?? {});
+  if (typeof values === "number") return values;
+  const given = givenTime(args.pulse!);
+  if ("why" in given) throw new ArgsError(`--pulse: ${given.why}`);
+  // NIST's pulses are on the minute: a time between two is the next one's, said as it is
+  const time = { at: new Date(Math.ceil(given.at.getTime() / 60_000) * 60_000) };
+  if (time.at.getTime() <= Date.now()) throw new ArgsError(`--pulse: the pulse comes after its pre-registration, and ${shownTime(time.at)} has passed`);
+  const out = preregFile(file);
+  const shownOut = relative(process.cwd(), out) || out;
+  if (existsSync(out)) throw new ArgsError(`${shownOut} exists: a pre-registration is not written over (once pushed, it is the record); remove it to write another`);
+  const models = runbookModels(core, checked, args.model);
+  const p = preregister(checked, { dir: dirname(out), args: args.vars ?? {}, models, from: time.at, kli: pkg.version });
+  writeFileSync(out, JSON.stringify(p, null, 2) + "\n");
+  const files = Object.keys(p.files);
+  const listed = Object.entries(p.args).map(([k, v]) => `${k}=${v}`).join(" ");
+  const runbook = relative(process.cwd(), resolve(file)) || file;
+  const rows = [
+    `${green("●", err)} pre-registration ${shownOut}`,
+    `  runbook  ${runbook}${files.length > 1 ? ` · ${files.length} files with their SHA-256 (${files.slice(1).join(", ")})` : " · its SHA-256"}`,
+    ...(listed ? [`  args     ${listed}`] : []),
+    `  models   env.model ${models.model} · env.decide ${models.decide}`,
+    `  seed     NIST's first pulse from ${shownTime(time.at)} on, ${untilText(time.at.getTime() - Date.now())}; NIST gives it about a minute later`,
+    dim(`  Commit and push it before ${shownTime(time.at)}: the push's date shows it came before the pulse. Then: kli run ${runbook} --prereg ${shownOut}`, err),
+  ];
+  process.stderr.write(rows.join("\n") + "\n");
+  return EXIT.ok;
+}
+
+/** How long until something, in words: in 2 h 10 min, in 40 s. */
+function untilText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `in ${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+async function runRunbook(core: Core, args: Args): Promise<number> {
+  const file = args.id!;
+  const err = useColor(process.stderr);
+  if (args.model) core.router.target(args.model);
+  const loaded = loadRunbook(core, file);
+  if (typeof loaded === "number") return loaded;
+  const { source, checked } = loaded;
+
+  // kli run --prereg: the run must be the one pre-registered; main's arguments are its, when the command gives none
+  let prereg: { p: Prereg; file: string; sha256: string } | undefined;
+  if (args.prereg) {
+    const pfile = resolve(args.prereg);
+    const p = readPrereg(pfile);
+    let models: { model: string; decide: string };
+    try {
+      models = runbookModels(core, checked, args.model);
+    } catch (e) {
+      throw new ArgsError((e as Error).message);
+    }
+    const vars = args.vars && Object.keys(args.vars).length ? args.vars : p.args;
+    const differs = preregDiffers(p, checked, { dir: dirname(pfile), args: vars, models });
+    if (differs.length) {
+      process.stderr.write(red(`this run is not the one ${args.prereg} pre-registers:`, err) + "\n" + differs.map((d) => `  ${d}`).join("\n") + "\n");
+      return EXIT.usage;
+    }
+    args = { ...args, vars };
+    prereg = { p, file: relative(process.cwd(), pfile) || pfile, sha256: sha256(readFileSync(pfile)) };
+  }
 
   if (args.dry) {
     let model: string;
+    let decide: string;
     try {
-      model = checked.models.model ?? (args.model ? core.router.target(args.model).ref : core.defaultModel());
+      ({ model, decide } = runbookModels(core, checked, args.model));
     } catch (e) {
       model = `(no model: ${(e as Error).message})`;
+      decide = checked.models.decide ?? core.config.triage?.model ?? model;
     }
-    const decide = checked.models.decide ?? core.config.triage?.model ?? model;
     // check() runs where kli runs: what it finds there, said before anything runs
     const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;
     console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check));
+    if (prereg) console.log(dim(`pre-registered in ${prereg.file}: the seed comes from NIST's first pulse from ${shownTime(new Date(prereg.p.pulse.from))} on`, useColor(process.stdout)));
     return EXIT.ok;
   }
 
-  let values;
-  try {
-    values = mainArguments(main, args.vars ?? {});
-  } catch (e) {
-    if (e instanceof RunbookError) return problems([e]);
-    throw e;
+  const values = runbookArguments(file, source, checked, args.vars ?? {});
+  if (typeof values === "number") return values;
+  const controller = new AbortController();
+  process.once("SIGINT", () => controller.abort());
+
+  const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
+  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${basename(checked.program.file).replace(/\.runbook$/, "")}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}\n`);
+
+  // the pre-registration's pulse: waited for when it is not out yet, checked, and the seed of the run
+  let pulse: Pulse | undefined;
+  if (prereg) {
+    const from = new Date(prereg.p.pulse.from);
+    const notice = await witness(resolve(prereg.file), from);
+    if (notice && !args.json) process.stderr.write(yellow(`  ${notice}`, err) + "\n");
+    try {
+      pulse = await nistPulse(from, {
+        signal: controller.signal,
+        onWait: (f) => args.json || process.stderr.write(dim(`  waiting for NIST's pulse of ${shownTime(f)}: NIST gives it about a minute later, ${untilText(f.getTime() + 60_000 - Date.now())} (Ctrl+C stops)`, err) + "\n"),
+      });
+    } catch (e) {
+      if (controller.signal.aborted) {
+        if (!args.json) process.stderr.write(yellow("interrupted", err) + "\n");
+        return EXIT.interrupted;
+      }
+      process.stderr.write(red(`kli: ${(e as Error).message}`, err) + "\n");
+      return EXIT.failure;
+    }
+    if (!args.json) process.stderr.write(dim(`  NIST's pulse ${pulse.index} of ${shownTime(new Date(pulse.time))} · checked · seed ${pulseSeed(pulse)}`, err) + "\n");
   }
+
   const workspace = new Workspace(process.cwd());
   workspace.mode = args.permissionMode ?? "default";
   workspace.alone = "kli run has no one to ask (with --permission-mode acceptEdits, file edits go through)";
-  const controller = new AbortController();
-  process.once("SIGINT", () => controller.abort());
   const trace = core.trace("run");
   const runner = new RunbookRunner(checked, {
     router: core.router,
@@ -730,7 +867,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     workspace,
     config: core.config,
     model: args.model,
-    ...(args.seed && { seed: args.seed }),
+    ...(pulse ? { seed: pulseSeed(pulse), pulse, prereg: { file: prereg!.file, sha256: prereg!.sha256 } } : args.seed && { seed: args.seed }),
     signal: controller.signal,
     // a runbook run() reads is checked as this one was; its skills are looked for from the folder up
     check: runbookChecks(core.config, core.router, process.cwd()),
@@ -741,8 +878,6 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
           if (line !== undefined) process.stderr.write(line + "\n");
         },
   });
-  const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runner.name}${given.length ? ` (${given.join(", ")})` : ""}\n`);
   const r = await runner.run(values, args.vars ?? {});
   if (!args.json && r.error) process.stderr.write(runbookProblem(file, source, r.error, err) + "\n");
   // it stopped on an error: the config's fallback finishes the work, or explains what failed and where (on stderr:
@@ -817,7 +952,7 @@ main(process.argv.slice(2)).then(
   (code) => (process.exitCode = code),
   (e: unknown) => {
     const color = useColor(process.stderr);
-    if (e instanceof ArgsError || e instanceof ConfigError) {
+    if (e instanceof ArgsError || e instanceof ConfigError || e instanceof PreregError) {
       process.stderr.write(red(`kli: ${e.message}`, color) + "\n");
       process.exitCode = EXIT.usage;
     } else if (e instanceof ProviderError) {

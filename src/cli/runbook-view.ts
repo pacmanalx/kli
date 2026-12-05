@@ -76,9 +76,9 @@ export function dryRun(
   const args = main?.params.map((p) => (p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
   // check() never asks: it runs the project's own check, said here as it will run
   const checks = (c: NonNullable<typeof check>) => (c.command ? `check (runs ${c.command}${"none" in c.fence ? `, without a fence: ${c.fence.none}` : ""})` : "check (finds none here)");
-  const tools = ["read", "write", "append", "glob", "grep", "bash", "check"]
+  const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse"]
     .filter((f) => calls.has(f))
-    .map((f) => (f === "check" ? (check ? checks(check) : "check") : BUILTINS[f]!.asks ? `${f} (asks)` : f));
+    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? "pulse (NIST's beacon, on the network)" : BUILTINS[f]!.asks ? `${f} (asks)` : f));
   const tasks = points.some((p) => p.marker.kind === "task");
   const head = [
     file,

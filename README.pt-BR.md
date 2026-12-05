@@ -246,6 +246,13 @@ decidindo pela resposta, e um `if (p(x) < 0.8)` pode perguntar a um modelo maior
 pergunta n vezes, cada uma com a sua semente, e o `p`, a `entropy` e a `minentropy` (em bits) medem como as respostas
 se espalham.
 
+**Uma semente que ninguém escolheu.** O `env.seed = pulse("nist");` tira a semente do farol de aleatoriedade do NIST,
+um pulso público e assinado por minuto; o Kli confere o certificado, a assinatura e a saída, e o rastro o guarda
+inteiro para quem quiser conferir. O `kli prereg x.runbook --pulse 14:00` grava, antes de o pulso existir, o que a
+rodada vai ser: os arquivos pelo SHA-256, os argumentos, os modelos e a hora do pulso. Com o commit e o push antes da
+hora, o `kli run x.runbook --prereg x.prereg.json` espera o pulso, recusa a rodada que difere e roda com a semente
+dele: um experimento que qualquer pessoa refaz, com uma semente que ninguém pôde escolher.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.
@@ -273,7 +280,8 @@ fatia a fatia.
 | `kli locations` | onde a inferência roda: os locais, os provedores deles, as credenciais |
 | `kli models [onde]` | os modelos que um local ou um provedor oferece |
 | `kli check [onde]` | um pedido de uma palavra ao modelo de cada provedor (ou de um), medido |
-| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar; com `--seed <hex>`, sorteia como uma rodada anterior |
+| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar; com `--seed <hex>`, sorteia como uma rodada anterior; com `--prereg <arquivo>`, roda como foi pré-registrado |
+| `kli prereg <arquivo> [a=b…] --pulse <hora>` | pré-registra uma rodada: os arquivos, os argumentos, os modelos e o pulso do NIST de onde vem a semente |
 | `kli stackbuilder` · `kli runbookbuilder [arquivo]` | as duas páginas no navegador |
 | `kli lsp` | o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o inicia) |
 | `kli sessions [id]` | as sessões recentes, ou o rastro de uma |
