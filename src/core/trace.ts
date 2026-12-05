@@ -128,8 +128,21 @@ export type TraceEvent =
       default?: boolean;
       /** The model asked, when a fallback answered in its place. */
       fallbackOf?: string;
+      /** The temperature it was asked at, when above 0 (sample() asks at 1 when the runbook sets none). */
+      temperature?: number;
       /** The seeds its answers came with (a temperature above 0, a provider that takes one): kli run --seed asks the same again. */
       seeds?: number[];
+      /** One of sample()'s answers: which, of how many. */
+      sample?: [number, number];
+      /**
+       * The distribution behind the answer, read from the logprobs of its first word (the runbook reads it with p()):
+       * the answer's probability, each answer's, and how much of the first word's went to the answers.
+       */
+      p?: number;
+      spread?: Record<string, number>;
+      mass?: number;
+      /** Why the distribution the runbook reads could not be read (no logprobs, a ?? value, a stack…). */
+      unread?: string;
       error?: string;
       content?: string;
     }

@@ -1173,8 +1173,62 @@ text main(int n = 4) {
   o `runbook` do fim, quantas respostas tiveram semente (`seeded`). O `kli sessions <id>` mostra todas.
 - **Sem semente, por enquanto:** as tarefas `!("…")` (cada passo é uma conversa com ferramentas, e repeti-la pede mais
   que a semente) e uma stack num marcador.
-- **Fica para as próximas partes:** o `sample(?("…"), n)`, o `p()` e a `entropy()`; e a semente que vem de uma fonte
-  de entropia (`env.seed = entropy("…")`).
+- **Ficaram para a parte 3** (abaixo) o `sample(?("…"), n)`, o `p()` e a `entropy()`; e, para depois, a semente que
+  vem de uma fonte de entropia (`env.seed = entropy("…")`).
+
+**A quinta fatia, parte 3** (05/12/2026, Kli 0.15.0): a incerteza de uma decisão, pelos `logprobs` ou por amostras.
+
+```c
+model forte = "gpubox/vllm/qwen3-32b";
+
+text main(int n = 30) {
+    bool vale = ?("Vale a pena reescrever um sistema legado do zero?");
+    if (p(vale) < 0.8)                   // incerto: a mesma pergunta a um modelo maior
+        vale = ?forte("Vale a pena reescrever um sistema legado do zero?");
+    list<bool> r = sample(?("Vale a pena reescrever um sistema legado do zero?"), n);
+    print("H = ${entropy(r)} bit · min-entropia = ${minentropy(r)} bit");
+    return "$vale";
+}
+```
+
+- **`p(x)`** de uma variável que recebeu a resposta de uma pergunta de sim ou não ou de um `from lista` é a
+  probabilidade dessa resposta, lida dos `logprobs` da primeira palavra. O pedido traz as 20 alternativas mais
+  prováveis daquele token, e cada uma conta para a resposta que ela começa: `Yes`, ` yes` e `S` (de "sim") contam
+  para o sim, e um token que começa duas opções não conta. É a regra do experimento de calibração do lab (29/11). O
+  `if` continua decidindo pela resposta lida: o `p()` só diz o quão certa ela era.
+- **Só pede os `logprobs` quem os lê:** um runbook com `p()`, `entropy()` ou `minentropy()` de uma variável. As outras
+  perguntas vão como antes. Eles vêm dos servidores compatíveis com OpenAI que os devolvem: o llama.cpp, o vLLM e o
+  Ollama (que, na 0.40, os devolve também no streaming). Uma API que recusa o campo (um modelo de raciocínio da
+  OpenAI, por exemplo) recebe o pedido de novo sem ele, e a tela avisa uma vez. O Gemini, a Anthropic e os CLIs
+  respondem sem eles.
+- **A distribuição segue o valor:** para outra variável (`bool b = a;`) e para o parâmetro de uma função. Um valor
+  novo, que não veio de uma pergunta, fica sem ela.
+- **Sem distribuição, o runbook para na linha do `p()`,** diz por quê e mostra como medir por amostras. Os motivos:
+  - o modelo não deu `logprobs`;
+  - a pergunta foi com `think`, e a resposta veio depois do raciocínio;
+  - a resposta foi a do `??`, ou veio de uma stack;
+  - a primeira palavra não era a resposta lida;
+  - a pergunta dá um texto, um número ou JSON, que não cabem numa palavra. O `check` já recusa o `p()` de um número
+    ou de um `struct`.
+- **`sample(?("…"), n)`** faz a mesma pergunta `n` vezes e devolve a lista das respostas. As perguntas vão uma depois
+  da outra, porque um servidor que junta pedidos em paralelo responde diferente, e cada uma leva a sua semente (parte
+  2). O que cada resposta é vem da lista: `list<bool> r = sample(…)` pergunta sim ou não. Sem `env.temperature`, as
+  amostras vão com temperatura 1, que é a distribuição do próprio modelo, a mesma que os `logprobs` medem; com ela,
+  vão na do runbook. O `--dry` diz quantas (`20 samples`).
+- **De uma lista** (as amostras ou qualquer outra), o `p()` é a parcela da resposta que mais veio, e a `entropy()` e a
+  `minentropy()` medem as parcelas.
+- **`entropy(x)`** é a entropia de Shannon, em bits: 0 é certeza, e entre duas respostas 1 é uma moeda.
+  **`minentropy(x)`** é a min-entropia, −log₂ da probabilidade da resposta mais provável: o pior caso.
+- **Medido em 05/12/2026,** no Ollama local, com o qwen2.5:7b:
+  - "Vale a pena reescrever um sistema legado do zero?" deu p = 0,52 para o sim pelos `logprobs`, e 30 amostras na
+    temperatura 1 deram 15 sins (H = 1 bit);
+  - "Python é uma linguagem lenta?" deu p = 1 para o não: nenhuma das 20 alternativas era um sim.
+- **Rastro:** o `decide` traz o `p`, a distribuição (`spread`) e a `mass` (quanto da primeira palavra foi para as
+  respostas), ou o `unread`, com o motivo. Cada amostra traz `sample` (qual, de quantas) e a `temperature`. A tela
+  mostra `p 0.52` e `sample 3/30` na linha da decisão.
+- **Fica para depois:**
+  - a medição conjunta e o `superpose`/`collapse`, cuja sintaxe ainda está em aberto;
+  - as fontes de entropia (`env.seed = entropy("rf")`): o `entropy()` de um texto escrito fica reservado para elas.
 
 **Fora destas fatias, por enquanto:**
 
@@ -1185,7 +1239,7 @@ text main(int n = 4) {
 - **A versão compacta de uma skill.**
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
-`skills.ts` e `chance.ts` (a semente e os sorteios). A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+`skills.ts`, `chance.ts` (a semente e os sorteios) e `uncertainty.ts` (o `p()` e a entropia). A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1398,8 +1452,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia:** o resto da incerteza (as amostras, o `p()` e as fontes de entropia; os sorteios e a
-   semente de cada pedido estão feitos, Kli 0.13.0 e 0.14.0); o motor combinatório; o replay, o
+7. **Os runbooks, fatia a fatia:** o resto da incerteza (a medição conjunta, o `superpose` e as fontes de entropia; os
+   sorteios, a semente de cada pedido, o `p()` e as amostras estão feitos, Kli 0.13.0 a 0.15.0); o motor
+   combinatório; o replay, o
    `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 

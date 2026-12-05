@@ -1,7 +1,7 @@
 import { secret } from "../secrets.ts";
 import { ProviderError, type Message, type OpenAIProviderConfig, type ToolCall } from "../types.ts";
 import { getJson, streamSse } from "./http.ts";
-import type { ChatRequest, ChatResponse, Provider } from "./provider.ts";
+import type { ChatRequest, ChatResponse, Provider, TokenChoice } from "./provider.ts";
 
 type Headers = () => Promise<Record<string, string>>;
 
@@ -83,6 +83,8 @@ export function callsInText(text: string, offered: string[]): { calls: ToolCall[
 const NO_TOOLS = /tool|function|jinja/i;
 /** An API that does not take a seed says so in a 400 or a 422 that names it. */
 const NO_SEED = /seed/i;
+/** One that does not give logprobs (a reasoning model of OpenAI's, a server without them) says so the same way. */
+const NO_LOGPROBS = /logprob/i;
 
 /**
  * OpenAI-compatible chat API over plain HTTP (no SDK). `auth` replaces the API key when the endpoint needs another
@@ -93,6 +95,8 @@ export class OpenAIProvider implements Provider {
   private noTools = false;
   /** The API refused a seed once: from then on it is asked without one. */
   private noSeed = false;
+  /** The API refused logprobs once: from then on it is asked without them. */
+  private noLogprobs = false;
   /** The model wrote a tool call as text once: said on screen that time only. */
   private wroteCalls = false;
   /** The context the server keeps for the model (Ollama's /api/ps), null when it does not say; asked once. */
@@ -113,31 +117,39 @@ export class OpenAIProvider implements Provider {
   async chat(request: ChatRequest): Promise<ChatResponse> {
     const offered = request.tools?.length && !this.noTools ? request.tools : undefined;
     const seed = request.seed !== undefined && !this.noSeed ? request.seed : undefined;
+    const logprobs = request.logprobs && !this.noLogprobs ? request.logprobs : undefined;
     try {
-      return await this.call(request, offered, seed);
+      return await this.call(request, offered, seed, logprobs);
     } catch (e) {
       if (!(e instanceof ProviderError)) throw e;
-      // a seed is a nicety: an API that refuses one answers without it, and is not sent one again
-      if (seed !== undefined && (e.status === 400 || e.status === 422) && NO_SEED.test(e.message)) {
-        this.noSeed = true;
+      // a seed and logprobs are niceties: an API that refuses one answers without it, and is not asked for it again
+      const refused =
+        seed !== undefined && NO_SEED.test(e.message) ? "seed"
+        : logprobs && NO_LOGPROBS.test(e.message) ? "logprobs"
+        : undefined;
+      if (refused && (e.status === 400 || e.status === 422)) {
+        if (refused === "seed") this.noSeed = true;
+        else this.noLogprobs = true;
         const r = await this.chat(request);
-        const notice = `${this.name} does not take a seed (${e.message.slice(0, 120)}): it answered without one`;
+        const notice = refused === "seed" ? `${this.name} does not take a seed (${e.message.slice(0, 120)}): it answered without one` : `${this.name} does not give logprobs (${e.message.slice(0, 120)}): it answered without them`;
         return { ...r, notice: r.notice ? `${r.notice} · ${notice}` : notice };
       }
       if (!offered || e.status !== 400 || !NO_TOOLS.test(e.message)) throw e;
       this.noTools = true;
-      const r = await this.call(request, undefined, seed);
+      const r = await this.call(request, undefined, seed, logprobs);
       return { ...r, notice: `${this.name} does not take tools (${e.message.slice(0, 120)}): it answered without them` };
     }
   }
 
-  private async call({ messages, temperature, maxTokens, signal, onDelta }: ChatRequest, tools: ChatRequest["tools"], seed: number | undefined): Promise<ChatResponse> {
+  private async call({ messages, temperature, maxTokens, signal, onDelta }: ChatRequest, tools: ChatRequest["tools"], seed: number | undefined, logprobs: number | undefined): Promise<ChatResponse> {
     const apiKey = this.config.apiKeyEnv ? secret(this.config.apiKeyEnv) : undefined;
     const headers = this.auth ? await this.auth() : apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
     let text = "";
     let usage: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } | undefined;
     // tool calls come in pieces, by index: the id and the name first, then the arguments a bit at a time
     const calls = new Map<number, { id?: string; name: string; args: string }>();
+    // the answer's tokens with their alternatives, a few in each piece
+    const tokens: TokenChoice[] = [];
     await streamSse({
       provider: this.name,
       url: `${this.config.url.replace(/\/+$/, "")}/chat/completions`,
@@ -151,6 +163,7 @@ export class OpenAIProvider implements Provider {
         ...(temperature !== undefined && { temperature }),
         ...(maxTokens !== undefined && { max_tokens: maxTokens }),
         ...(seed !== undefined && { seed }),
+        ...(logprobs && { logprobs: true, top_logprobs: logprobs }),
         ...(tools && { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }),
       },
       signal,
@@ -163,6 +176,11 @@ export class OpenAIProvider implements Provider {
         if (typeof delta?.content === "string" && delta.content) {
           text += delta.content;
           onDelta?.(delta.content);
+          // only the answer's tokens: a model that reasons sends its reasoning's (and, on Ollama, the gpt-oss
+          // channel marks: <|channel|>analysis…) in pieces with no content (05/12/2026)
+          for (const t of chunk.choices[0].logprobs?.content ?? [])
+            if (typeof t?.token === "string" && typeof t.logprob === "number")
+              tokens.push({ token: t.token, logprob: t.logprob, top: (t.top_logprobs ?? []).filter((x: { token?: unknown; logprob?: unknown }) => typeof x?.token === "string" && typeof x.logprob === "number").map((x: { token: string; logprob: number }) => ({ token: x.token, logprob: x.logprob })) });
         }
         for (const [i, piece] of (delta?.tool_calls ?? []).entries()) {
           const index = typeof piece.index === "number" ? piece.index : i;
@@ -187,7 +205,7 @@ export class OpenAIProvider implements Provider {
     if (written && !this.wroteCalls) notices.push(`${this.name}: the model wrote its tool calls as text; Kli runs them as calls`);
     if (written) this.wroteCalls = true;
     const notice = notices.filter(Boolean).join(" · ");
-    return { text: written ? written.text : text, ...counts, ...(written ? { toolCalls: written.calls } : toolCalls.length && { toolCalls }), ...(notice && { notice }), ...(seed !== undefined && { seed }) };
+    return { text: written ? written.text : text, ...counts, ...(written ? { toolCalls: written.calls } : toolCalls.length && { toolCalls }), ...(notice && { notice }), ...(seed !== undefined && { seed }), ...(logprobs && tokens.length && { logprobs: tokens }) };
   }
 
   /**

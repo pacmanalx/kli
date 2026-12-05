@@ -19,6 +19,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Onde uma skill do `#include` mora, o corpo, a seção | `src/core/runbook/skills.ts` |
 | Executar: escopos, laços, `env`, as funções do Kli, as tarefas, a stack num marcador, o rastro | `src/core/runbook/run.ts` |
 | A semente mestra e os sorteios (`random`, `pick`, `shuffle`, a ordem do `from`) | `src/core/runbook/chance.ts` (`Chance`, `numbers`, `seedOf`) |
+| A incerteza: a distribuição dos `logprobs`, as parcelas de uma lista, a entropia | `src/core/runbook/uncertainty.ts` (`spreadOf`, `shares`, `entropy`, `minEntropy`); as respostas de cada pergunta em `answersOf` (`ask.ts`) |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
 | `/runbook` na tela cheia (lista, árvore, Esc, Ctrl+B, `/jobs`) | `src/cli/tui.ts` (`runbookCommand`, `runRunbook`) e o desenho em `runbook-view.ts` (`RunbookView`, `runbookRows`) |
@@ -191,6 +192,24 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   API. A resposta diz se a semente foi (`ChatResponse.seed`): o `decide` guarda as `seeds`, e só elas contam em
   `seeded`. As tarefas e a stack num marcador não levam semente. No Ollama, com o qwen2.5:7b a 1,2, a mesma semente
   repetiu a resposta em 8 de 8 pares, e sem ela em 0 de 8 (05/12/2026).
+- **O `p()`, a `entropy()` e a `minentropy()`** (fatia 5, parte 3; Kli 0.15.0; `uncertainty.ts`):
+  - **de uma variável:** a distribuição por trás da resposta, dos `logprobs` da primeira palavra (a primeira com letra
+    ou número: aspas, crases e negrito antes são embrulho). Cada uma das 20 alternativas (`TOP_LOGPROBS`) conta para a
+    resposta que ela começa, ou que começa ela, e a que começa duas não conta: a regra do experimento 6 do lab
+    (`spreadOf`). A primeira palavra tem de ser a resposta lida, senão não há distribuição;
+  - **só o sim ou não e o `from lista`:** um `case` não vai para variável, e um texto, um número ou JSON não cabem numa
+    palavra (`unspread`). O `check` recusa o `p()` de um número, de um `struct` ou do que não é variável nem lista;
+  - **os `logprobs` só vão quando o runbook lê a distribuição de uma variável** (`Checked.spreads`): as outras
+    perguntas não mudam. A variável guarda a distribuição no `Slot.spread` (`answered`, `spreadIn`), que segue numa
+    cópia (`b = a`) e num parâmetro de função, e some com um valor novo (`store`);
+  - **sem ela, o `p()` para na linha** com o motivo (sem `logprobs`, `think`, o `??`, uma stack, a primeira palavra,
+    o tipo) e o jeito de medir por amostras;
+  - **de uma lista:** as parcelas de cada resposta (`shares`, por `keyOf`), e o `p()` é a da que mais veio.
+- **`sample(?("…"), n)`:** a mesma pergunta `n` vezes, uma depois da outra (um servidor que junta pedidos responde
+  diferente), cada uma com a sua semente; na temperatura do runbook, ou 1 sem ela (a distribuição do próprio modelo,
+  a que os `logprobs` medem). O tipo de cada resposta vem da lista (`list<bool> r = sample(…)`); fora de uma lista com
+  tipo, texto. O primeiro argumento tem de ser um marcador (um texto num argumento é texto). O `--dry` diz `20
+  samples`. Cada amostra é uma decisão na tela e no rastro (`sample: [i, n]`), e as medidas da linha as somam.
 - **`env.seed` e `--seed`** (`seedOf`): hex até 64 dígitos, com zeros à esquerda, iguais no `kli run --seed`, no
   `/runbook … --seed` e no `env.seed`. O `env.seed` só vale antes do primeiro uso da semente, um sorteio ou uma
   pergunta com temperatura (`Chance.used`; depois, o runbook para na linha);
@@ -223,6 +242,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
   `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve
   sorteio ou resposta com semente (`seedLine`), para o `--seed`.
+- **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
+  as respostas) quando o runbook lê a distribuição, ou `unread` com o motivo; `temperature` acima de 0; `sample` numa
+  amostra. A linha da tela mostra `p 0.52` e `sample 3/30`.
 - **`decide`** por marcador: a linha (marca `line`), o tipo, quem respondeu, o tempo, o valor (um texto não: vai o
   tamanho, e o texto está no `response`), `retried`, `default` (o `??`), o motivo, e no `content` a **mensagem exata**
   que o modelo recebeu, com os valores. Sem ela, não se audita nem se repete uma decisão.
@@ -251,9 +273,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
-Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 e 2 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
-0.13.0), e a semente de cada pedido a um modelo (Kli 0.14.0). Faltam dela as amostras e o `p()`, e as fontes de
-entropia.
+Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 a 3 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
+0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), e o `p()`, a entropia e as amostras (Kli 0.15.0). Faltam
+dela a medição conjunta e o `superpose`/`collapse` (sintaxe em aberto) e as fontes de entropia, que vão usar o
+`entropy("…")` de um texto escrito (hoje recusado).
 Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 

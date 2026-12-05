@@ -138,6 +138,8 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       const q = escaped(e.question).replace(/\s+/g, " ");
       const question = `?("${cutText(q, 48)}")`;
       const flags = [
+        ...(e.p !== undefined ? [`p ${e.p.toFixed(2)}`] : []),
+        ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),

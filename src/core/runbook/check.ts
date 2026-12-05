@@ -68,6 +68,8 @@ export interface Checked {
   skills: Skill[];
   /** The Kli functions it calls (read, write, bash…). */
   calls: Set<string>;
+  /** It reads the distribution behind an answer (p(), entropy() or minentropy() of a variable): its questions ask for logprobs. */
+  spreads: boolean;
   /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
   models: { model?: string; decide?: string; vars: Record<string, string> };
   /** The runbooks it includes, by the function their main becomes. */
@@ -120,6 +122,11 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   random: { min: 0, max: 0, returns: "num" },
   pick: { min: 1, max: 1, returns: "any" },
   shuffle: { min: 1, max: 1, returns: "list" },
+  // the uncertainty (uncertainty.ts): the same question asked n times, and the distribution of an answer or a list
+  sample: { min: 2, max: 2, returns: "list" },
+  p: { min: 1, max: 1, returns: "num" },
+  entropy: { min: 1, max: 1, returns: "num" },
+  minentropy: { min: 1, max: 1, returns: "num" },
   stack: { min: 1, max: 1, returns: "model" },
   run: { min: 1, max: 20, returns: "any" },
   runbooks: { min: 0, max: 1, returns: "list", of: "text" },
@@ -169,6 +176,7 @@ class Checker {
   private readonly points: Point[] = [];
   private readonly tokens = new Map<Ask, Token>();
   private readonly calls = new Set<string>();
+  private spreads = false;
   private readonly models: Checked["models"] = { vars: {} };
   private readonly functions = new Map<string, Func>();
   private readonly structs = new Map<string, StructDecl>();
@@ -243,6 +251,7 @@ class Checker {
       structs: this.structs,
       skills: this.skills,
       calls: this.calls,
+      spreads: this.spreads,
       models: this.models,
       uses: this.uses,
       imported: this.imported,
@@ -613,7 +622,7 @@ class Checker {
         return { type: o.type === "text" ? "text" : (o.of ?? "any"), ...(o.type === "list" && o.ref?.of && { ref: o.ref.of }) };
       }
       case "call":
-        return this.call(e, scope);
+        return this.call(e, scope, want);
       case "unary":
         if (e.op === "not") {
           this.expr(e.operand, scope, { type: "bool" });
@@ -629,12 +638,14 @@ class Checker {
     }
   }
 
-  private call(e: Extract<Expr, { kind: "call" }>, scope: Scope): Var {
+  private call(e: Extract<Expr, { kind: "call" }>, scope: Scope, want?: Want): Var {
     const b = BUILTINS[e.callee];
     if (b) {
       this.calls.add(e.callee);
       if (e.args.length < b.min || e.args.length > b.max)
         this.err(`${e.callee}() takes ${b.min === b.max ? b.min : `${b.min} to ${b.max}`} argument${b.max === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
+      if (e.callee === "sample") return this.sample(e, scope, want);
+      if (e.callee === "p" || e.callee === "entropy" || e.callee === "minentropy") return this.spread(e, scope);
       const drawn = e.callee === "pick" || e.callee === "shuffle";
       const given = e.args.map((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : e.callee === "run" && i > 0 ? undefined : drawn ? { type: "list" } : { type: "text" }));
       // pick and shuffle draw from a list: pick gives one of its items, with the items' type; shuffle the list
@@ -669,6 +680,46 @@ class Checker {
     const child = this.uses.get(e.callee);
     if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: askedIn(child.points) } });
     return typeOf(f.returns);
+  }
+
+  /**
+   * sample(?("…"), n): the same question asked n times, each with a seed of its own. What each answer is comes from
+   * where the list goes (list<bool> r = sample(…) asks yes or no), as a marker's comes from its place.
+   */
+  private sample(e: Extract<Expr, { kind: "call" }>, scope: Scope, want?: Want): Var {
+    const [q, n] = e.args;
+    if (n) this.expr(n, scope, { type: "int" });
+    if (n?.kind === "literal" && (typeof n.value !== "number" || !Number.isInteger(n.value) || n.value < 1)) this.err("sample() asks a question 1 or more times: sample(?(\"…\"), 20)", n.span);
+    if (!q || q.kind !== "ask") {
+      if (q) this.expr(q, scope);
+      this.err('sample() takes a question and how many times to ask it: sample(?("…"), 20)', (q ?? e).span);
+      return { type: "list" };
+    }
+    const item: Want | undefined = want?.type === "list" ? (want.ref?.of ? wantOf(want.ref.of) : { type: want.of ?? "text" }) : undefined;
+    const times = n?.kind === "literal" && typeof n.value === "number" ? `${n.value} sample${n.value === 1 ? "" : "s"}` : "samples";
+    const v = this.within(times, () => this.expr(q, scope, item));
+    return { type: "list", of: v.type, ...(v.ref && { ref: { name: "list", of: v.ref, span: e.span } }) };
+  }
+
+  /**
+   * p(x), entropy(x), minentropy(x): of a list (samples), the share of each answer in it; of a variable a question
+   * answered, the distribution behind its answer, which only yes or no and a from list's option have in their first word.
+   */
+  private spread(e: Extract<Expr, { kind: "call" }>, scope: Scope): Var {
+    const a = e.args[0];
+    if (!a) return { type: "num" };
+    const t = this.expr(a, scope);
+    if (t.type === "list") return { type: "num" };
+    // a value of any type may be a list or an answer: known as it runs
+    if (t.type === "any") {
+      if (a.kind === "name") this.spreads = true;
+      return { type: "num" };
+    }
+    const f = e.callee;
+    if (a.kind !== "name") this.err(`${f}() takes the variable a question answered, ${f}(limpo), or a list of answers, ${f}(sample(?("…"), 20))`, a.span);
+    else if (t.type !== "bool" && t.type !== "text") this.err(`${f}() of ${a.name}, ${t.type}: only yes or no and a from list's option have their distribution in one answer; sample the question: list<${t.type === "struct" && t.ref?.struct ? t.ref.struct : t.type}> r = sample(?("…"), 20); ${f}(r)`, a.span);
+    else this.spreads = true;
+    return { type: "num" };
   }
 
   private binary(e: Extract<Expr, { kind: "binary" }>, scope: Scope): Var {

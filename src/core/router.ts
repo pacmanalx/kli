@@ -35,6 +35,8 @@ export interface ChatOptions {
   maxTokens?: number;
   /** The sampling's seed (a runbook's question with a temperature above 0), for the providers that take one. */
   seed?: number;
+  /** How many alternatives to give back with each token of the answer (a runbook's p()), where the API gives them. */
+  logprobs?: number;
   /** The tools the model may ask for. */
   tools?: ToolSpec[];
   /** Where the person works and in which mode (a CLI agent works there). */
