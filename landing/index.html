@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.12.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.13.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.12.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.13.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1768,7 +1768,7 @@ Hello, Ana
 שלום, אנה</pre>
     </div>
 
-    <div class="features-grid four">
+    <div class="features-grid five">
       <div class="feature-card">
         <div class="feature-icon">🎯</div>
         <h3>O token decisório</h3>
@@ -1798,6 +1798,14 @@ Hello, Ana
         <h3>Conferir antes de gastar</h3>
         <p>
           <code>kli run --dry</code> diz onde o runbook pergunta, a qual modelo e quantas vezes, sem chamar nenhum. Um erro de digitação no código não cria nem apaga uma pergunta: o Kli tentou cada erro de um caractere nos runbooks e fechou os casos.
+        </p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🎲</div>
+        <h3>Sorte que se repete</h3>
+        <p>
+          <code>random()</code>, <code>pick()</code>, <code>shuffle()</code> e a ordem das opções vêm de uma semente por rodada, cada sorteio derivado dela por HMAC-SHA-256. A semente fica no rastro, e <code>kli run --seed</code> sorteia tudo igual de novo.
         </p>
       </div>
     </div>
@@ -2151,11 +2159,11 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       </li>
       <li>
         <h4>Runbooks: o motor, o editor e o runbookbuilder <span class="status done">pronto</span></h4>
-        <p>As quatro primeiras fatias (o núcleo com o <code>kli run</code> e o <code>--dry</code>; as tarefas, as skills e o JSON; a composição com <code>#include</code> e <code>run()</code>; a linha livre), o <code>check()</code>, o <code>kli lsp</code> com a extensão do VS Code e o runbookbuilder.</p>
+        <p>As quatro primeiras fatias (o núcleo com o <code>kli run</code> e o <code>--dry</code>; as tarefas, as skills e o JSON; a composição com <code>#include</code> e <code>run()</code>; a linha livre), o <code>check()</code>, o <code>kli lsp</code> com a extensão do VS Code, o runbookbuilder e os sorteios com semente (<code>random()</code>, <code>pick()</code>, <code>shuffle()</code>, <code>--seed</code>).</p>
       </li>
       <li>
         <h4>Runbooks: incerteza, sorte e sementes auditáveis <span class="status next">próxima</span></h4>
-        <p>Sorteios com semente (<code>--seed</code>), a certeza de cada resposta (<code>p()</code> e <code>entropy()</code>) e a rodada pré-registrada, para um runbook que se reproduz e se audita.</p>
+        <p>A semente de cada pedido a um modelo, a certeza de cada resposta (<code>p()</code> e <code>entropy()</code>), as fontes de entropia e a rodada pré-registrada, para um runbook que se reproduz e se audita.</p>
       </li>
       <li>
         <h4>Runbooks: o motor combinatório <span class="status designed">desenhada</span></h4>

@@ -10,6 +10,7 @@ import { EXPLAIN_SYSTEM } from "../src/core/fallback.ts";
 import { collectStats } from "../src/core/stats.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { lensText } from "../src/core/runbook/lang.ts";
+import { seedOf } from "../src/core/runbook/chance.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
 import { listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
@@ -40,6 +41,8 @@ interface Options {
   runbooks?: Record<string, string>;
   /** Files put in the folder before it runs. */
   files?: Record<string, string>;
+  /** kli run --seed: the master seed (64 hex digits). */
+  seed?: string;
 }
 
 async function run(source: string, answer: Answerer, o: Options = {}) {
@@ -74,7 +77,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
   if (o.ask) workspace.ask = o.ask;
   const trace = new Trace(join(dir, "sessions"), { user: "test", surface: "run" });
   const events: RunbookEvent[] = [];
-  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options } });
+  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options }, ...(o.seed && { seed: o.seed }) });
   const r = await runner.run(mainArguments(checked.main!, o.args ?? {}), o.args);
   return { r, events, calls, folder, runner, trace: readTrace(join(dir, "sessions"), trace.id), read: () => readTrace(join(dir, "sessions"), trace.id) };
 }
@@ -742,4 +745,110 @@ test.skipIf(!fenced || underTemp)("check() runs in the fence a node that writes 
   } finally {
     rmSync(outside, { force: true });
   }
+});
+
+test("slice 5: random, pick and shuffle draw from the run's seed; the same seed draws the same, another seed others", async () => {
+  const source = `text main() {
+    num r = random();
+    int dado = random() * 6 + 1;
+    text cor = pick(["azul", "verde", "vermelho", "amarelo"]);
+    list<int> ordem = shuffle([1, 2, 3, 4, 5, 6, 7, 8]);
+    return "\${r}|\${dado}|\${cor}|\${join(ordem, ",")}";
+}`;
+  const seed = seedOf("9f2c")!;
+  const a = await run(source, () => "", { seed });
+  const b = await run(source, () => "", { seed });
+  const other = await run(source, () => "", { seed: seedOf("1")! });
+  const fresh = await run(source, () => "");
+  expect(a.r).toMatchObject({ ok: true, seed, draws: 4, inferences: 0 });
+  expect(b.r.value).toBe(a.r.value);
+  expect(other.r.value).not.toBe(a.r.value);
+  expect(fresh.r.seed).not.toBe(seed);
+  expect(fresh.r.draws).toBe(4);
+  const [r, dado, cor, ordem] = (a.r.value as string).split("|");
+  expect(Number(r) >= 0 && Number(r) < 1).toBe(true);
+  expect(["1", "2", "3", "4", "5", "6"]).toContain(dado!);
+  expect(["azul", "verde", "vermelho", "amarelo"]).toContain(cor!);
+  expect(ordem!.split(",").sort()).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+  // the trace: the seed came with --seed; the end says which seed the draws came from, and how many
+  const start = (x: typeof a) => x.trace.find((e) => e.type === "runbook" && e.phase === "start");
+  expect(start(a)).toMatchObject({ seed, given: true });
+  expect(a.trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", seed, draws: 4 });
+  expect(start(fresh)).not.toHaveProperty("given");
+});
+
+test("slice 5: a draw does not move when a model answers otherwise elsewhere: it depends on its place and how many times it drew", async () => {
+  const source = `text main() {
+    if (?("sorteia antes?")) print(pick(["a", "b", "c"]));
+    for (i = 0; i < 3; i++) print(pick(["x", "y", "z", "w"]));
+    return pick(["um", "dois", "três", "quatro", "cinco"]);
+}`;
+  const seed = seedOf("abc")!;
+  const yes = await run(source, () => "yes", { seed });
+  const no = await run(source, () => "no", { seed });
+  const prints = (x: typeof yes) => x.events.flatMap((e) => (e.type === "print" ? [e.text] : []));
+  expect([yes.r.draws, no.r.draws]).toEqual([5, 4]);
+  expect(prints(yes).slice(1)).toEqual(prints(no));
+  expect(yes.r.value).toBe(no.r.value);
+});
+
+test("slice 5: env.seed sets the run's seed before the first draw; after one, it stops; with --seed, the given one stays", async () => {
+  const source = `text main() {
+    text antes = env.seed;
+    env.seed = "9F2C";
+    return antes + " " + env.seed + " " + pick(["a", "b", "c", "d", "e", "f"]);
+}`;
+  const seed = seedOf("9f2c")!;
+  const set = await run(source, () => "");
+  const [antes, depois, item] = (set.r.value as string).split(" ");
+  expect(antes).toMatch(/^[0-9a-f]{64}$/);
+  expect(antes).not.toBe(seed);
+  expect(depois).toBe(seed);
+  expect(set.r).toMatchObject({ ok: true, seed, draws: 1 });
+  expect(set.trace.find((e) => e.type === "seed")).toMatchObject({ seed, runbook: "t", line: 3 });
+  expect(set.trace.find((e) => e.type === "runbook" && e.phase === "start")).toMatchObject({ seed: antes });
+  expect(set.trace.at(-1)).toMatchObject({ type: "runbook", phase: "end", seed, draws: 1 });
+  // the same seed by kli run --seed: env.seed is left aside, and the draw is the same
+  const again = await run(source, () => "", { seed });
+  expect(again.r.value).toBe(`${seed} ${seed} ${item}`);
+  // another seed by --seed: it stays, and the trace says env.seed's was left aside
+  const other = seedOf("1")!;
+  const kept = await run(source, () => "", { seed: other });
+  expect(kept.r.seed).toBe(other);
+  expect((kept.r.value as string).split(" ").slice(0, 2)).toEqual([other, other]);
+  expect(kept.trace.find((e) => e.type === "seed")).toMatchObject({ seed, ignored: true });
+  // after a draw, the seed is no longer the run's to change; a value that is not a seed stops at its line too
+  const late = await run('int main() {\n    num x = random();\n    env.seed = "1";\n    return 1;\n}', () => "");
+  expect(late.r.error?.message).toBe("env.seed goes before the first draw (random, pick, shuffle, a from list's order): this run already drew once from its seed");
+  expect(late.r.error?.at?.line).toBe(3);
+  const bad = await run('int main() {\n    text s = "zz";\n    env.seed = s;\n    return 1;\n}', () => "");
+  expect(bad.r.error?.message).toBe('env.seed is a text of hex digits, up to 64 (a run\'s seed, as kli sessions and the end of kli run show it): env.seed = "9f2c";');
+});
+
+test("slice 5: a from list's order is a draw: the same seed, the same order; another seed, another", async () => {
+  const source = 'text main() {\n    list<text> l = ["a", "b", "c", "d", "e", "f"];\n    return ?("qual?") from l;\n}';
+  const listed = (last: string) => /nothing else:\n([^<]*)<\/format>/.exec(last)![1]!.replaceAll("\n", "");
+  const first = (_: string, last: string) => listed(last).slice(0, 1);
+  const options = (x: Awaited<ReturnType<typeof run>>) => listed(x.calls[0]!.request.messages.at(-1)!.content);
+  const a = await run(source, first, { seed: seedOf("9f2c")! });
+  const b = await run(source, first, { seed: seedOf("9f2c")! });
+  const c = await run(source, first, { seed: seedOf("1")! });
+  expect(a.r).toMatchObject({ ok: true, draws: 1 });
+  expect(options(a).split("").sort().join("")).toBe("abcdef");
+  expect(options(b)).toBe(options(a));
+  expect(options(c)).not.toBe(options(a));
+  expect(b.r.value).toBe(a.r.value);
+});
+
+test("slice 5: the runbooks a run calls draw from its seed, at their own places; pick of nothing and shuffle of no list stop", async () => {
+  const runbooks = { "lib.runbook": 'text main() { return pick(["p", "q", "r", "s", "t"]); }' };
+  const source = '#include "lib.runbook"\ntext main() { return lib() + lib() + pick(["p", "q", "r", "s", "t"]); }';
+  const a = await run(source, () => "", { runbooks, seed: seedOf("5")! });
+  const b = await run(source, () => "", { runbooks, seed: seedOf("5")! });
+  expect(a.r).toMatchObject({ ok: true, draws: 3 });
+  expect(b.r.value).toBe(a.r.value);
+  const empty = await run('text main() {\n    list<text> l = json("[]");\n    return pick(l);\n}', () => "");
+  expect(empty.r.error?.message).toBe("pick() takes a list with something in it, and this is an empty list");
+  const none = await run('text main() {\n    return join(shuffle(json("3")), ",");\n}', () => "");
+  expect(none.r.error?.message).toBe("shuffle() takes a list, and this is int");
 });

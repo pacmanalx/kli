@@ -77,7 +77,7 @@ export type TraceEvent =
   | { type: "apply"; files: string[]; added: number; removed: number; patch?: string }
   /**
    * A runbook ran (`kli run`): its start, with the arguments and the master seed (kept from the start, so a replay
-   * can always use it), and its end; `content` is what it returned.
+   * can always use it), and its end, with the seed the draws came from and how many; `content` is what it returned.
    */
   | {
       type: "runbook";
@@ -86,6 +86,10 @@ export type TraceEvent =
       file?: string;
       args?: Record<string, string>;
       seed?: string;
+      /** The seed came with kli run --seed: the run repeats another one's draws. */
+      given?: boolean;
+      /** At the end: how many draws (random, pick, shuffle, a from list's order) came from the seed. */
+      draws?: number;
       ms?: number;
       ok?: boolean;
       interrupted?: boolean;
@@ -94,6 +98,11 @@ export type TraceEvent =
       lines?: LineMeasure[];
       content?: string;
     }
+  /**
+   * A runbook set its master seed (`env.seed`, with its runbook and line tags): from here on every draw comes from
+   * it; `ignored` when kli run --seed gave the run's seed, which stays.
+   */
+  | { type: "seed"; seed: string; ignored?: boolean }
   /**
    * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;

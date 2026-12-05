@@ -43,7 +43,7 @@ import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
-import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem } from "./runbook-view.ts";
+import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -458,8 +458,10 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  ground       ${e.excerpts.length} excerpts · ${e.tokens} tokens${e.cut ? ` (${e.cut} left out)` : ""} · ${e.sources.map((x) => `${x.name} ${x.error ? `✕ ${x.error}` : `${x.kept}/${x.found}`}`).join(" · ")}`;
     case "runbook":
       return e.phase === "start"
-        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed?.slice(0, 12)}…`
-        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.content ? `  ${short(e.content)}` : ""}`;
+        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.given ? " (--seed)" : ""}`
+        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws ? ` · ${e.draws} draw${e.draws === 1 ? "" : "s"} from seed ${e.seed}` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
+    case "seed":
+      return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: kli run --seed gave the run's seed" : ""}`;
     case "decide": {
       const value =
         e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))
@@ -723,6 +725,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     workspace,
     config: core.config,
     model: args.model,
+    ...(args.seed && { seed: args.seed }),
     signal: controller.signal,
     // a runbook run() reads is checked as this one was; its skills are looked for from the folder up
     check: runbookChecks(core.config, core.router, process.cwd()),
@@ -748,6 +751,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     // the measures of each line, when a line ran more than once (one run of each says nothing the run did not show)
     if (r.lines.some((l) => l.runs > 1)) process.stderr.write(measuresRows(r.lines, err, runner.name).join("\n") + "\n");
     process.stderr.write(runbookFooter(runner.name, r, trace.id, err) + "\n");
+    const seeded = seedLine(r, err);
+    if (seeded) process.stderr.write(seeded + "\n");
     const out = returned(r.value);
     if (r.ok && out) process.stdout.write(out);
   }

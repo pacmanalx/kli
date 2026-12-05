@@ -916,7 +916,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   }
   ```
 - **`env`:** `model`, `decide`, `fallback` (padrão: os modelos da reserva da configuração quando o `effort` dela está
-  ligado; nenhum quando ela só explica), `temperature`, `root` e `mode`. Um runbook
+  ligado; nenhum quando ela só explica), `temperature`, `root`, `mode` e `seed` (a semente mestra, desde a 0.13.0;
+  ver a quinta fatia). Um runbook
   nunca afrouxa a permissão: `env.mode = "acceptEdits"` não vale se a pessoa deu `default`, e `env.mode = "plan"` vale
   sempre. O `env.root` só vai para uma pasta dentro da pasta do `kli`.
 - **`kli run`** funciona como o `kli -p`: o andamento (cada decisão com o valor, o modelo e o tempo; cada função que
@@ -941,7 +942,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   pergunta nada. Com `check()`, diz o comando que ele vai rodar na pasta onde o `kli` roda (`check (runs bun test)`),
   ou por que ele pararia. Um `env.root` muda essa pasta só na hora de rodar.
 - **Rastro:** o evento `runbook` no começo (com os argumentos e a **semente mestra**, 64 dígitos hexadecimais do
-  gerador do sistema, gravada desde já para o replay) e no fim (como terminou e o que devolveu); um `decide` por
+  gerador do sistema, gravada desde já para o replay) e no fim (como terminou, o que devolveu e, desde a 0.13.0, a
+  semente de que os sorteios vieram e quantos foram); um `decide` por
   marcador (a linha, o tipo, o modelo, o tempo, o valor, se pediu de novo, se usou o `??` e a mensagem exata que o
   modelo recebeu, com os valores); um `print` por `print()`. Os pedidos, as respostas e as funções vão com as marcas
   `runbook` e `line`, e o `kli sessions <id>` mostra tudo.
@@ -1096,6 +1098,50 @@ foreach (d in achadas)
   texto, e ali os dois valem.
 - **O `--dry` segue a ordem do texto** também no `do { … } while (…)`: o corpo antes da condição.
 
+**A quinta fatia, parte 1** (05/12/2026, Kli 0.13.0): os sorteios do Kli, todos de uma semente mestra por rodada.
+
+```c
+text main(int n = 3) {
+    text saida = "";
+    for (i = 0; i < n; i++) {
+        text tom = pick(["seco", "educado", "irritado"]);
+        int dado = random() * 6 + 1;
+        saida += ?("escreva uma frase de quem tirou $dado no dado, num tom \"$tom\"") + "\n";
+    }
+    return saida;
+}
+```
+
+- **`random()`** dá um número de 0 a 1 (sem o 1); **`pick(lista)`**, um dos itens da lista, com o tipo deles (um
+  `struct` também); **`shuffle(lista)`**, os mesmos itens numa ordem sorteada. Um `?("…")` dentro de um deles é
+  pedido como lista (`pick(?("liste três cores"))`). O `pick` de uma lista vazia para na linha.
+- **Uma semente mestra por rodada** (32 bytes, 64 dígitos hexadecimais), do gerador do sistema, como desde a primeira
+  fatia. Cada sorteio deriva dela por HMAC-SHA-256: o número `i` de um sorteio são os primeiros 53 bits de
+  `HMAC-SHA-256(chave = os 32 bytes da semente, mensagem = "draw:<runbook>:<linha>:<coluna>:<k>:<i>")` sobre 2⁵³, em
+  que `<runbook>` é o nome do arquivo sem o `.runbook`, a linha e a coluna são as do sorteio no texto e `k` conta,
+  a partir de 1, as vezes que aquele lugar já sorteou na rodada. Um `pick` usa o número 0 (o item `⌊u·n⌋`); um
+  `shuffle` e o `from`, um número por item menos o primeiro, de trás para a frente (Fisher–Yates). Por isso **qualquer
+  pessoa refaz os sorteios com a semente, dentro ou fora do Kli**, e o teste confere a conta com o Web Crypto.
+- **Um sorteio depende só da semente, do lugar e da vez:** um modelo que responde diferente num `if` (e sorteia, ou
+  não, dentro dele) não mexe nos sorteios dos outros lugares. Com um contador só para a rodada, uma resposta diferente
+  deslocaria todos os sorteios seguintes.
+- **A ordem das opções de um `from lista`** é um sorteio como os outros, pelo mesmo HMAC (até a 0.12.0 ela vinha de
+  um gerador próprio, que ninguém refazia fora do Kli).
+- **`kli run x.runbook --seed <hex>`** roda com a semente de outra rodada e sorteia tudo igual. O fim do `kli run`
+  mostra a semente quando houve sorteio (`3 draws from seed 9f2c… · --seed draws them again`), o `kli sessions <id>`
+  também, e o `/runbook <nome> --seed <hex>` faz o mesmo na tela cheia. Até 64 dígitos; com menos, o Kli completa
+  com zeros à esquerda (`--seed 42` é `000…042`).
+- **`env.seed`** lê a semente da rodada e, numa atribuição (`env.seed = "9f2c";`), a troca, com as mesmas regras do
+  `--seed`: o experimento fica com a semente escrita no texto. Só antes do primeiro sorteio (depois, a rodada já tirou
+  números de outra, e o runbook para na linha). Com o `--seed`, a semente dada fica: a rodada repete outra, e o rastro
+  marca o `env.seed` como deixado de lado. O `check` confere uma semente escrita no texto.
+- **Rastro:** o evento `runbook` do começo traz a semente (e `given` quando ela veio do `--seed`); um `env.seed` vira
+  o evento `seed`, com a linha; o `runbook` do fim traz a semente de que os sorteios vieram e quantos foram (`draws`).
+  Os sorteios em si não vão para o rastro: a semente basta para refazê-los.
+- **Fica para as próximas partes:** a `seed` de cada pedido a um modelo, derivada do mesmo jeito (a segunda camada de
+  sorte, que só se reproduz onde o servidor a aceita); o `sample(?("…"), n)`, o `p()` e a `entropy()`; e a semente que
+  vem de uma fonte de entropia (`env.seed = entropy("…")`).
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1104,8 +1150,8 @@ foreach (d in achadas)
   quais modelos têm essa chave, e por isso o qwen3 recebe o `cot`.
 - **A versão compacta de uma skill.**
 
-O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON) e
-`skills.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
+`skills.ts` e `chance.ts` (a semente e os sorteios). A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1194,8 +1240,8 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
 - **Conferida no Chrome sem janela** com o binário compilado (1/12): o editor, as lentes reais, o clique no fluxo, os
   valores da última rodada e uma pergunta experimentada num modelo local de verdade, um runbook novo criado e rodado,
   no tema claro e no escuro.
-- **Fica para quando as fatias existirem:** os fatores e o desenho de casos (fatia 6), a semente e o solver (fatias 5
-  e 6). E na interface vêm depois a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
+- **Fica para quando as fatias existirem:** os fatores e o desenho de casos (fatia 6), o resto da incerteza e o solver
+  (fatias 5 e 6). E na interface vêm depois a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
   editor.
 
 ## Peças
@@ -1318,7 +1364,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia:** a incerteza e as sementes auditáveis; o motor combinatório; o replay, o
+7. **Os runbooks, fatia a fatia:** o resto da incerteza (a `seed` de cada pedido, as amostras, o `p()` e as fontes de
+   entropia; os sorteios estão feitos, Kli 0.13.0); o motor combinatório; o replay, o
    `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 

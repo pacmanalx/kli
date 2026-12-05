@@ -256,6 +256,9 @@ const BUILTIN_DOCS: Record<string, string> = {
   join: "join(list, separator) → text",
   sleep: "sleep(time): waits (300ms, 10s, 5min)",
   now: "now() → text: the date and time",
+  random: "random() → num: a number from 0 to 1 (1 left out), drawn from the run's seed",
+  pick: "pick(list) → an item: one of the list's items, drawn from the run's seed",
+  shuffle: "shuffle(list) → list: the same items in an order drawn from the run's seed",
   stack: 'stack("name") → model: a stack of the config, as a model (one answer)',
   run: "run(path, args…): runs another runbook, checked first, with the folder's permission",
   runbooks: "runbooks(pattern) → list<text>: the runbooks that run by name (runbooks/, ~/.kli/runbooks)",
@@ -269,6 +272,7 @@ const ENV_DOCS: Record<string, string> = {
   decide: "who answers yes or no, a case, a number",
   fallback: "the models a question or a task tries when its model fails before answering (by default, the config's fallback when its effort is on; none when it only explains)",
   temperature: "the markers' temperature",
+  seed: "the run's master seed (64 hex digits): random, pick, shuffle and a from list's order draw from it; set it before the first draw to draw as another run did (kli run --seed holds its own)",
 };
 
 // ------------------------------------------------------------------ hover

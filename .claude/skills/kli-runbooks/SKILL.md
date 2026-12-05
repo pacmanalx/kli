@@ -18,6 +18,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | A forma JSON de `list<T>` e `struct`: o formato e o leitor | `src/core/runbook/shape.ts` |
 | Onde uma skill do `#include` mora, o corpo, a seção | `src/core/runbook/skills.ts` |
 | Executar: escopos, laços, `env`, as funções do Kli, as tarefas, a stack num marcador, o rastro | `src/core/runbook/run.ts` |
+| A semente mestra e os sorteios (`random`, `pick`, `shuffle`, a ordem do `from`) | `src/core/runbook/chance.ts` (`Chance`, `numbers`, `seedOf`) |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
 | `/runbook` na tela cheia (lista, árvore, Esc, Ctrl+B, `/jobs`) | `src/cli/tui.ts` (`runbookCommand`, `runRunbook`) e o desenho em `runbook-view.ts` (`RunbookView`, `runbookRows`) |
@@ -171,8 +172,22 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   incluído por inteiro (`chain` acha ciclos), e o `run()` confere na hora, com as
   mesmas opções do `kli run` (`runbookChecks`).
 - **`from lista`** (`choice`): as opções vão uma por linha, como escritas (o formato pede "exactly as written"), numa
-  ordem embaralhada por `draws(semente, n)`: o lab viu um modelo escolher pela posição. O leitor aceita a exata ou a
-  única citada; o valor é o próprio item. O corte de tokens cresce com a opção mais longa (um caminho não cabe em 32).
+  ordem sorteada da semente (`shuffled`, abaixo): o lab viu um modelo escolher pela posição. O leitor aceita a exata ou
+  a única citada; o valor é o próprio item. O corte de tokens cresce com a opção mais longa (um caminho não cabe em 32).
+- **Os sorteios** (fatia 5, parte 1; Kli 0.13.0; `chance.ts`): `random()`, `pick(lista)`, `shuffle(lista)` e a ordem
+  do `from` vêm da semente mestra da rodada. A `Chance` é uma por rodada e vai para os runbooks chamados (`child`),
+  como os totais. O número `i` de um sorteio são os primeiros 53 bits de
+  `HMAC-SHA-256(semente, "draw:<runbook>:<linha>:<coluna>:<k>:<i>")`, e `k` é a vez daquele lugar na rodada:
+  - **não troque por um contador da rodada:** uma resposta diferente de um modelo deslocaria todos os sorteios
+    seguintes; pelo lugar e pela vez, só o lugar que sorteou a mais muda;
+  - **a mensagem é contrato:** o `docs/kli.md` a publica para quem refaz os sorteios fora do Kli, e o teste a refaz pelo
+    Web Crypto. Mudar a mensagem ou o jeito de tirar o número quebra o `--seed` das rodadas antigas;
+  - o `pick` de uma lista vazia para na linha; o `check` dá ao `pick` o tipo do item (um `struct` também) e ao
+    `shuffle` o da lista, e um marcador dentro deles é pedido como lista.
+- **`env.seed` e `--seed`** (`seedOf`): hex até 64 dígitos, com zeros à esquerda, iguais no `kli run --seed`, no
+  `/runbook … --seed` e no `env.seed`. O `env.seed` só vale antes do primeiro sorteio (depois, o runbook para na linha);
+  com o `--seed`, a semente dada fica (`Chance.given`), e o `env.seed` vai para o rastro como deixado de lado. O `check`
+  confere uma semente escrita no texto.
 - **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
   com `env.mode = "plan"` deixaria a tela em plan.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
@@ -194,7 +209,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 ## 5. Rastro
 
 - **`runbook`** no começo (nome, arquivo, argumentos e a semente mestra, 64 hex, **desde a primeira fatia**, para o
-  replay valer sempre) e no fim (ok, interrompido ou o erro com a linha; o `return` no `content`).
+  replay valer sempre; `given` quando veio do `--seed`) e no fim (ok, interrompido ou o erro com a linha; a semente de
+  que os sorteios vieram e quantos foram, `draws`; o `return` no `content`).
+- **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` a manteve. Os sorteios
+  em si não vão para o rastro: a semente basta para refazê-los. O fim do `kli run` e do `/runbook` mostra a semente
+  inteira quando houve sorteio (`seedLine`), para o `--seed`.
 - **`decide`** por marcador: a linha (marca `line`), o tipo, quem respondeu, o tempo, o valor (um texto não: vai o
   tamanho, e o texto está no `response`), `retried`, `default` (o `??`), o motivo, e no `content` a **mensagem exata**
   que o modelo recebeu, com os valores. Sem ela, não se audita nem se repete uma decisão.
@@ -223,9 +242,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
-Kli 0.8.0). As próximas, cada uma com o seu issue no `pacmanalx/kli` (acompanhamento no #15): incerteza e sementes
-(#7, que já tem a semente e o embaralhar do `from`); motor combinatório (#8); replay, `parallel foreach` e voto (#9). Na
-interface, a #10 (Kli 0.9.0, seção 7) e a #11 (Kli 0.10.0, seção 8) estão feitas; depois vêm #12 a #14.
+Kli 0.8.0). Da quinta (incerteza e sorte), a parte 1 está feita: os sorteios, o `env.seed` e o `--seed` (Kli 0.13.0).
+Faltam dela a `seed` de cada pedido a um modelo (a segunda camada), as amostras e o `p()`, e as fontes de entropia.
+Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
+runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.

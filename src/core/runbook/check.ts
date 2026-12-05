@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { SEED_FORMAT, seedOf } from "./chance.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
 import { skillBody, skillSection, type SkillFile } from "./skills.ts";
 
@@ -115,13 +116,17 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   join: { min: 2, max: 2, returns: "text" },
   sleep: { min: 1, max: 1, returns: "void" },
   now: { min: 0, max: 0, returns: "text" },
+  // the draws, from the run's master seed (chance.ts): pick gives an item of the list, shuffle the list (call())
+  random: { min: 0, max: 0, returns: "num" },
+  pick: { min: 1, max: 1, returns: "any" },
+  shuffle: { min: 1, max: 1, returns: "list" },
   stack: { min: 1, max: 1, returns: "model" },
   run: { min: 1, max: 20, returns: "any" },
   runbooks: { min: 0, max: 1, returns: "list", of: "text" },
 };
 
 /** env's fields and their types. */
-export const ENV: Record<string, SType> = { root: "text", mode: "text", model: "model", decide: "model", fallback: "list", temperature: "num" };
+export const ENV: Record<string, SType> = { root: "text", mode: "text", model: "model", decide: "model", fallback: "list", temperature: "num", seed: "text" };
 
 /** The types main's arguments can have: they come from the command line. */
 const ARGUMENT_TYPES = new Set(["bool", "int", "num", "text", "list"]);
@@ -522,6 +527,12 @@ class Checker {
     }
     if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && ["default", "acceptEdits", "plan"].includes(s.value.name))
       return this.err(`env.mode takes a text: env.mode = "${s.value.name}";`, s.value.span);
+    // a seed written in the text is checked here; one that comes from a value, when it runs
+    if (t.kind === "member" && t.field === "seed" && t.object.kind === "name" && t.object.name === "env") {
+      const written = this.literal(s.value);
+      if (s.value.kind === "literal" || (written !== undefined && !seedOf(written)))
+        return this.err(`env.seed is a text of ${SEED_FORMAT}: env.seed = "9f2c";`, s.value.span);
+    }
     const want: Want =
       s.op === "=" && target.ref ? wantOf(target.ref)
       : s.op === "+=" && target.type === "text" ? { type: "text" }
@@ -624,7 +635,14 @@ class Checker {
       this.calls.add(e.callee);
       if (e.args.length < b.min || e.args.length > b.max)
         this.err(`${e.callee}() takes ${b.min === b.max ? b.min : `${b.min} to ${b.max}`} argument${b.max === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
-      e.args.forEach((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : e.callee === "run" && i > 0 ? undefined : { type: "text" }));
+      const drawn = e.callee === "pick" || e.callee === "shuffle";
+      const given = e.args.map((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : e.callee === "run" && i > 0 ? undefined : drawn ? { type: "list" } : { type: "text" }));
+      // pick and shuffle draw from a list: pick gives one of its items, with the items' type; shuffle the list
+      if (drawn && given[0]) {
+        const l = given[0];
+        if (l.type !== "list" && l.type !== "any") this.err(`${e.callee}() takes a list, and ${this.shown(e.args[0]!)} is ${l.type}`, e.args[0]!.span);
+        else if (l.type === "list") return e.callee === "shuffle" ? l : { type: l.of ?? "any", ...(l.ref?.of && { ref: l.ref.of }) };
+      }
       if (e.callee === "stack" && e.args[0] && this.options.stack) {
         const name = this.literal(e.args[0]);
         if (name !== undefined)

@@ -99,7 +99,8 @@ test("the completion knows the place: a statement, env's fields, a model, env.mo
   const names = statement.items.map((i) => i.label);
   for (const n of ["foreach", "return", "think", "text", "D", "glob", "achar", "arquivos", "feitos", "doc", "d", "pasta", "env"]) expect(names).toContain(n);
   expect(statement.items.find((i) => i.label === "glob")).toMatchObject({ kind: "function", insert: "glob(" });
-  expect(labels(at(docs, "decide =", 3)).items.map((i) => i.label)).toEqual(["root", "mode", "model", "decide", "fallback", "temperature"]);
+  expect(statement.items.find((i) => i.label === "pick")).toMatchObject({ kind: "function", detail: "pick(list) → an item: one of the list's items, drawn from the run's seed" });
+  expect(labels(at(docs, "decide =", 3)).items.map((i) => i.label)).toEqual(["root", "mode", "model", "decide", "fallback", "temperature", "seed"]);
   expect(labels(at(docs, 'laptop/ollama/small"', 7))).toEqual({ from: at(docs, "laptop/ollama/small"), items: ctx.models!.map((m) => ({ label: m, kind: "model" })) });
   const mode = 'text main() {\n    env.mode = "pl';
   expect(labels(mode.length, mode).items.map((i) => i.label)).toEqual(["default", "acceptEdits", "plan"]);

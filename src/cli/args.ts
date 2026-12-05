@@ -1,3 +1,5 @@
+import { SEED_FORMAT, seedOf } from "../core/index.ts";
+
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
 export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "lsp" | "help" | "version";
 
@@ -19,6 +21,8 @@ export interface Args {
   json: boolean;
   /** `kli run --dry`: check the runbook and list where it asks a model, without asking. */
   dry?: boolean;
+  /** `kli run --seed <hex>`: the master seed to run with (64 hex digits), to draw again what a run drew. */
+  seed?: string;
   /** `kli run <file> name=value…`: main's arguments. */
   vars?: Record<string, string>;
 }
@@ -42,6 +46,7 @@ export function parseArgs(argv: string[]): Args {
   let days: number | undefined;
   let permissionMode: Args["permissionMode"];
   let dry = false;
+  let seed: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") {
@@ -52,6 +57,11 @@ export function parseArgs(argv: string[]): Args {
     if (a === "-v" || a === "--version") return { command: "version", print, json };
     if (a === "--json") json = true;
     else if (a === "--dry") dry = true;
+    else if (a === "--seed" || a.startsWith("--seed=")) {
+      const value = a === "--seed" ? argv[++i] : a.slice("--seed=".length);
+      seed = value === undefined ? undefined : seedOf(value);
+      if (!seed) throw new ArgsError(`--seed takes the seed of a run: ${SEED_FORMAT}`);
+    }
     else if (a === "-p" || a === "--print") print = true;
     else if (a === "-m" || a === "--model") {
       model = argv[++i];
@@ -87,13 +97,14 @@ export function parseArgs(argv: string[]): Args {
       if (!m) throw new ArgsError(`after the runbook, kli run takes main's arguments as name=value, not ${pair}`);
       vars[m[1]!] = m[2]!;
     }
-    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }) };
+    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }) };
   }
   // a runbook's name with something stuck after it is a typo or two command lines joined, not a prompt: in the VS Code
   // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026)
   if (first === "run" && rest[0]?.includes(".runbook"))
     throw new ArgsError(`runbook not found: ${rest[0]} (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")`);
   if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
+  if (seed) throw new ArgsError("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
   const takes = first ? SUBCOMMANDS[first as Command] : undefined;
   if (!print && takes !== undefined && rest.length <= takes) return { command: first as Command, id: rest[0], model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
   return { command: "prompt", prompt: positional.join(" ") || undefined, model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
@@ -131,6 +142,7 @@ Options:
       --stack <name>      let this stack answer this time (the config's "stack" answers when there is one)
   -p, --print             answer and exit, never start a session
       --permission-mode <m>  default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)
+      --seed <hex>        kli run with an earlier run's seed: random(), pick(), shuffle() and the from lists draw the same
       --json              machine-readable output
   -h, --help              show this help
   -v, --version           show the version
