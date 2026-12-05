@@ -6,7 +6,7 @@ description: O fluxo de entrega do Kli: testes isolados das coisas de quem desen
 # Kli · Entrega
 
 O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mantém (máquinas, quando fazer push) ficam no
-`CLAUDE.local.md`, fora do Git, e valem junto com esta skill.
+`CLAUDE.local.md`, que não faz parte do Kli publicado, e valem junto com esta skill.
 
 ## 1. Antes de dizer que está pronto
 

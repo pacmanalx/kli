@@ -1140,7 +1140,7 @@ mostra o que o `kli run` veria, enquanto se escreve.
   botões **Run** e **Dry** no título do editor, que chamam o `kli run` como uma task do VS Code, a partir da pasta do
   workspace: um terminal só dela, limpo a cada vez, que diz como o `kli` terminou. Até a 0.11.0 o comando era digitado
   num terminal, e se juntava ao que estivesse no prompt. **F5** e **Ctrl+F5** fazem o Run do runbook aberto (sem
-  pedir uma extensão de depuração, até o `kli dap`, [#13](https://github.com/pacmanalx/kli/issues/13)). O Run pergunta
+  pedir uma extensão de depuração, até o `kli dap`). O Run pergunta
   os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem a quem
   perguntar. A outra configuração é `kli.path`, o binário do Kli.
   - **As dependências são da extensão, não do Kli:** o `vscode-languageclient`, empacotado dentro dela com as dele (todas
@@ -1195,9 +1195,8 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   valores da última rodada e uma pergunta experimentada num modelo local de verdade, um runbook novo criado e rodado,
   no tema claro e no escuro.
 - **Fica para quando as fatias existirem:** os fatores e o desenho de casos (fatia 6), a semente e o solver (fatias 5
-  e 6). E na interface vêm depois a página dentro do VS Code ([#12](https://github.com/pacmanalx/kli/issues/12)), o
-  `kli dap`, o depurador ([#13](https://github.com/pacmanalx/kli/issues/13)), e o chat conversando com o editor
-  ([#14](https://github.com/pacmanalx/kli/issues/14)).
+  e 6). E na interface vêm depois a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
+  editor.
 
 ## Peças
 
@@ -1319,13 +1318,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia** (acompanhadas em
-   [#15](https://github.com/pacmanalx/kli/issues/15)): a incerteza e as sementes auditáveis
-   ([#7](https://github.com/pacmanalx/kli/issues/7)); o motor combinatório
-   ([#8](https://github.com/pacmanalx/kli/issues/8)); o replay, o `parallel foreach` e o voto
-   ([#9](https://github.com/pacmanalx/kli/issues/9)). Na interface, depois do `kli lsp`, da extensão do VS Code e do
-   runbookbuilder, vêm a página no VS Code, o `kli dap` e o chat com o editor
-   ([#12](https://github.com/pacmanalx/kli/issues/12) a [#14](https://github.com/pacmanalx/kli/issues/14)).
+7. **Os runbooks, fatia a fatia:** a incerteza e as sementes auditáveis; o motor combinatório; o replay, o
+   `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho
 

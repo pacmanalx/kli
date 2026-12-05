@@ -248,7 +248,7 @@ linha; o Run, o Dry e o F5 rodam o `kli run` como uma tarefa do VS Code. Qualque
 linguagem pode usar o `kli lsp`. Na sessão, o `/runbook` lista os runbooks de `runbooks/` daqui e de
 `~/.kli/runbooks/` e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. O resto vem
-fatia a fatia ([#15](https://github.com/pacmanalx/kli/issues/15)).
+fatia a fatia.
 
 ## Comandos
 
@@ -345,6 +345,13 @@ bun run release        # dist/release: os quatro binários, a extensão do VS Co
 ```
 
 Uma tag `v<versão>` compila os binários e publica o release no GitHub.
+
+### Onde o Kli é desenvolvido
+
+O Kli é escrito num repositório privado, o `pacmanalx/kli-lab`: o código, os testes, as docs, as issues de
+desenvolvimento e os experimentos que medem cada comportamento antes de ele sair. O que é aprovado lá chega a este
+repositório, uma entrega por vez, com os mesmos arquivos, e daqui saem as tags e os releases. Os dois têm o mesmo Kli;
+só o lab guarda os experimentos, os aprendizados e as notas de desenho que ainda estão sendo medidas.
 
 ## Licença
 
