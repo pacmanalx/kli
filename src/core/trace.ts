@@ -22,6 +22,12 @@ export type TraceEvent =
   /** The user interrupted (Ctrl+C): not a provider failure, and it never triggers the fallback. */
   | { type: "interrupted"; provider: string; model?: string; ms: number; afterText: boolean }
   | { type: "fallback"; from: string; to: string; reason: string }
+  /**
+   * Something failed and the config's fallback took it (its requests, responses and tools carry the `rescue` tag): a
+   * model's answer, a stack's (none of its answers came) or a runbook's (it stopped); `cover` = it does the work,
+   * `explain` = it says what failed and where. `where` is the model, the stack or the runbook's file and line.
+   */
+  | { type: "rescue"; of: RescueOf; mode: RescueMode; to: string; where: string; reason: string }
   /** A tool the model used: `content` is its input (left out when the config keeps no content). */
   | { type: "tool"; name: string; detail: string; ok: boolean; ms: number; summary: string; content?: string }
   /** A command the person ran with ! (`content` is what it printed). */
@@ -107,6 +113,8 @@ export type TraceEvent =
       /** Reasoning asked with `think`: in a few lines before the answer (cot), or the model's own. */
       think?: "cot" | "own";
       default?: boolean;
+      /** The model asked, when a fallback answered in its place. */
+      fallbackOf?: string;
       error?: string;
       content?: string;
     }
@@ -114,7 +122,7 @@ export type TraceEvent =
    * A runbook's `!("…")` (with its runbook and line tags; its requests and tools carry them too): who did it, how many
    * steps, the files it changed and how its last message ended; `content` is the message the model got.
    */
-  | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; error?: string; content?: string }
+  | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; fallbackOf?: string; error?: string; content?: string }
   /** A runbook's print(). */
   | { type: "print"; content?: string }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
@@ -129,12 +137,19 @@ export type TraceEvent =
 
 export type NodeStatus = "ok" | "failed" | "skipped" | "interrupted";
 
+/** What failed, for the config's fallback to take. */
+export type RescueOf = "model" | "stack" | "runbook";
+/** What the fallback does with it: the work (`cover`), or saying what failed and where (`explain`). */
+export type RescueMode = "cover" | "explain";
+
 /** What a stack's nodes add to each of their events, and a runbook's lines to theirs. */
 export interface EventTags {
   stack?: string;
   node?: string;
   runbook?: string;
   line?: number;
+  /** The config's fallback took something that failed: its requests and answers measure the model, not how a prompt ended. */
+  rescue?: RescueMode;
 }
 
 export type StoredEvent = TraceEvent & EventTags & { ts: string; session: string };

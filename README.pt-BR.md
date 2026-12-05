@@ -27,7 +27,9 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano
   (o modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
   `CLAUDE.local.md`.
-- **Reserva, rastro e estatísticas.** Quando um modelo falha antes de responder, o próximo do `fallback` assume. Cada
+- **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
+  assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
+  termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
   passo vai para um rastro em JSONL, e o `kli stats` desenha desfechos, latência e tokens por modelo.
 - **Model stacks.** O mesmo pedido a dois ou mais modelos lado a lado, um agregador que junta as respostas, um
   verificador que julga cada uma contra o pedido, uma escolha feita por você ou por um modelo, e agentes que mudam o
@@ -291,6 +293,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/model [nome]` | escolhe o modelo, ou inclui, edita e exclui fontes |
 | `/stack [nome]` | uma stack responde no lugar do modelo (`/stack off`) |
 | `/triage [nome]` | o modelo pequeno que lê cada mensagem antes de uma stack com finalidade |
+| `/fallback [nome]` | o que responde quando o modelo, uma stack ou um runbook falha (`/fallback effort on` faz o trabalho, `off` explica; `/fallback off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
 | `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |

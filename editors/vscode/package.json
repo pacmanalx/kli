@@ -2,7 +2,7 @@
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
   "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), and Run and Dry.",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,

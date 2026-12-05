@@ -1,16 +1,17 @@
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setModel, setStack, setTriage } from "./config.ts";
+import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setFallback, setModel, setStack, setTriage } from "./config.ts";
+import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
 import { createProvider, describeProvider, type ProviderFactory, type ProviderInfo } from "./providers/index.ts";
 import { fileModelName, listModels, type ModelInfo } from "./providers/models.ts";
-import { Router } from "./router.ts";
+import { Router, type ChatOptions, type RoutedResponse } from "./router.ts";
 import { openSource, sourceProblems, type Excerpt } from "./sources/index.ts";
 import { Session } from "./session.ts";
 import { stackProblems } from "./stack.ts";
 import { StackRunner } from "./stack-run.ts";
 import type { Workspace } from "./tools.ts";
-import { Trace } from "./trace.ts";
+import { Trace, type TraceSink } from "./trace.ts";
 import { ConfigError, type Config, type ProviderConfig, type SourceConfig, type StackConfig } from "./types.ts";
 
 /** Kli's core, kept apart from the terminal surface. */
@@ -140,6 +141,39 @@ export class Core {
     return next.triage?.model;
   }
 
+  /** The config's fallback: its models and whether it covers (does the work that failed) or explains; undefined = none. */
+  get fallback(): Fallback | undefined {
+    return fallbackOf(this.config);
+  }
+
+  /**
+   * Changes the config's fallback, in the config file: its models (an empty list = none) and its effort (true = it
+   * does the work that failed, false = it explains what failed and where). What is not given stays.
+   */
+  setFallback(change: { models?: string[]; effort?: boolean }): Fallback | undefined {
+    this.apply(setFallback(this.config, change));
+    return this.fallback;
+  }
+
+  /** The fallback explains a failure as it streams; undefined when there is no fallback (or only the model that failed). */
+  explain(trace: TraceSink, failure: Failure, options: Pick<ChatOptions, "signal" | "onDelta" | "onEvent"> & { failed?: string } = {}): Promise<RoutedResponse | undefined> {
+    return explainFailure(this.router, this.config, trace, failure, options);
+  }
+
+  /**
+   * A session for the fallback to do the work that failed (a stack's prompt no answer came to): the fallback's first
+   * model, the trace marked with the rescue. Undefined when the fallback only explains, or there is none. Send with
+   * `fallback: rest` and `rescue: "cover"`.
+   */
+  coverSession(workspace: Workspace | undefined, trace: TraceSink, failure: Failure): { session: Session; rest: string[] } | undefined {
+    const f = this.fallback;
+    if (!f?.covers) return undefined;
+    const [model, ...rest] = f.models;
+    const session = new Session(this.router, rescueTrace(trace, failure, "cover", model!), this.config.instructions, workspace);
+    session.model = model;
+    return { session, rest };
+  }
+
   /** Saves a stack in the config file (renamed from `previous`). */
   saveStack(name: string, stack: StackConfig, previous?: string): void {
     this.apply(putStack(this.config, name, stack, previous));
@@ -223,7 +257,8 @@ function resolveProvider(config: Config, location: string, provider?: string): T
   return { ref: `${location}/${name}`, location, provider: name, model: "", label: `${location}/${name}` };
 }
 
-export { findConfig, KLI_DIR, loadConfig, putLocation, putProvider, putSource, putStack, removeLocation, removeProvider, removeSource, removeStack, saveConfig, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { findConfig, KLI_DIR, loadConfig, putLocation, putProvider, putSource, putStack, removeLocation, removeProvider, removeSource, removeStack, saveConfig, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";
 export { HERE, lookAround, starterConfig, STARTER_APIS, type Found } from "./starter.ts";
 export type { Excerpt } from "./sources/index.ts";
 export { adherence, joinPrompt, nodeModel, readContributions, readVerdict, stackOrder, stackOutputs, stackProblems, writesInFolder, type Grounding, type Mark, type Verdict } from "./stack.ts";
@@ -238,11 +273,11 @@ export { listModels, type ModelInfo } from "./providers/models.ts";
 export type { RoutedResponse } from "./router.ts";
 export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, withSecret } from "./secrets.ts";
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
-export { listSessions, readTrace, type NodeStatus, type StoredEvent, type TraceEvent } from "./trace.ts";
+export { listSessions, readTrace, type NodeStatus, type RescueMode, type RescueOf, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
-export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookResult } from "./runbook/run.ts";
+export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export {
@@ -274,4 +309,4 @@ export { cutMiddle, duration, Job, plainText } from "./jobs.ts";
 export { describeRules, parseCommand, ruleFor, type CommandRule } from "./shell.ts";
 export { INSTRUCTION_FILES, type InstructionFile } from "./instructions.ts";
 export type { ProviderInfo } from "./providers/index.ts";
-export { ConfigError, ProviderError, type Config, type LocationConfig, type MachineProvider, type ProviderConfig, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
+export { ConfigError, ProviderError, type Config, type FallbackConfig, type LocationConfig, type MachineProvider, type ProviderConfig, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";

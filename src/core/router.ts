@@ -1,3 +1,4 @@
+import { cascade } from "./fallback.ts";
 import { connection, resolveRef, type Target } from "./locations.ts";
 import { createProvider, type ProviderFactory } from "./providers/index.ts";
 import type { ChatRequest, ChatResponse, Provider, ToolSpec } from "./providers/provider.ts";
@@ -23,7 +24,10 @@ export interface ChatOptions {
   onEvent?: (event: TraceEvent) => void;
   /** Use this model ("location/provider/model") instead of the config's. */
   model?: string;
-  /** Tried after the model instead of the config's fallback (a stack's node has its own, often none). */
+  /**
+   * Tried after the model instead of the config's fallback (a stack's node has its own, often none). Without it, the
+   * config's fallback is tried only when it covers (does the work that failed); one that explains is asked after.
+   */
   fallback?: string[];
   /** This call's temperature instead of the config's (the triage wants the same answer every time). */
   temperature?: number;
@@ -41,7 +45,8 @@ export interface ChatOptions {
 
 /**
  * Every model call goes through here: it finds the model's location and provider in the config, opens what it
- * needs (a tunnel) and falls back along the config's fallback list when the model fails before answering.
+ * needs (a tunnel) and falls back along the config's fallback models when the model fails before answering (when
+ * the fallback covers; one that only explains is the surface's to ask).
  */
 export class Router {
   private readonly providers = new Map<string, { url?: string; provider: Provider }>();
@@ -72,8 +77,8 @@ export class Router {
     throw new ConfigError('no model to use: set "model" in the config, or choose one with /model');
   }
 
-  /** What a prompt tries, in order: the chosen model, then the fallback list. */
-  order(chosen?: string, fallback = this.config.fallback ?? []): Target[] {
+  /** What a prompt tries, in order: the chosen model, then the fallback's models (when it covers). */
+  order(chosen?: string, fallback = cascade(this.config)): Target[] {
     const refs = [chosen ?? this.defaultModel(), ...fallback];
     const seen = new Set<string>();
     return refs.map((r) => this.target(r)).filter((t) => !seen.has(t.ref) && !!seen.add(t.ref));

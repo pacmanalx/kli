@@ -87,7 +87,11 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
     só vale para eles; num `answer` ou `aggregate`, ele passa na validação e é ignorado, e o builder só mostra o
     campo para esses dois papéis.
 - **Reserva:** a reserva global **nunca vale** num nó, porque outro modelo no lugar dele faria a comparação mentir.
-  Só vale o `fallback` do próprio nó, e o resultado mostra quem respondeu (`answeredBy`).
+  Só vale o `fallback` do próprio nó, e o resultado mostra quem respondeu (`answeredBy`). A reserva da configuração
+  entra **depois** da stack, e só quando nenhuma saída respondeu (05/12/2026, decisão do Alexandre): com o `effort`
+  ligado, responde sozinha o prompt (`Core.coverSession`, na pasta e com a permissão da sessão; na tela cheia, a
+  conversa do modelo ouve essa resposta como ouve a da stack); desligado, explica com o `stackFailure` (cada passo que
+  falhou ou ficou pulado, com o porquê). O teste do `/stackbuilder` não chama a reserva.
 - **Conversas:** cada nó tem a sua própria `Session` e segue dela na próxima pergunta.
 - **Ferramentas do nó:** cada nó tem o seu `Workspace` em modo `plan` e sem `ask`. Assim, nós em paralelo nunca
   perguntam nada à pessoa. Com `"tools": "none"` ou sem pasta, o nó roda sem ferramentas.

@@ -203,6 +203,8 @@ export interface Decision {
   raw: string;
   /** Who answered, as the config names it. */
   model: string;
+  /** The model asked, when a fallback answered in its place. */
+  fallbackOf?: string;
   ms: number;
   retried: boolean;
   /** It thought through the cut and was asked again with room to think. */
@@ -247,6 +249,8 @@ export async function decide(router: Router, trace: TraceSink, r: AskRequest, o:
     d.thinkingTokens += a.thinkingTokens ?? 0;
     d.costUsd += a.costUsd ?? 0;
     d.model = a.ref;
+    if (a.fallback) d.fallbackOf = a.fallback.failed[0]?.provider ?? a.fallback.from;
+    else delete d.fallbackOf;
     d.raw = a.text;
     thinking = !a.text.trim() && !!maxTokens && ((a.outputTokens ?? 0) >= maxTokens || (a.thinkingTokens ?? 0) > 0);
     return read(r.token, a.text);

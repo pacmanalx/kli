@@ -43,7 +43,7 @@ export function builderState(core: Core, root?: string) {
       refs.add(model ? `${name}/${model}` : name);
     }
   }
-  for (const ref of [config.model, ...(config.fallback ?? [])]) if (ref) refs.add(ref);
+  for (const ref of [config.model, ...(config.fallback?.models ?? [])]) if (ref) refs.add(ref);
   const stacks = config.stacks ?? {};
   for (const s of Object.values(stacks)) for (const n of Object.values(s.nodes)) for (const r of [n.model, ...(n.fallback ?? [])]) if (r) refs.add(r);
   return {

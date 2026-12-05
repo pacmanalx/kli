@@ -59,8 +59,14 @@ export function validateConfig(raw: unknown, source = "config"): Config {
       } else problems.push(`provider "${where}": type "${(p as { type?: string }).type}" is not supported (server, cli)`);
     }
   }
+  // a list, as older configs have it, is the models of a fallback that does the work (what the list did)
+  if (Array.isArray(c.fallback)) c.fallback = { models: c.fallback as unknown as string[] };
+  const fallback = c.fallback;
+  if (fallback !== undefined && (typeof fallback !== "object" || !Array.isArray(fallback.models) || fallback.models.some((m) => typeof m !== "string" || !m) || (fallback.effort !== undefined && typeof fallback.effort !== "boolean")))
+    problems.push('"fallback" is { "models": ["location/provider/model", …], "effort": true }');
+  else if (fallback && !fallback.models.length) delete c.fallback;
   if (!problems.length)
-    for (const [role, ref] of [["model", c.model], ...(c.fallback ?? []).map((f) => ["fallback", f])] as const) {
+    for (const [role, ref] of [["model", c.model], ...(c.fallback?.models ?? []).map((f) => ["fallback", f])] as const) {
       if (!ref) continue;
       try {
         resolveRef(c, ref);
@@ -95,10 +101,10 @@ function follow(config: Config, from: string, to?: string): string[] {
     if (!next) delete config.model;
   }
   if (config.fallback) {
-    const before = config.fallback;
-    config.fallback = before.map(move).filter((r): r is string => !!r);
-    if (config.fallback.length < before.length) changed.push("left the fallback");
-    if (!config.fallback.length) delete config.fallback;
+    const before = config.fallback.models;
+    config.fallback.models = before.map(move).filter((r): r is string => !!r);
+    if (config.fallback.models.length < before.length) changed.push(config.fallback.models.length ? "left the fallback" : "the fallback had no other model: nothing takes what fails");
+    if (!config.fallback.models.length) delete config.fallback;
   }
   if (config.triage) {
     const next = move(config.triage.model);
@@ -172,6 +178,24 @@ export function setTriage(config: Config, ref?: string): Config {
   const next = structuredClone(config);
   if (ref) next.triage = { ...next.triage, model: resolveRef(next, ref).ref };
   else delete next.triage;
+  return validateConfig(next);
+}
+
+/**
+ * A copy of the config with its fallback changed: `models` (written in full; an empty list = no fallback) and
+ * `effort` (true = the fallback does the work that failed; false = it explains what failed and where). What is not
+ * given stays.
+ */
+export function setFallback(config: Config, change: { models?: string[]; effort?: boolean }): Config {
+  const next = structuredClone(config);
+  const models = change.models?.map((ref) => resolveRef(next, ref).ref) ?? next.fallback?.models ?? [];
+  if (!models.length) {
+    if (change.effort !== undefined) throw new ConfigError("there is no fallback model: choose one first (/fallback <name>)");
+    delete next.fallback;
+    return validateConfig(next);
+  }
+  const effort = change.effort ?? next.fallback?.effort;
+  next.fallback = { models: [...new Set(models)], ...(effort !== undefined && { effort }) };
   return validateConfig(next);
 }
 

@@ -21,6 +21,17 @@ test("a model or a fallback that names nothing is rejected", () => {
   expect(() => validateConfig(c)).toThrow(/fallback "mac\/nope\/x": mac has no provider "nope"/);
 });
 
+test("the fallback: a list (older configs) is read as its models; the object is checked field by field", () => {
+  expect(validateConfig(base()).fallback).toEqual({ models: ["vertex/gemini-3.5-flash"] });
+  const object = { ...base(), fallback: { models: ["vertex/gemini-3.5-flash"], effort: false } };
+  expect(validateConfig(object).fallback).toEqual({ models: ["vertex/gemini-3.5-flash"], effort: false });
+  // an empty list is no fallback
+  expect(validateConfig({ ...base(), fallback: { models: [] } }).fallback).toBeUndefined();
+  for (const wrong of [{ models: "vertex" }, { effort: true }, { models: ["vertex"], effort: "yes" }, "vertex", { models: [""] }])
+    expect(() => validateConfig({ ...base(), fallback: wrong })).toThrow(/"fallback" is \{ "models"/);
+  expect(() => validateConfig({ ...base(), fallback: { models: ["mac/nope/x"] } })).toThrow(/fallback "mac\/nope\/x"/);
+});
+
 test("a config from before locations says so", () => {
   expect(() => validateConfig({ providers: {}, profiles: {} })).toThrow(/before locations/);
 });

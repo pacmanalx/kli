@@ -148,6 +148,16 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   modelo que gravava a saída num arquivo: um modelo no meio de uma decisão do código.
 - **O Esc também para um laço que nunca pergunta a um modelo:** o `tick()` cede a vez a cada 256 passos.
 - **`kli run` não tem a quem perguntar**, como o `kli -p`: o que pede permissão é recusado, com a linha e o motivo.
+- **Quando o runbook para num erro** (`RunbookRunner.rescue`, 05/12/2026, decisão do Alexandre), a reserva da
+  configuração entra depois dele, no `kli run` e no `/runbook` (no segundo plano, quando ele acaba). O runner guarda o
+  que fez (`done`: decisões, tarefas, ferramentas fora de tarefa, `print`, voltas e chamadas, cada uma cortada em 300
+  caracteres, as últimas 200) e monta o `Failure` (`failure()`): o runbook numerado com `>` na linha do erro, os
+  argumentos (`kli run x.runbook k=v`) e o que fez. Com o `effort` ligado, a reserva termina o trabalho numa `Session`
+  no `Workspace` do runbook (a mesma permissão), sem rodar o runbook, sem refazer o que ficou feito e sem inventar o
+  que falta para passar do erro (`coverRunbookMessage`; o qwen2.5:7b criava um arquivo vazio no lugar do que faltava,
+  e o Haiku achou o de nome parecido); desligado, explica (`explainFailure`). Tudo no stderr, e a saída continua 1 (o
+  runbook parou); no `--json`, `rescue`. O runbookbuilder não chama.
+- **`env.fallback`** começa em `cascade(config)`: os modelos da reserva quando ela cobre, nenhum quando só explica.
 - **Uma tarefa `!("…")`** é uma `Session` do Kli no `Workspace` do runbook (a mesma permissão, o mesmo `env.mode`): o
   prompt de sistema é o da configuração mais as skills, e a sessão põe a pasta e o `AGENTS.md`/`CLAUDE.md`. Sem teto de
   passos nem de tempo (decisão de 03/11). Um CLI como agente segue a própria regra de modo (no normal, age sozinho, como
@@ -192,6 +202,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   com `think`, vai `think: "cot" | "own"`.
 - **`task`** por tarefa: o modelo, o tempo, os passos, os arquivos que mudou (`changed`, dos Write e Edit que deram
   certo), o tamanho da última mensagem e, no `content`, a mensagem que o modelo recebeu.
+- **`fallbackOf`** no `decide` e no `task` que a reserva respondeu: o modelo pedido, que falhou. O
+  `RunbookResult.fallbacks` conta quantos, a linha mostra `qwen3:4b (fallback of sonnet)` em amarelo (`answeredBy`) e
+  o rodapé `N answered by the fallback`. A reserva depois do runbook vai no rastro com as marcas `runbook` e `rescue`.
 - **Medidas por linha** (`LineMeasure`, `measure`): cada linha que perguntou, fez uma tarefa ou chamou um runbook,
   com execuções, tempo, tokens, custo, as respostas e quantas vezes cada uma (sim ou não como `yes`/`no`; texto e
   JSON pelo tipo), os pedidos de novo e os `??`. A linha de uma chamada a outro runbook não tem respostas: tem

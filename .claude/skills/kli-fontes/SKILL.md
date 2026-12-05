@@ -77,10 +77,34 @@ Por baixo, há quatro protocolos:
 
 ## 6. Reserva (fallback)
 
-- **Como funciona:** o `fallback` é uma lista, tentada em ordem quando o modelo falha **antes** de entregar texto.
-  Depois que o texto começou, a falha é do turno.
-- **Onde aparece:** cada falha vai para o rodapé e para o rastro (`failure` e `fallback`). A falha mostra o motivo
-  real, não um "erro" genérico.
+- **A decisão** (05/12/2026, as palavras do Alexandre: "se qualquer coisa falhar seja num modelo, numa stack ou num
+  runbook, quem responde é o modelo de fallback"; "se fallback_effort for true ele tenta cobrir a rotina que falhou, se
+  for false ele simplesmente tenta explicar o erro que ocorreu e diz onde deu problema").
+- **A forma:** `"fallback": { "models": [...], "effort": true }`. A lista antiga é lida como `{ models }`, e sem
+  `effort` vale `true` (`validateConfig` normaliza; lista vazia tira a reserva). Muda pelo `/fallback` (`setFallback`
+  em `config.ts`, `Core.setFallback`), gravada como o `/model`. O `kli init` não grava reserva (decisão dele).
+- **Onde mora:** `src/core/fallback.ts` (`fallbackOf`, `cascade`, `Failure`, os pedidos de quem explica e de quem
+  termina um runbook, `rescuers`, `rescueTrace`, `explainFailure`). O `Router.order` usa `cascade(config)`: os modelos
+  da reserva só quando ela cobre.
+- **`effort` ligado, a reserva cobre:**
+  - **o modelo:** a lista é tentada em ordem quando ele falha **antes** de entregar texto; depois que o texto começou,
+    a falha é do turno;
+  - **a stack:** só quando nenhuma saída respondeu, a reserva responde sozinha (`Core.coverSession`); num nó, nunca
+    (skill `kli-stacks`);
+  - **o runbook:** quando ele para num erro, `RunbookRunner.rescue` (skill `kli-runbooks`).
+- **`effort` desligado, a reserva explica:** nada cai para ela (a cascata fica vazia); o que falhou falha, e ela
+  recebe o `Failure` (o que, onde, os erros, o pedido, o contexto, cortados no meio a 30 mil caracteres) e explica sem
+  ferramentas, pelo `EXPLAIN_SYSTEM`. **A língua foi medida** (05/12/2026): com "in the language of the person's
+  request", o qwen2.5:7b explicou em inglês um pedido em português; com "the same language as the text in the
+  <request> block… a request in Portuguese gets an explanation in Portuguese", explicou em português nas seis rodadas.
+  O relatório de quem termina um runbook segue a mesma regra. Mudou um desses textos? Confira com um modelo pequeno.
+- **Nunca o modelo que acabou de falhar** explica ou cobre (`rescuers`): ele falharia de novo.
+- **Onde aparece:** cada falha vai para o rodapé e para o rastro (`failure` e `fallback`), com o motivo real, não um
+  "erro" genérico. A reserva que entra depois grava `rescue` (`of`, `mode`, `to`, `where`, `reason`) e marca os
+  eventos dela com `rescue`: as estatísticas os contam no modelo, mas não como prompt (`stats.ts`), e cada `rescue`
+  soma em `fallbacks`. A tela diz quem entrou com a linha `↷ the fallback …` (`rescueLine`).
+- **Não entram:** a triagem (`fallback: []`), os nós de uma stack, as perguntas lado a lado do runbookbuilder e os
+  testes das páginas, que mostram a falha como ela é.
 
 ## 7. Protocolo novo ou mudança num provedor
 

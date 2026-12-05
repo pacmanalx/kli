@@ -296,6 +296,17 @@ export interface StackConfig {
   };
 }
 
+/** The config's fallback: the models, in order, and what they do when something fails. */
+export interface FallbackConfig {
+  models: string[];
+  /**
+   * True (the default): the fallback does the work that failed: it answers in the model's place, answers a stack's
+   * prompt alone, finishes a runbook's work. False: it only explains what failed and where, and nothing answers in
+   * the place of what failed.
+   */
+  effort?: boolean;
+}
+
 export interface Config {
   /** Who is using it. Defaults to the OS user. */
   user?: string;
@@ -303,8 +314,11 @@ export interface Config {
   locations: Record<string, LocationConfig>;
   /** The model a session starts on: "location/provider/model" ("location/model" for an API). */
   model?: string;
-  /** Tried in order when the model fails before sending any text. */
-  fallback?: string[];
+  /**
+   * What answers when something fails: the model, a stack (none of its answers came) or a runbook (it stopped on an
+   * error). A list in older configs, read as `{ models }`.
+   */
+  fallback?: FallbackConfig;
   /** The stacks the person built (`/stack` chooses one). */
   stacks?: Record<string, StackConfig>;
   /** The stack that answers; none = the model does. */

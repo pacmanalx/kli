@@ -267,7 +267,7 @@ const ENV_DOCS: Record<string, string> = {
   mode: '"default", "acceptEdits" or "plan": it only ever restricts what the person gave',
   model: "who writes the texts, the JSON and the tasks",
   decide: "who answers yes or no, a case, a number",
-  fallback: "the models to try when one does not answer",
+  fallback: "the models a question or a task tries when its model fails before answering (by default, the config's fallback when its effort is on; none when it only explains)",
   temperature: "the markers' temperature",
 };
 
