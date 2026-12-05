@@ -13,7 +13,7 @@ provedor por HTTP direto, o laço do agente escrito à mão. Mudar a stack é de
 | Camada | Travado em | Onde está |
 |---|---|---|
 | Linguagem | TypeScript estrito (`strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`), imports com `.ts` | `tsconfig.json` |
-| Runtime e ferramentas | **Bun**: runtime, `bun test` e `bun build --compile`; o `tsc` só confere os tipos | `package.json` |
+| Runtime e ferramentas | **Bun**: runtime, `bun test` e `bun build --compile`; o `tsc` só confere os tipos. O `bun test` roda só a pasta `test/` (`root` no `bunfig.toml`): uma pasta de experimentos pode trazer testes que falham de propósito | `package.json`, `bunfig.toml` |
 | Dependências | só as das páginas, empacotadas no binário: as do `/stackbuilder` (`react`, `react-dom`, `@xyflow/react`) e, no `/runbookbuilder`, também o CodeMirror 6 (`@codemirror/*`) e o Lezer (`@lezer/lr`, `@lezer/highlight`, `@lezer/common`), aprovados em 29/11; o resto do Kli não usa nenhuma; desenvolvimento: `@types/bun`, `@types/react`, `@types/react-dom`, `typescript` e o `@lezer/generator` (`bun run grammar`). A extensão do VS Code é um pacote à parte, com as dela (aprovadas em 29/11): `vscode-languageclient`, empacotado no `.vsix`, e `@types/vscode`; o binário do Kli não ganha nenhuma | `package.json`, `editors/vscode/package.json` |
 | Provedores | HTTP direto com `fetch` e o leitor de SSE próprio, **sem SDK** | `src/core/providers/` |
 | Laço do agente | próprio (`Session.send`, sem teto de passos nem de tempo: só o Esc para), **sem framework de agente** | `src/core/session.ts` |

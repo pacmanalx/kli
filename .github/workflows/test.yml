@@ -2,13 +2,14 @@ name: test
 
 # Only Linux: the macOS suite is the one run on the Mac before every commit, and the release runs it again on macOS at
 # every tag. GitHub's macOS runners queued for 10 to 15 minutes and were cancelled without a runner (30/11/2026).
-# A change only to docs, skills, READMEs or the landing page runs nothing: no test reads them.
+# A change only to docs, skills, READMEs, the landing page or experiments (experimentos/) runs nothing: no test reads
+# them.
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "landing/**", "**.md"]
+    paths-ignore: ["docs/**", "landing/**", "experimentos/**", "**.md"]
   pull_request:
-    paths-ignore: ["docs/**", "landing/**", "**.md"]
+    paths-ignore: ["docs/**", "landing/**", "experimentos/**", "**.md"]
 
 jobs:
   test:

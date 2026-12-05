@@ -17,7 +17,7 @@ em português do Brasil; o `README.md` é em inglês, com o `README.pt-BR.md` ao
 escreve.
 
 **Instruções pessoais** de quem mantém (máquinas, quando fazer push, para onde vão os experimentos) ficam no
-`CLAUDE.local.md`, fora do Git. O Claude Code e o Kli leem esse arquivo depois deste.
+`CLAUDE.local.md`, que não faz parte do Kli publicado. O Claude Code e o Kli leem esse arquivo depois deste.
 
 ## Skills (as regras)
 
