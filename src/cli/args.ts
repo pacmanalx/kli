@@ -142,7 +142,7 @@ Options:
       --stack <name>      let this stack answer this time (the config's "stack" answers when there is one)
   -p, --print             answer and exit, never start a session
       --permission-mode <m>  default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)
-      --seed <hex>        kli run with an earlier run's seed: random(), pick(), shuffle() and the from lists draw the same
+      --seed <hex>        kli run with an earlier run's seed: the same draws, and the same answers where a server takes a seed
       --json              machine-readable output
   -h, --help              show this help
   -v, --version           show the version

@@ -90,8 +90,10 @@ export interface RunbookResult {
   ms: number;
   /** The master seed of this run (64 hex digits): every draw came from it; kept in the trace, for a replay. */
   seed: string;
-  /** How many draws the run made (random, pick, shuffle, a from list's order): with none, the seed changed nothing. */
+  /** How many draws the run made (random, pick, shuffle, a from list's order). */
   draws: number;
+  /** How many answers came from a request that went with a seed from the run's (a temperature above 0, a provider that takes one). */
+  seeded: number;
   inferences: number;
   inputTokens: number;
   outputTokens: number;
@@ -329,7 +331,7 @@ export class RunbookRunner {
     this.dropped = 0;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
     this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }) }, { runbook: this.name });
-    const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, ...this.totals, lines: [] };
+    const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, seeded: 0, ...this.totals, lines: [] };
     try {
       this.prepared = true;
       for (const s of this.checked.program.globals) await this.exec(s, this.globals);
@@ -345,7 +347,7 @@ export class RunbookRunner {
       // env.mode held for the run: the screen's mode is the person's again
       this.o.workspace.mode = this.given;
     }
-    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), seed: this.chance.seed, draws: this.chance.draws, lines: [...this.measures.values()] });
+    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), seed: this.chance.seed, draws: this.chance.draws, seeded: this.chance.seeded, lines: [...this.measures.values()] });
     const returned = result.value !== undefined && result.value !== null ? (typeof result.value === "string" ? result.value : JSON.stringify(result.value)) : undefined;
     const where = result.error?.where ? `${basename(result.error.where.file)} ` : "";
     this.o.trace.record(
@@ -355,9 +357,10 @@ export class RunbookRunner {
         phase: "end",
         ms: result.ms,
         ok: result.ok,
-        // the seed the draws came from (env.seed may have set it), and how many there were
+        // the seed the draws and the seeded answers came from (env.seed may have set it), and how many there were
         seed: result.seed,
         ...(result.draws && { draws: result.draws }),
+        ...(result.seeded && { seeded: result.seeded }),
         ...(result.interrupted && { interrupted: true }),
         ...(result.error && { error: `${where}${result.error.at ? `line ${result.error.at.line}: ` : ""}${result.error.message}` }),
         ...(result.lines.length && { lines: result.lines }),
@@ -718,8 +721,8 @@ export class RunbookRunner {
         // given one stays (the run repeats another), and the trace says this one was left aside
         const seed = typeof v === "string" ? seedOf(v) : undefined;
         if (!seed) this.fail(`env.seed is a text of ${SEED_FORMAT}: env.seed = "9f2c";`, at);
-        const n = this.chance.draws;
-        if (n) this.fail(`env.seed goes before the first draw (random, pick, shuffle, a from list's order): this run already drew ${n === 1 ? "once" : `${n} times`} from its seed`, at);
+        const n = this.chance.used;
+        if (n) this.fail(`env.seed goes before the seed's first use (a draw: random, pick, shuffle, a from list's order; a question asked with a temperature above 0): this run already used it ${n === 1 ? "once" : `${n} times`}`, at);
         const ignored = this.chance.given;
         if (!ignored) this.chance.seed = seed!;
         this.sink(at.line).record({ type: "seed", seed: seed!, ...(ignored && { ignored: true }) });
@@ -965,7 +968,7 @@ export class RunbookRunner {
     const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
     const d = model.startsWith(STACK)
       ? await this.askStack(model.slice(STACK.length), request, line)
-      : await decide(this.o.router, this.sink(line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature: this.env.temperature ?? 0, signal: this.o.signal });
+      : await this.decideSeeded(request, model, e.span);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(model);
     this.totals.inferences++;
     if (d.fallbackOf) this.totals.fallbacks++;
@@ -1002,6 +1005,7 @@ export class RunbookRunner {
       ...(d.thought && { thought: true }),
       ...(d.think && { think: d.think }),
       ...(fallback && { default: true }),
+      ...(d.seeds && { seeds: d.seeds }),
       ...(why && { error: why }),
       content: d.asked,
     });
@@ -1028,6 +1032,19 @@ export class RunbookRunner {
         e.span,
       );
     return value!;
+  }
+
+  /**
+   * A question to a model. With a temperature above 0 the answer is sampled, and each request goes with a seed derived
+   * from the run's (seeds()): where the server honors it (llama.cpp, vLLM, Ollama), the same seed gives the same
+   * answer, and kli run --seed asks the same again. At 0 the answer does not depend on a seed, and none is sent.
+   */
+  private async decideSeeded(request: AskRequest, model: string, at: Span): Promise<Decision> {
+    const temperature = this.env.temperature ?? 0;
+    const seeds = temperature > 0 ? this.chance.seeds(this.name, at) : undefined;
+    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature, ...(seeds && { seeds }), signal: this.o.signal });
+    this.chance.seeded += d.seeds?.length ?? 0;
+    return d;
   }
 
   /**

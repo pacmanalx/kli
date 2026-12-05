@@ -234,9 +234,11 @@ escolhido na hora; e uma stack pode responder um marcador (`model banca = stack(
 um modelo forte só quando os testes falham, sem modelo nenhum no meio dessa decisão.
 
 **Sorte que se repete.** O `random()`, o `pick(lista)`, o `shuffle(lista)` e a ordem das opções de um `from` vêm de
-uma semente mestra por rodada, e cada sorteio deriva dela por HMAC-SHA-256. A semente vai para o rastro e para o fim
-do `kli run`; o `kli run x.runbook --seed <hex>` sorteia tudo igual de novo, e o `env.seed = "…";` a fixa no texto. Um
-modelo que responde diferente num lugar não mexe nos sorteios dos outros.
+uma semente mestra por rodada, e cada sorteio deriva dela por HMAC-SHA-256. Com o `env.temperature` acima de 0, cada
+pedido a um modelo leva uma semente derivada do mesmo jeito, e um servidor local (llama.cpp, vLLM, Ollama) dá a mesma
+resposta de novo. A semente vai para o rastro e para o fim do `kli run`; o `kli run x.runbook --seed <hex>` repete os
+sorteios, e as respostas onde o servidor respeita a semente; o `env.seed = "…";` a fixa no texto. Um modelo que
+responde diferente num lugar não mexe nos sorteios dos outros.
 
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli

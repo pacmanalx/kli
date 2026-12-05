@@ -218,12 +218,16 @@ export interface Decision {
   costUsd: number;
   /** The model could not be asked (a failure, not an answer out of format). */
   error?: string;
+  /** The seeds the answers came with, in order, where the provider took one (asked with a temperature above 0). */
+  seeds?: number[];
 }
 
 export interface AskOptions {
   model: string;
   fallback?: string[];
   temperature?: number;
+  /** The seed of each request, one after the other (the run's, for a question asked with a temperature above 0). */
+  seeds?: () => number;
   signal?: AbortSignal;
 }
 
@@ -242,7 +246,8 @@ export async function decide(router: Router, trace: TraceSink, r: AskRequest, o:
   const d: Decision = { asked: messages.at(-1)!.content, raw: "", model: o.model, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
   let thinking = false;
   const call = async (m: Message[]) => {
-    const a = await router.chat(m, { model: o.model, fallback: o.fallback ?? [], temperature: o.temperature ?? 0, ...(maxTokens && { maxTokens }), signal: o.signal }, trace);
+    const a = await router.chat(m, { model: o.model, fallback: o.fallback ?? [], temperature: o.temperature ?? 0, ...(maxTokens && { maxTokens }), ...(o.seeds && { seed: o.seeds() }), signal: o.signal }, trace);
+    if (a.seed !== undefined) (d.seeds ??= []).push(a.seed);
     d.ms += a.ms;
     d.inputTokens += a.inputTokens ?? 0;
     d.outputTokens += a.outputTokens ?? 0;

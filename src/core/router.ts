@@ -33,6 +33,8 @@ export interface ChatOptions {
   temperature?: number;
   /** A cap on this answer's tokens (the triage reads one word; a CLI has no such cap). */
   maxTokens?: number;
+  /** The sampling's seed (a runbook's question with a temperature above 0), for the providers that take one. */
+  seed?: number;
   /** The tools the model may ask for. */
   tools?: ToolSpec[];
   /** Where the person works and in which mode (a CLI agent works there). */
@@ -122,6 +124,7 @@ export class Router {
           inputTokens: r.inputTokens,
           outputTokens: r.outputTokens,
           ...(r.costUsd !== undefined && { costUsd: r.costUsd }),
+          ...(r.seed !== undefined && { seed: r.seed }),
           content: r.text,
         });
         return { ...r, provider: label, model, ref, ms, ...(previous && { fallback: { from: previous.ref, reason: previous.error.message, failed } }) };

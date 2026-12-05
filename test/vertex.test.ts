@@ -54,6 +54,10 @@ test("google/* uses the native Gemini API: system instruction, roles, thinking l
   // one call can cap its answer below the location's
   await vertex("google/gemini-2.5-flash-lite").chat({ messages: [{ role: "user", content: "Agora." }], maxTokens: 32 });
   expect(seen.at(-1)!.body.generationConfig.maxOutputTokens).toBe(32);
+  // a seed goes in the generationConfig, and the response says it went
+  const seeded = await vertex("google/gemini-2.5-flash-lite").chat({ messages: [{ role: "user", content: "Agora." }], temperature: 0.9, seed: 2_147_483_647 });
+  expect(seen.at(-1)!.body.generationConfig).toMatchObject({ temperature: 0.9, seed: 2_147_483_647 });
+  expect(seeded.seed).toBe(2_147_483_647);
 });
 
 test("other publishers use Vertex's OpenAI-compatible endpoint with the Google token", async () => {

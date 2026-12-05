@@ -128,6 +128,12 @@ Por baixo, há quatro protocolos:
 - **Uma chamada só pode cortar a resposta** (`ChatRequest.maxTokens`, 03/11/2026): `max_tokens` no OpenAI e na
   Anthropic, `maxOutputTokens` no Gemini, acima do `maxTokens` do local. Serve à triagem, que lê uma palavra. Um CLI
   não tem esse corte.
+- **Uma chamada pode levar uma semente** (`ChatRequest.seed`, 05/12/2026, Kli 0.14.0): `seed` no OpenAI e
+  `generationConfig.seed` no Gemini; a Anthropic e os CLIs não têm, e respondem sem ela. Quem mandou a semente diz na
+  resposta (`ChatResponse.seed`), e o roteador a põe no evento `response`. Uma API compatível que recusa o campo (400
+  ou 422 que fala em `seed`) recebe o pedido de novo sem ele, com um aviso uma vez, e dali em diante não recebe semente
+  (`noSeed`, como o `noTools`). Hoje só um runbook a manda, numa pergunta com temperatura acima de 0 (skill
+  `kli-runbooks`).
 - **A mensagem final de um CLI (`ChatResponse.final`, 06/11/2026):** o `HarnessProvider` guarda onde o texto estava a
   cada ferramenta do CLI (`cuts`) e o `lastMessage` devolve o que veio depois da última (ou o trecho de antes, se ele
   terminou numa ferramenta); sem ferramenta, ou quando isso é o texto todo, fica `undefined`. Não use o campo final

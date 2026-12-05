@@ -232,9 +232,11 @@ the like) without asking, behind the same fence as a stack's writing node, so a 
 when the tests fail, with no model in the middle of that decision.
 
 **Luck you can repeat.** `random()`, `pick(list)`, `shuffle(list)` and the order of a `from` list's options all come
-from one master seed per run, each draw derived from it by HMAC-SHA-256. The seed goes to the trace and to the end of
-`kli run`; `kli run x.runbook --seed <hex>` draws the same again, and `env.seed = "…";` fixes it in the text. A model
-that answers otherwise somewhere does not move the draws elsewhere.
+from one master seed per run, each draw derived from it by HMAC-SHA-256. With `env.temperature` above 0, each request
+to a model goes with a seed derived the same way, and a local server (llama.cpp, vLLM, Ollama) gives the same answer
+again. The seed goes to the trace and to the end of `kli run`; `kli run x.runbook --seed <hex>` repeats the draws, and
+the answers where the server honors a seed; `env.seed = "…";` fixes it in the text. A model that answers otherwise
+somewhere does not move the draws elsewhere.
 
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them

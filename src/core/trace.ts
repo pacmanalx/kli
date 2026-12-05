@@ -16,6 +16,8 @@ export type TraceEvent =
       inputTokens?: number;
       outputTokens?: number;
       costUsd?: number;
+      /** The seed the request went with, when the provider sent one (a runbook's question with a temperature above 0). */
+      seed?: number;
       content?: string;
     }
   | { type: "failure"; provider: string; model?: string; ms: number; error: string; afterText: boolean }
@@ -90,6 +92,8 @@ export type TraceEvent =
       given?: boolean;
       /** At the end: how many draws (random, pick, shuffle, a from list's order) came from the seed. */
       draws?: number;
+      /** At the end: how many answers came from a request that went with a seed derived from it. */
+      seeded?: number;
       ms?: number;
       ok?: boolean;
       interrupted?: boolean;
@@ -124,6 +128,8 @@ export type TraceEvent =
       default?: boolean;
       /** The model asked, when a fallback answered in its place. */
       fallbackOf?: string;
+      /** The seeds its answers came with (a temperature above 0, a provider that takes one): kli run --seed asks the same again. */
+      seeds?: number[];
       error?: string;
       content?: string;
     }

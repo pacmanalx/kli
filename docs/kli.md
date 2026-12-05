@@ -1128,19 +1128,53 @@ text main(int n = 3) {
 - **A ordem das opções de um `from lista`** é um sorteio como os outros, pelo mesmo HMAC (até a 0.12.0 ela vinha de
   um gerador próprio, que ninguém refazia fora do Kli).
 - **`kli run x.runbook --seed <hex>`** roda com a semente de outra rodada e sorteia tudo igual. O fim do `kli run`
-  mostra a semente quando houve sorteio (`3 draws from seed 9f2c… · --seed draws them again`), o `kli sessions <id>`
+  mostra a semente quando houve sorteio (`3 draws from seed 9f2c… · --seed repeats them`), o `kli sessions <id>`
   também, e o `/runbook <nome> --seed <hex>` faz o mesmo na tela cheia. Até 64 dígitos; com menos, o Kli completa
   com zeros à esquerda (`--seed 42` é `000…042`).
 - **`env.seed`** lê a semente da rodada e, numa atribuição (`env.seed = "9f2c";`), a troca, com as mesmas regras do
-  `--seed`: o experimento fica com a semente escrita no texto. Só antes do primeiro sorteio (depois, a rodada já tirou
-  números de outra, e o runbook para na linha). Com o `--seed`, a semente dada fica: a rodada repete outra, e o rastro
+  `--seed`: o experimento fica com a semente escrita no texto. Só antes do primeiro uso da semente, um sorteio ou
+  (desde a parte 2) uma pergunta com temperatura: depois, a rodada já tirou números de outra, e o runbook para na
+  linha. Com o `--seed`, a semente dada fica: a rodada repete outra, e o rastro
   marca o `env.seed` como deixado de lado. O `check` confere uma semente escrita no texto.
 - **Rastro:** o evento `runbook` do começo traz a semente (e `given` quando ela veio do `--seed`); um `env.seed` vira
   o evento `seed`, com a linha; o `runbook` do fim traz a semente de que os sorteios vieram e quantos foram (`draws`).
   Os sorteios em si não vão para o rastro: a semente basta para refazê-los.
-- **Fica para as próximas partes:** a `seed` de cada pedido a um modelo, derivada do mesmo jeito (a segunda camada de
-  sorte, que só se reproduz onde o servidor a aceita); o `sample(?("…"), n)`, o `p()` e a `entropy()`; e a semente que
-  vem de uma fonte de entropia (`env.seed = entropy("…")`).
+
+**A quinta fatia, parte 2** (05/12/2026, Kli 0.14.0): a segunda camada de sorte, a semente de cada pedido a um modelo.
+
+```c
+text main(int n = 4) {
+    env.temperature = 1.2;               // acima de 0, cada pedido leva a sua semente
+    text saida = "";
+    for (i = 0; i < n; i++)
+        saida += ?("invente um nome de cachorro e uma frase curta sobre ele") + "\n";
+    return saida;
+}
+```
+
+- **Com `env.temperature` acima de 0, a resposta é sorteada pelo modelo, e cada pedido leva uma `seed`** derivada da
+  semente mestra: os primeiros 31 bits de `HMAC-SHA-256(semente, "seed:<runbook>:<linha>:<coluna>:<k>:<i>")`, em que
+  `k` conta as perguntas daquele lugar na rodada e `i` os pedidos dela (o primeiro, o de novo com folga para pensar, a
+  nova tentativa de formato). São 31 bits porque cabem em toda API (o Gemini aceita um int32, o llama.cpp um uint32).
+  Com temperatura 0, que é o padrão, a resposta não depende de semente, e nenhuma vai.
+- **Onde ela vale:** nos servidores compatíveis com OpenAI que aceitam o campo (o llama.cpp, o vLLM e o Ollama aceitam)
+  e no Gemini (`generationConfig.seed`). A API da Anthropic e os CLIs não têm semente, e a resposta
+  vem sem ela. Uma API compatível que recusa o campo (um 400 ou 422 que fala em `seed`) recebe o pedido de novo sem
+  ele, a tela diz isso uma vez, e dali em diante ela não recebe semente.
+- **Medido em 05/12/2026,** no Ollama local, com o qwen2.5:7b e temperatura 1,2: com a mesma semente, a resposta saiu
+  igual em 8 de 8 pares; sem semente, em 0 de 8. O primeiro pedido depois de o modelo carregar chegou a divergir no
+  meio, uma vez. Por isso a semente repete as respostas **onde dá**: o mesmo modelo, no mesmo servidor e no mesmo
+  build, sem pedidos em paralelo (a ordem das contas muda o resultado). O replay da fatia 8 lê as respostas do rastro
+  e não pergunta de novo.
+- **`kli run x.runbook --seed <hex>`** repete as duas camadas: os sorteios do Kli, sempre, e as respostas sorteadas,
+  onde o servidor respeita a semente. O fim do `kli run` diz o que veio da semente (`3 draws and 4 seeded answers from
+  seed 9f2c… · --seed repeats them`).
+- **Rastro:** o evento `response` traz a `seed` com que o pedido foi; o `decide`, as `seeds` das respostas da pergunta;
+  o `runbook` do fim, quantas respostas tiveram semente (`seeded`). O `kli sessions <id>` mostra todas.
+- **Sem semente, por enquanto:** as tarefas `!("…")` (cada passo é uma conversa com ferramentas, e repeti-la pede mais
+  que a semente) e uma stack num marcador.
+- **Fica para as próximas partes:** o `sample(?("…"), n)`, o `p()` e a `entropy()`; e a semente que vem de uma fonte
+  de entropia (`env.seed = entropy("…")`).
 
 **Fora destas fatias, por enquanto:**
 
@@ -1364,8 +1398,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia:** o resto da incerteza (a `seed` de cada pedido, as amostras, o `p()` e as fontes de
-   entropia; os sorteios estão feitos, Kli 0.13.0); o motor combinatório; o replay, o
+7. **Os runbooks, fatia a fatia:** o resto da incerteza (as amostras, o `p()` e as fontes de entropia; os sorteios e a
+   semente de cada pedido estão feitos, Kli 0.13.0 e 0.14.0); o motor combinatório; o replay, o
    `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 

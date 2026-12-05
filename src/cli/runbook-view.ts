@@ -213,10 +213,18 @@ export function runbookFooter(name: string, r: RunbookResult, session: string, c
   return `${red("✕", color)} runbook ${name} stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""} ${dim(`· ${measures}`, color)}${fell}`;
 }
 
-/** The seed the run's draws came from, when it drew anything: what kli run --seed (and /runbook --seed) takes to draw them again. */
-export function seedLine(r: Pick<RunbookResult, "seed" | "draws">, color: boolean): string | undefined {
-  if (!r.draws) return undefined;
-  return dim(`  ${r.draws} draw${r.draws === 1 ? "" : "s"} from seed ${r.seed} · --seed draws them again`, color);
+/** What came from a run's seed: "3 draws and 2 seeded answers". */
+export function used(draws: number, seeded: number): string {
+  return [draws && `${draws} draw${draws === 1 ? "" : "s"}`, seeded && `${seeded} seeded answer${seeded === 1 ? "" : "s"}`].filter(Boolean).join(" and ");
+}
+
+/**
+ * The seed the run's draws and seeded answers came from, when there was any: what kli run --seed (and /runbook
+ * --seed) takes to repeat them (the answers, where the server honors a seed).
+ */
+export function seedLine(r: Pick<RunbookResult, "seed" | "draws" | "seeded">, color: boolean): string | undefined {
+  if (!r.draws && !r.seeded) return undefined;
+  return dim(`  ${used(r.draws, r.seeded)} from seed ${r.seed} · --seed repeats them`, color);
 }
 
 /** What main returned, for stdout: a text as it is, the rest as JSON (so kli run x.runbook | jq works). */
