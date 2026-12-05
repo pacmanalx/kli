@@ -15,6 +15,7 @@ import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
+import { below, Chance, newSeed, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
 import { checkRunbook, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
 import { shapeLabel } from "./shape.ts";
 import { findSkill, skillFolders } from "./skills.ts";
@@ -34,6 +35,8 @@ export interface RunbookOptions {
   config: Config;
   /** env.model before main sets it: the model named with -m, else the config's. */
   model?: string;
+  /** kli run --seed: the master seed to run with (64 hex digits), to draw again what a run drew; env.seed keeps it. */
+  seed?: string;
   signal?: AbortSignal;
   onEvent?: (e: RunbookEvent) => void;
   /** How a runbook that run() reads is checked: its skills, stacks and models (as kli run checks the first one). */
@@ -85,8 +88,10 @@ export interface RunbookResult {
   error?: RunbookError;
   interrupted?: boolean;
   ms: number;
-  /** The master seed of this run (64 hex digits): kept in the trace from the start, for a replay. */
+  /** The master seed of this run (64 hex digits): every draw came from it; kept in the trace, for a replay. */
   seed: string;
+  /** How many draws the run made (random, pick, shuffle, a from list's order): with none, the seed changed nothing. */
+  draws: number;
   inferences: number;
   inputTokens: number;
   outputTokens: number;
@@ -128,21 +133,6 @@ export function listRunbooks(root: string, home = join(KLI_DIR, "runbooks")): { 
     for (const f of readdirSync(dir).sort()) if (f.endsWith(".runbook")) out.set(f.slice(0, -".runbook".length), join(dir, f));
   }
   return [...out].map(([name, path]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** A generator of numbers from 0 to 1 out of a seed (64 hex digits) and a counter: the same seed, the same draws. */
-function draws(seed: string, n: number): () => number {
-  let h = 2166136261 ^ n;
-  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  let a = h >>> 0;
-  return () => {
-    // mulberry32
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 type Completion = undefined | { kind: "break" } | { kind: "continue" } | { kind: "return"; value: Value };
@@ -251,10 +241,8 @@ export class RunbookRunner {
   private home: string;
   /** The mode the person gave (or, in an included runbook, the caller's): env.mode can only be stricter. */
   private given: PermissionMode;
-  /** The master seed of the run, shared with the runbooks it calls. */
-  private seed = "";
-  /** How many from lists were shuffled: each one gets draws of its own from the seed. */
-  private shuffles = { n: 0 };
+  /** The run's master seed and its draws, shared with the runbooks it calls. */
+  private chance = new Chance();
   /** The included runbooks and the ones run() read, each a runner of its own, made on first use. */
   private readonly children = new Map<string, RunbookRunner>();
   private prepared = false;
@@ -294,8 +282,7 @@ export class RunbookRunner {
   private child(checked: Checked): RunbookRunner {
     const c: RunbookRunner = new RunbookRunner(checked, { ...this.o, onEvent: this.o.onEvent && ((e) => this.o.onEvent!({ ...e, runbook: e.runbook ?? c.name })) });
     c.home = this.home;
-    c.seed = this.seed;
-    c.shuffles = this.shuffles;
+    c.chance = this.chance;
     c.totals = this.totals;
     c.measures = this.measures;
     c.reasoners = this.reasoners;
@@ -334,14 +321,15 @@ export class RunbookRunner {
 
   async run(args: Map<string, Value>, raw: Record<string, string> = {}): Promise<RunbookResult> {
     const started = performance.now();
-    const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    this.seed = seed;
+    // the seed comes from kli run --seed, else from the system's generator; env.seed may set it before the first draw
+    this.chance = new Chance(this.o.seed ?? newSeed(), this.o.seed !== undefined);
+    const seed = this.chance.seed;
     this.raw = raw;
     this.done = [];
     this.dropped = 0;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
-    this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed }, { runbook: this.name });
-    const result: RunbookResult = { ok: false, ms: 0, seed, ...this.totals, lines: [] };
+    this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }) }, { runbook: this.name });
+    const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, ...this.totals, lines: [] };
     try {
       this.prepared = true;
       for (const s of this.checked.program.globals) await this.exec(s, this.globals);
@@ -357,7 +345,7 @@ export class RunbookRunner {
       // env.mode held for the run: the screen's mode is the person's again
       this.o.workspace.mode = this.given;
     }
-    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), lines: [...this.measures.values()] });
+    Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), seed: this.chance.seed, draws: this.chance.draws, lines: [...this.measures.values()] });
     const returned = result.value !== undefined && result.value !== null ? (typeof result.value === "string" ? result.value : JSON.stringify(result.value)) : undefined;
     const where = result.error?.where ? `${basename(result.error.where.file)} ` : "";
     this.o.trace.record(
@@ -367,6 +355,9 @@ export class RunbookRunner {
         phase: "end",
         ms: result.ms,
         ok: result.ok,
+        // the seed the draws came from (env.seed may have set it), and how many there were
+        seed: result.seed,
+        ...(result.draws && { draws: result.draws }),
         ...(result.interrupted && { interrupted: true }),
         ...(result.error && { error: `${where}${result.error.at ? `line ${result.error.at.line}: ` : ""}${result.error.message}` }),
         ...(result.lines.length && { lines: result.lines }),
@@ -722,6 +713,18 @@ export class RunbookRunner {
         this.ws.mode = LOOSENESS[asked] < LOOSENESS[this.given] ? asked : this.given;
         return;
       }
+      case "seed": {
+        // one master seed per run: set before the first draw, every draw comes from it; with kli run --seed, the
+        // given one stays (the run repeats another), and the trace says this one was left aside
+        const seed = typeof v === "string" ? seedOf(v) : undefined;
+        if (!seed) this.fail(`env.seed is a text of ${SEED_FORMAT}: env.seed = "9f2c";`, at);
+        const n = this.chance.draws;
+        if (n) this.fail(`env.seed goes before the first draw (random, pick, shuffle, a from list's order): this run already drew ${n === 1 ? "once" : `${n} times`} from its seed`, at);
+        const ignored = this.chance.given;
+        if (!ignored) this.chance.seed = seed!;
+        this.sink(at.line).record({ type: "seed", seed: seed!, ...(ignored && { ignored: true }) });
+        return;
+      }
       case "root": {
         if (typeof v !== "string") this.fail("env.root is a folder, in a text", at);
         const abs = resolve(this.home, v as string);
@@ -752,6 +755,8 @@ export class RunbookRunner {
         return this.ws.mode;
       case "root":
         return this.ws.root;
+      case "seed":
+        return this.chance.seed;
     }
     return this.fail(`env has no ${field}`, at);
   }
@@ -943,12 +948,7 @@ export class RunbookRunner {
     if (e.from) {
       const list = await this.eval(e.from, frame);
       if (!Array.isArray(list) || !list.length) return this.fail(`from takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list)}`, e.from.span);
-      const draw = draws(this.seed, ++this.shuffles.n);
-      items = [...(list as Value[])];
-      for (let i = items.length - 1; i > 0; i--) {
-        const j = Math.floor(draw() * (i + 1));
-        [items[i], items[j]] = [items[j]!, items[i]!];
-      }
+      items = shuffled(list as Value[], this.chance.draw(this.name, e.span));
       token = { kind: "choice", options: items.map(show) };
     }
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
@@ -1243,6 +1243,19 @@ export class RunbookRunner {
       }
       case "run":
         return this.runFile(text(0, "path"), args.slice(1), at);
+      // the draws: each from the run's master seed, by its place in the runbook and how many times the place drew
+      case "random":
+        return this.chance.draw(this.name, at)();
+      case "pick": {
+        const list = args[0];
+        if (!Array.isArray(list) || !list.length) return this.fail(`pick() takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list ?? null)}`, e.args[0]?.span ?? at);
+        return list[below(list.length, this.chance.draw(this.name, at))]!;
+      }
+      case "shuffle": {
+        const list = args[0];
+        if (!Array.isArray(list)) return this.fail(`shuffle() takes a list, and this is ${kindOf(list ?? null)}`, e.args[0]?.span ?? at);
+        return shuffled(list, this.chance.draw(this.name, at));
+      }
       case "now": {
         const d = new Date();
         const p = (n: number) => String(n).padStart(2, "0");

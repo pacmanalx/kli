@@ -85,7 +85,7 @@ test("names, calls, break and return are checked, every problem at once", () => 
     "6: break goes inside a loop or a switch",
     "7: continue goes inside a loop",
     "9: z is already declared here",
-    "10: env has no color: it has root, mode, model, decide, fallback, temperature",
+    "10: env has no color: it has root, mode, model, decide, fallback, temperature, seed",
     "11: q is not declared",
     "12: main() returns text: return needs a value",
     "14: f() is void: it returns no value",
@@ -288,4 +288,33 @@ test("check() takes nothing: it runs the project's own check, never a command wr
   expect(errors(`text main() { x = check(); int c = x.code; text o = x.out; return x.ok; }`)).toEqual(["1: x gives code and out, not ok"]);
   expect(errors(`text main() { return check().status; }`)).toEqual(["1: check() gives code and out, not status"]);
   expect(errors(`text check() { return ""; } text main() { return check(); }`)).toEqual(["1: check is one of Kli's functions: give yours another name"]);
+});
+
+test("slice 5: random, pick and shuffle; pick gives the list's item, with its type; env.seed is a text of hex digits", () => {
+  const c = check(`struct P { text nome; };
+text main() {
+    num r = random();
+    list<P> ps = json("[]");
+    text t = pick(ps).idade;
+    list<text> cores = shuffle(?("liste três cores"));
+    text c = pick(cores) + pick(shuffle(ps)).nome;
+    int n = pick(3);
+    num q = random(1);
+    env.seed = 42;
+    env.seed = "xyz";
+    env.seed = "9F2C";
+    text s = "vem de um valor";
+    env.seed = s;
+    return env.seed;
+}`);
+  const seed = 'env.seed is a text of hex digits, up to 64 (a run\'s seed, as kli sessions and the end of kli run show it): env.seed = "9f2c";';
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
+    "5: pick(ps) is a P: it has nome, not idade",
+    "8: pick() takes a list, and 3 is int",
+    "9: random() takes 0 arguments, not 1",
+    `10: ${seed}`,
+    `11: ${seed}`,
+  ]);
+  // a marker given to shuffle or pick is asked for a list
+  expect(c.points.map((p) => p.token)).toEqual([{ kind: "json", shape: { kind: "list", of: { kind: "text" } } }]);
 });

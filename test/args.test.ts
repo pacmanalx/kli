@@ -44,6 +44,15 @@ test("kli run takes a .runbook and main's arguments as name=value; without a .ru
   expect(() => parseArgs(["--dry", "hi"])).toThrow("--dry goes with kli run: kli run --dry hello.runbook");
 });
 
+test("kli run --seed takes a run's seed: hex digits, up to 64, zeros put on the left; only with kli run", () => {
+  expect(parseArgs(["run", "x.runbook", "--seed", "9F2C"])).toMatchObject({ command: "run", seed: "0".repeat(60) + "9f2c" });
+  expect(parseArgs(["run", "--seed=" + "a".repeat(64), "x.runbook", "n=1"])).toMatchObject({ command: "run", id: "x.runbook", vars: { n: "1" }, seed: "a".repeat(64) });
+  expect(parseArgs(["run", "x.runbook"])).not.toHaveProperty("seed");
+  expect(() => parseArgs(["run", "x.runbook", "--seed", "zz"])).toThrow("--seed takes the seed of a run: hex digits, up to 64 (a run's seed, as kli sessions and the end of kli run show it)");
+  expect(() => parseArgs(["run", "x.runbook", "--seed"])).toThrow(/--seed takes the seed of a run/);
+  expect(() => parseArgs(["--seed", "1", "hi"])).toThrow("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
+});
+
 test("unknown options, --model without a value, and the options that went away", () => {
   expect(() => parseArgs(["--xyz"])).toThrow(ArgsError);
   expect(() => parseArgs(["--model"])).toThrow(ArgsError);

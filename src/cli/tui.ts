@@ -1,8 +1,8 @@
 import { duration, envFile, heardNote, MODES, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
-import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, type Checked, type RunbookResult, type Value } from "../core/index.ts";
+import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, type Checked, type RunbookResult, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, type RunbookView } from "./runbook-view.ts";
+import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
 import type { Session } from "../core/session.ts";
 import type { CliJobLike, LaterTurn } from "../core/providers/provider.ts";
 import { homedir } from "node:os";
@@ -1087,7 +1087,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({
         kind: "info",
         text: list.length
-          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · /runbook <name> --dry lists where it asks a model"].join("\n")
+          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · --dry lists where it asks a model · --seed <hex> draws as a run did"].join("\n")
           : "no runbooks yet · put .runbook files in runbooks/ here or in ~/.kli/runbooks/ · /runbook path/to/x.runbook runs any file",
       });
       return schedule();
@@ -1103,9 +1103,18 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     const vars: Record<string, string> = {};
     let dry = false;
-    for (const w of words.slice(1)) {
+    let seed: string | undefined;
+    const given = words.slice(1);
+    for (let i = 0; i < given.length; i++) {
+      const w = given[i]!;
       if (w === "--dry") dry = true;
-      else if (/^[\p{L}_][\p{L}\p{N}_]*=/u.test(w)) vars[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1).replace(/^"(.*)"$/, "$1");
+      else if (w === "--seed" || w.startsWith("--seed=")) {
+        seed = seedOf(w === "--seed" ? (given[++i] ?? "") : w.slice("--seed=".length));
+        if (!seed) {
+          entries.push({ kind: "error", text: `--seed takes the seed of a run: ${SEED_FORMAT}` });
+          return schedule();
+        }
+      } else if (/^[\p{L}_][\p{L}\p{N}_]*=/u.test(w)) vars[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1).replace(/^"(.*)"$/, "$1");
       else {
         entries.push({ kind: "error", text: `${w}: the arguments go as name=value (/runbook ${target} quem=Ana)` });
         return schedule();
@@ -1139,14 +1148,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({ kind: "error", text: runbookProblem(shown, source, e, false) });
       return schedule();
     }
-    void turn(() => runRunbook(checked, values, vars, shown, source));
+    void turn(() => runRunbook(checked, values, vars, shown, source, seed));
   }
 
   /**
    * A runbook on screen: its tree fills in as it runs; Esc stops it, Ctrl+B sends it to the background. Its return
    * goes into the conversation, as its answer, and the model hears it with the next message.
    */
-  async function runRunbook(checked: Checked, values: Map<string, Value>, vars: Record<string, string>, shown: string, source: string): Promise<void> {
+  async function runRunbook(checked: Checked, values: Map<string, Value>, vars: Record<string, string>, shown: string, source: string, seed?: string): Promise<void> {
     const args = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(" ");
     const stop = new AbortController();
     const runner = new RunbookRunner(checked, {
@@ -1155,6 +1164,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       workspace,
       config: core.config,
       ...(session.model && { model: session.model }),
+      ...(seed && { seed }),
       signal: stop.signal,
       onEvent: (e) => {
         applyRunbookEvent(view, e);
@@ -1206,6 +1216,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const out = r.ok ? returned(r.value)?.trimEnd() : undefined;
     if (out) entries.push({ kind: "assistant", text: typeof r.value === "string" ? out : "```json\n" + out + "\n```" });
     entries.push({ kind: "meta", text: runbookFooter(view.name, r, session.id, false).replace(/^[✓✕] /, "") });
+    const seeded = seedLine(r, false);
+    if (seeded) entries.push({ kind: "meta", text: seeded.trim() });
     const ran = `The person ran the runbook ${view.name}${view.args ? ` (${view.args})` : ""} with /runbook.`;
     session.note(
       r.ok ? `${ran} It returned:\n${out ?? "(nothing)"}`

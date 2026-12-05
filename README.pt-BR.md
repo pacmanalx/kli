@@ -233,6 +233,11 @@ escolhido na hora; e uma stack pode responder um marcador (`model banca = stack(
 `package.json`, no `go.mod` e nos outros), sem pedir e na mesma cerca do nó de uma stack que grava: um runbook chama
 um modelo forte só quando os testes falham, sem modelo nenhum no meio dessa decisão.
 
+**Sorte que se repete.** O `random()`, o `pick(lista)`, o `shuffle(lista)` e a ordem das opções de um `from` vêm de
+uma semente mestra por rodada, e cada sorteio deriva dela por HMAC-SHA-256. A semente vai para o rastro e para o fim
+do `kli run`; o `kli run x.runbook --seed <hex>` sorteia tudo igual de novo, e o `env.seed = "…";` a fixa no texto. Um
+modelo que responde diferente num lugar não mexe nos sorteios dos outros.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.
@@ -260,7 +265,7 @@ fatia a fatia.
 | `kli locations` | onde a inferência roda: os locais, os provedores deles, as credenciais |
 | `kli models [onde]` | os modelos que um local ou um provedor oferece |
 | `kli check [onde]` | um pedido de uma palavra ao modelo de cada provedor (ou de um), medido |
-| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar |
+| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar; com `--seed <hex>`, sorteia como uma rodada anterior |
 | `kli stackbuilder` · `kli runbookbuilder [arquivo]` | as duas páginas no navegador |
 | `kli lsp` | o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o inicia) |
 | `kli sessions [id]` | as sessões recentes, ou o rastro de uma |

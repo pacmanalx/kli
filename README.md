@@ -231,6 +231,11 @@ one chosen as it goes; and a stack can answer a marker (`model banca = stack("re
 the like) without asking, behind the same fence as a stack's writing node, so a runbook calls a strong model only
 when the tests fail, with no model in the middle of that decision.
 
+**Luck you can repeat.** `random()`, `pick(list)`, `shuffle(list)` and the order of a `from` list's options all come
+from one master seed per run, each draw derived from it by HMAC-SHA-256. The seed goes to the trace and to the end of
+`kli run`; `kli run x.runbook --seed <hex>` draws the same again, and `env.seed = "…";` fixes it in the text. A model
+that answers otherwise somewhere does not move the draws elsewhere.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.
@@ -257,7 +262,7 @@ whether the docs still say what the code does, and fixes the details. The rest c
 | `kli locations` | where inference runs: locations, their providers, credentials |
 | `kli models [where]` | the models a location or provider offers |
 | `kli check [where]` | a one-word prompt to each provider's model (or to one), measured |
-| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking |
+| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking; with `--seed <hex>`, draw as an earlier run did |
 | `kli stackbuilder` · `kli runbookbuilder [file]` | the two pages in the browser |
 | `kli lsp` | the runbook language server, for an editor (the VS Code extension starts it) |
 | `kli sessions [id]` | recent sessions, or one session's trace |

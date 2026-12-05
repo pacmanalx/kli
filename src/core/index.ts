@@ -278,6 +278,7 @@ export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Spa
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
+export { newSeed, SEED_FORMAT, seedOf } from "./runbook/chance.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export {
