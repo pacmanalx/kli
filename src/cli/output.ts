@@ -1,4 +1,4 @@
-import type { NodeResult, RoutedResponse, StackResult } from "../core/index.ts";
+import type { Failure, NodeResult, RescueMode, RescueOf, RoutedResponse, StackResult } from "../core/index.ts";
 
 type Stream = { isTTY?: boolean };
 
@@ -152,6 +152,22 @@ export function stackFooter(r: StackResult, session: string, color: boolean): st
 }
 
 /** The measurements line after each response (goes to stderr, so it never mixes with the answer). */
+/** The line that says the config's fallback took what failed: who, and what it does with it. */
+export function rescueLine(of: RescueOf, mode: RescueMode, model: string, color: boolean): string {
+  const what =
+    mode === "explain" ? "explains what failed"
+    : of === "stack" ? "answers alone: no answer came from the stack"
+    : of === "runbook" ? "finishes the work, from where the runbook stopped"
+    : "answers in its place";
+  return yellow(`↷ the fallback ${model} ${what}`, color);
+}
+
+/** A stack's run with no answer, as the fallback reads it: each node that failed or was skipped, and why. */
+export function stackFailure(r: StackResult, request: string): Failure {
+  const errors = r.nodes.filter((n) => n.status === "failed" || n.status === "skipped").map((n) => `step ${n.node} (${n.answeredBy ?? n.model}) ${n.status}: ${n.error ?? "no reason given"}`);
+  return { of: "stack", where: `stack ${r.name}`, errors: errors.length ? errors : ["none of its answers came"], request };
+}
+
 export function footer(r: RoutedResponse, session: string, color: boolean): string {
   const line = dim(`${measures(r)} · ${session}`, color);
   if (!r.fallback) return line;

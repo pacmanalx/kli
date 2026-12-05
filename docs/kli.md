@@ -105,7 +105,8 @@ Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam como lo
 Ollama, só CLIs, só APIs).
 
 Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` troca direto (detalhes abaixo); `/stack`
-escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/runbook` lista os runbooks e
+escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
+que responde quando algo falha (ver Reserva); `/runbook` lista os runbooks e
 `/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
 ↑/↓ trazem os prompts anteriores.
@@ -735,8 +736,10 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
     as de sessões cujo processo já não existe. Os diffs ficam.
   - **Na tela:** a linha do nó mostra `1 file +1 −1 · check passed`; a tabela ganha `changes` e `check`; embaixo,
     cada nó lista os arquivos que mudou, o fim da checagem quando falhou e o caminho do diff.
-- **Reserva.** O `fallback` da configuração **não vale** numa stack: se outro modelo respondesse no lugar de um nó, a
-  comparação mentiria. Cada nó pode ter o seu `fallback`, e aí a tela mostra quem respondeu de fato.
+- **Reserva.** O `fallback` da configuração **não vale** dentro de uma stack: se outro modelo respondesse no lugar de
+  um nó, a comparação mentiria. Cada nó pode ter o seu `fallback`, e aí a tela mostra quem respondeu de fato. A
+  reserva da configuração só entra quando a stack inteira não deu resposta (nenhuma saída respondeu): com o `effort`
+  ligado, ela responde sozinha ao prompt; desligado, explica qual passo falhou e por quê (ver Reserva).
 - **Medidas.** Cada nó: tempo, tempo até o primeiro texto, tokens de entrada e saída, tokens por segundo, custo,
   passos e ferramentas (quantas, quais falharam); os tokens de raciocínio aparecem à parte ("510 thinking"). Tokens
   por segundo só quando dá para medir de verdade: o texto, sem o raciocínio, de um nó que respondeu num passo, sem
@@ -912,7 +915,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
           !forte("os testes ainda falham; a saída deles: ${x.out}");
   }
   ```
-- **`env`:** `model`, `decide`, `fallback` (padrão: o da configuração), `temperature`, `root` e `mode`. Um runbook
+- **`env`:** `model`, `decide`, `fallback` (padrão: os modelos da reserva da configuração quando o `effort` dela está
+  ligado; nenhum quando ela só explica), `temperature`, `root` e `mode`. Um runbook
   nunca afrouxa a permissão: `env.mode = "acceptEdits"` não vale se a pessoa deu `default`, e `env.mode = "plan"` vale
   sempre. O `env.root` só vai para uma pasta dentro da pasta do `kli`.
 - **`kli run`** funciona como o `kli -p`: o andamento (cada decisão com o valor, o modelo e o tempo; cada função que
@@ -922,6 +926,12 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   continua sendo um pedido ao modelo. Um nome de runbook com algo colado depois (`kli run ola.runbookcd …`, duas linhas
   de comando que viraram uma no terminal do VS Code) para com `runbook not found` e não vai a um modelo; para pedir a um
   modelo uma frase assim, ela vai entre aspas (`kli "run …"`).
+- **Quando o runbook para num erro,** a reserva da configuração entra depois dele (ver Reserva). Com o `effort`
+  ligado, ela recebe o runbook numerado, a linha, o erro, os argumentos e o que ele já fez, e termina o trabalho como
+  uma tarefa `!("…")`, na mesma pasta e com a mesma permissão; desligado, explica o que falhou e onde. Os dois vão
+  para o stderr, depois do erro, e a saída continua 1: o runbook parou. Com `--json`, vem o campo `rescue`. Uma
+  pergunta ou uma tarefa que a reserva respondeu no lugar do modelo aparece como `qwen3:4b (fallback of sonnet)`, e o
+  rodapé soma `2 answered by the fallback`.
 - **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
   nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, um exemplo
   `ex(…)` cuja resposta não é um dos `case`. O que vem nas próximas fatias (`superpose`, `thread`) é dito
@@ -1192,8 +1202,8 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
 ## Peças
 
 - **Motor:** cada provedor fala o próprio protocolo por HTTP direto, sem SDK. O roteador acha o modelo na
-  configuração (o `model`, ou o escolhido pelo `--model`/`/model`), abre o túnel se precisar e cai no `fallback`
-  quando ele falha antes de entregar texto. Por baixo dos locais, quatro formas de falar com um modelo:
+  configuração (o `model`, ou o escolhido pelo `--model`/`/model`), abre o túnel se precisar e cai na reserva
+  (`fallback`, com o `effort` ligado) quando ele falha antes de entregar texto. Por baixo dos locais, quatro formas de falar com um modelo:
   - **`openai`**: qualquer API compatível com OpenAI. Atende os modelos locais (Ollama, llama.cpp, vLLM, LM Studio)
     e serviços como OpenAI, OpenRouter, Groq e DeepSeek. Chave opcional por `apiKeyEnv`.
   - **`vertex`**: Vertex AI (hoje Gemini Enterprise Agent Platform):
@@ -1237,8 +1247,43 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   servem a essa página, e o CodeMirror 6 e o Lezer só ao editor do runbookbuilder (ver "O runbookbuilder"): o resto
   do Kli não tem dependência.
 
-**Reserva:** o `fallback` da configuração é uma lista de modelos, tentada em ordem quando o modelo falha antes de
-responder; cada falha aparece no rodapé e no rastro. A cascata vai ser redesenhada depois dos modelos.
+**Reserva (`fallback`, `/fallback`).** Se algo falha, seja um modelo, uma stack ou um runbook, quem responde é a
+reserva (decisão de 05/12/2026). Ela tem os modelos, em ordem, e o `effort`, que diz o que ela faz:
+
+```json
+"fallback": { "models": ["laptop/ollama/qwen3:4b", "vertex"], "effort": true }
+```
+
+- **`effort` ligado (o padrão): a reserva faz o trabalho que falhou.**
+  - **Um modelo** que falha antes de entregar texto: o próximo da lista responde no lugar dele, com a mesma conversa e
+    as mesmas ferramentas. Depois que o texto começou, a falha é do turno.
+  - **Uma stack** em que nenhuma saída respondeu: a reserva responde sozinha ao prompt, na pasta e com a permissão da
+    sessão. Dentro da stack nada muda: um nó nunca é trocado pela reserva geral, ou a comparação mentiria.
+  - **Um runbook** que parou num erro: ele para ali, e a reserva recebe o texto dele numerado (com a linha marcada), o
+    erro, os argumentos e o que ele já fez (as decisões, as tarefas, as ferramentas e os `print`, até as últimas 200).
+    Ela termina o trabalho como uma tarefa, na mesma pasta e com a mesma permissão, sem rodar o runbook de novo nem
+    refazer o que ficou feito, e acaba com um relato do que fez e do que faltou. O que falta (um arquivo, uma
+    permissão) ela procura (um arquivo de nome parecido) e nunca inventa para passar do erro. Antes disso, dentro do
+    runbook, as perguntas e as tarefas cujo modelo falha antes de responder vão para a reserva, como um modelo.
+- **`effort` desligado: a reserva explica.** Ela não faz o trabalho: diz o que falhou, onde (o modelo, o passo da
+  stack, a linha do runbook), o motivo provável e o que fazer, na língua do pedido (ou do texto do runbook). O que
+  falhou continua falhando, com saída 1; nem o modelo nem as perguntas de um runbook passam para o próximo da lista.
+  Serve a quem prefere saber o que quebrou a ter outro modelo respondendo no lugar.
+- **`/fallback`** abre os modelos, como o `/triage`, e o escolhido vira a reserva. `/fallback a b` põe uma lista, em
+  ordem; `/fallback effort on` e `/fallback effort off` trocam o modo; `/fallback off` tira a reserva. A escolha fica
+  gravada na configuração, como a do `/model`, e o `/status` mostra a reserva e o modo (o painel diz `(explains)`
+  quando ela só explica). O `kli init` não grava reserva: ela é escolha da pessoa.
+- **Na tela,** a linha `↷ the fallback <modelo> …` diz quem entrou e para quê: `answers in the model's place`,
+  `answers alone: no answer came from the stack`, `finishes the work, from where the runbook stopped` ou
+  `explains what failed`. No `kli -p`, a resposta de quem cobre um modelo ou uma stack vai para o stdout, como a
+  deles; a explicação vai para o stderr. Com `--json`, o campo `rescue` traz o modo, o modelo e o texto.
+- **No rastro,** o evento `rescue` diz o que falhou (`model`, `stack` ou `runbook`), o modo, quem entrou, onde e o
+  motivo. Os pedidos, as respostas e as ferramentas da reserva levam a marca `rescue`: contam no tempo e nos tokens
+  do modelo, mas não abrem nem fecham um prompt nas estatísticas. Cada `rescue` soma uma reserva, como cada troca da
+  cascata. Os `decide` e `task` que a reserva respondeu levam `fallbackOf`, o modelo que falhou.
+- **Não entram:** a triagem (outro modelo no lugar decidiria diferente), os nós de uma stack e as páginas: o teste do
+  `/stackbuilder` e a execução do `/runbookbuilder` mostram a falha como ela é, porque servem para ver o que falha.
+- **A forma antiga,** uma lista (`"fallback": ["…"]`), continua valendo: é a lista com o `effort` ligado.
 
 ## Configuração
 
@@ -1247,7 +1292,7 @@ e configurações prontas em `examples/`). Um local de cada tipo:
 
 ```json
 "model": "laptop/claude/sonnet",
-"fallback": ["laptop/ollama/qwen3:4b"],
+"fallback": { "models": ["laptop/ollama/qwen3:4b"], "effort": true },
 "locations": {
   "laptop": { "type": "machine", "providers": {
               "ollama": { "type": "server", "port": 11434, "model": "qwen3:4b" },

@@ -70,9 +70,11 @@ export function collectStats(dir: string, options: { days?: number; sessions?: s
     for (const e of events as StoredEvent[]) {
       // a stack's nodes run side by side: their prompts and answers measure the models, not how the prompt ended
       const inNode = e.node !== undefined;
+      // the fallback took something that failed: it measures the model, and the prompt ended as it ended
+      const rescued = e.rescue !== undefined;
       switch (e.type) {
         case "prompt":
-          if (inNode) break;
+          if (inNode || rescued) break;
           close();
           stats.prompts++;
           open = "pending";
@@ -89,7 +91,7 @@ export function collectStats(dir: string, options: { days?: number; sessions?: s
           break;
         case "response": {
           // a prompt that used tools has a response per step: it was answered once
-          if (!inNode && open) {
+          if (!inNode && !rescued && open) {
             open = undefined;
             stats.outcomes.answered++;
             const day = localDate(new Date(e.ts));
@@ -111,7 +113,7 @@ export function collectStats(dir: string, options: { days?: number; sessions?: s
           requested.set(e.provider, e.model);
           break;
         case "interrupted":
-          if (inNode) break;
+          if (inNode || rescued) break;
           open = undefined;
           stats.outcomes.interrupted++;
           break;
@@ -120,6 +122,7 @@ export function collectStats(dir: string, options: { days?: number; sessions?: s
           provider(e.provider, e.model ?? requested.get(e.provider)).failures++;
           break;
         case "fallback":
+        case "rescue":
           stats.fallbacks++;
           break;
       }

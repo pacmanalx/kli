@@ -145,21 +145,27 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       ];
       // an option is a word, as the case says it; a choice, as the list has it
       const value = e.value === undefined ? red("✕", color) : (e.token.kind === "option" || e.token.kind === "choice") && typeof e.value === "string" ? e.value : shownValue(e.value);
-      const tail = dim(` · ${shortModel(e.model)} · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
+      // the fallback answered in the place of the model asked: said on the line, not only in the trace (the lab, 03/12)
+      const tail = dim(" · ", color) + answeredBy(e.model, e.fallbackOf, color) + dim(` · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
       return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "task": {
       const t = escaped(e.text).replace(/\s+/g, " ");
       const task = `!("${cutText(t, 48)}")`;
       if (e.phase === "start") return `  ${at(e.line)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
-      const done = [`${e.steps} step${e.steps === 1 ? "" : "s"}`, shortModel(e.model), `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].join(" · ");
-      return `  ${at(e.line)} ${task} → ${e.steps ? dim(done, color) : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
+      const done = dim(`${e.steps} step${e.steps === 1 ? "" : "s"} · `, color) + answeredBy(e.model, e.fallbackOf, color) + dim([`${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].map((x) => ` · ${x}`).join(""), color);
+      return `  ${at(e.line)} ${task} → ${e.steps ? done : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "tool":
       return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
     case "print":
       return `  ${e.text}`;
   }
+}
+
+/** Who answered a question or a task: the model, or the fallback in the place of the one asked, in yellow. */
+function answeredBy(model: string, fallbackOf: string | undefined, color: boolean): string {
+  return fallbackOf ? yellow(`${shortModel(model)} (fallback of ${shortModel(fallbackOf)})`, color) : dim(shortModel(model), color);
 }
 
 /**
@@ -200,9 +206,11 @@ export function runbookFooter(name: string, r: RunbookResult, session: string, c
     ...(r.costUsd ? [`$${r.costUsd.toFixed(2)}`] : []),
     `session ${session}`,
   ].join(" · ");
-  if (r.ok) return `${green("✓", color)} runbook ${name} ${dim(`· ${measures}`, color)}`;
-  if (r.interrupted) return `${yellow("interrupted", color)} runbook ${name} ${dim(`· ${measures}`, color)}`;
-  return `${red("✕", color)} runbook ${name} stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""} ${dim(`· ${measures}`, color)}`;
+  // how many the fallback answered in the place of the model asked: a run with the wrong model must not look right
+  const fell = r.fallbacks ? yellow(` · ${r.fallbacks} answered by the fallback`, color) : "";
+  if (r.ok) return `${green("✓", color)} runbook ${name} ${dim(`· ${measures}`, color)}${fell}`;
+  if (r.interrupted) return `${yellow("interrupted", color)} runbook ${name} ${dim(`· ${measures}`, color)}${fell}`;
+  return `${red("✕", color)} runbook ${name} stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""} ${dim(`· ${measures}`, color)}${fell}`;
 }
 
 /** What main returned, for stdout: a text as it is, the rest as JSON (so kli run x.runbook | jq works). */

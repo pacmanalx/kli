@@ -26,8 +26,10 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
 - **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts,
   Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it
   ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`.
-- **Fallback, traces and stats.** When a model fails before answering, the next one in `fallback` takes over. Every
-  step goes to a JSONL trace, and `kli stats` draws outcomes, latency and tokens per model.
+- **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
+  with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
+  from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
+  JSONL trace, and `kli stats` draws outcomes, latency and tokens per model.
 - **Model stacks.** The same request to two or more models side by side, an aggregator that joins their answers, a
   verifier that judges each one against the request, a choice made by you or by a model, and agents that change the
   code each in its own copy of the folder while you apply the one you choose. Each step is measured.
@@ -289,6 +291,7 @@ servers by itself, here or over SSH.
 | `/model [name]` | choose the model, or add, edit and delete sources |
 | `/stack [name]` | a stack answers instead of the model (`/stack off`) |
 | `/triage [name]` | the small model that reads each message before a stack with a purpose |
+| `/fallback [name]` | what answers when the model, a stack or a runbook fails (`/fallback effort on` does the work, `off` explains it; `/fallback off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
 | `/jobs` | the commands and runbooks running in the background (`/jobs stop b1`, `/jobs stop all`) |

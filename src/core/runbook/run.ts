@@ -3,13 +3,14 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { KLI_DIR } from "../config.ts";
 import { repoOf, runIn } from "../copies.ts";
 import { Fence } from "../fence.ts";
+import { cascade, coverRunbookMessage, explainFailure, fallbackOf, rescueTrace, type Failure } from "../fallback.ts";
 import { cutMiddle } from "../jobs.ts";
 import { projectHere, type ProjectCommands } from "../project.ts";
 import type { Router } from "../router.ts";
-import { Session } from "../session.ts";
+import { Session, type ToolEvent } from "../session.ts";
 import { stackOutputs } from "../stack.ts";
 import { StackRunner } from "../stack-run.ts";
-import type { TaggedTrace } from "../trace.ts";
+import type { RescueMode, TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, StackConfig } from "../types.ts";
@@ -41,9 +42,9 @@ export interface RunbookOptions {
 
 /** What a surface shows while a runbook runs. */
 export type RunbookEvent = (
-  | { type: "decide"; line: number; question: string; token: Token; model: string; value?: Value; ms: number; retried: boolean; thought?: boolean; think?: "cot" | "own"; default?: boolean; error?: string }
+  | { type: "decide"; line: number; question: string; token: Token; model: string; fallbackOf?: string; value?: Value; ms: number; retried: boolean; thought?: boolean; think?: "cot" | "own"; default?: boolean; error?: string }
   /** A task starts (before its tools show) and ends. */
-  | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; ms?: number; steps?: number; changed?: string[]; error?: string }
+  | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; fallbackOf?: string; ms?: number; steps?: number; changed?: string[]; error?: string }
   /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
   | { type: "tool"; line: number; label: string; ok: boolean; summary: string; inTask?: boolean }
   | { type: "print"; line: number; text: string }
@@ -90,9 +91,31 @@ export interface RunbookResult {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** How many questions and tasks the config's fallback answered in the place of the model asked. */
+  fallbacks: number;
   /** Each line that asked a model, ran a task or called a runbook, in the order they first ran. */
   lines: LineMeasure[];
 }
+
+/** What the config's fallback did with a run that stopped on an error. */
+export interface RunbookRescue {
+  /** It finished the work as a task (`cover`), or explained what failed and where (`explain`). */
+  mode: RescueMode;
+  /** Who answered. */
+  model: string;
+  /** Its last message: what it did and what is left, or the explanation. */
+  text: string;
+  ms: number;
+  steps: number;
+  /** The files it changed (Write and Edit that went through). */
+  changed: string[];
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+}
+
+/** How many of the run's last steps the fallback reads when a run stops (the earlier ones are counted, not listed). */
+const DONE_KEPT = 200;
 
 /**
  * The runbooks there are to run by name: `runbooks/` in the folder, then `~/.kli/runbooks/` (one in the folder
@@ -245,13 +268,21 @@ export class RunbookRunner {
   private depth = 0;
   private ticks = { n: 0 };
   private line = 0;
-  private totals = { inferences: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  private totals = { inferences: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, fallbacks: 0 };
+  /** What the run did, one line each, as the fallback reads it when the run stops: the last DONE_KEPT. */
+  private done: string[] = [];
+  private dropped = 0;
+  /** The arguments as given (name=value), for the fallback. */
+  private raw: Record<string, string> = {};
 
   constructor(
     private readonly checked: Checked,
     private readonly o: RunbookOptions,
   ) {
     if (checked.errors.length) throw checked.errors[0]!;
+    // what the run does goes to the surface and, one line each, to what the fallback reads if it stops
+    const shown = o.onEvent;
+    this.o = { ...o, onEvent: (e) => (this.log(e), shown?.(e)) };
     this.name = basename(checked.program.file).replace(/\.runbook$/, "");
     this.ws = o.workspace;
     this.home = o.workspace.root;
@@ -305,6 +336,9 @@ export class RunbookRunner {
     const started = performance.now();
     const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
     this.seed = seed;
+    this.raw = raw;
+    this.done = [];
+    this.dropped = 0;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
     this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed }, { runbook: this.name });
     const result: RunbookResult = { ok: false, ms: 0, seed, ...this.totals, lines: [] };
@@ -341,6 +375,91 @@ export class RunbookRunner {
       { runbook: this.name },
     );
     return result;
+  }
+
+  /** One line of what the run did, for the fallback (a decision and its value, a task, a function, a print, a loop's round). */
+  private log(e: RunbookEvent): void {
+    const at = `${e.runbook ? `${e.runbook}:` : ""}L${e.line}`;
+    let line: string | undefined;
+    switch (e.type) {
+      case "decide":
+        line = `${at} ?("${e.question}") → ${e.value === undefined ? "no answer" : show(e.value)}${e.default ? " (the ?? value)" : ""}`;
+        break;
+      case "task":
+        if (e.phase === "end") line = `${at} !("${e.text}") → ${e.error && !e.steps ? `failed: ${e.error}` : e.changed?.length ? `changed ${e.changed.join(", ")}` : "changed no file"}`;
+        break;
+      case "tool":
+        if (!e.inTask) line = `${at} ${e.label} → ${e.ok ? "" : "failed: "}${e.summary}`;
+        break;
+      case "print":
+        line = `${at} print: ${e.text}`;
+        break;
+      case "loop":
+        line = `${at} ${e.name}: ${e.index} of ${e.total} (${e.item})`;
+        break;
+      case "call":
+        line = `${at} ${e.name}() ${e.phase === "start" ? "starts" : e.error ? `failed: ${e.error}` : "ended"}`;
+        break;
+    }
+    if (line === undefined) return;
+    this.done.push(line.length > 300 ? line.slice(0, 299) + "…" : line);
+    if (this.done.length > DONE_KEPT) this.dropped += this.done.splice(0, this.done.length - DONE_KEPT).length;
+  }
+
+  /** A run that stopped, as the fallback reads it: where, why, the arguments, the runbook numbered, and what it did. */
+  failure(error: RunbookError): Failure {
+    const file = error.where?.file ?? this.checked.program.file;
+    const source = error.where?.source ?? this.checked.program.source;
+    // relative to the folder where kli runs when it is in it (~/.kli/runbooks is not)
+    const rel = relative(this.home, resolve(file));
+    const shown = rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : file;
+    const line = error.at?.line;
+    const numbered = source
+      .split("\n")
+      .map((l, i) => `${String(i + 1).padStart(4)}${i + 1 === line ? ">" : " "} ${l}`)
+      .join("\n");
+    const given = Object.entries(this.raw).map(([k, v]) => `${k}=${v}`);
+    const done = [...(this.dropped ? [`(${this.dropped} earlier steps left out)`] : []), ...this.done];
+    return {
+      of: "runbook",
+      where: `${shown}${line ? `, line ${line}` : ""}${error.where ? ` (run by the runbook ${this.name})` : ""}`,
+      errors: [error.message],
+      ...(given.length && { request: `kli run ${shown} ${given.join(" ")}` }),
+      context: [`<runbook file="${shown}">`, numbered, "</runbook>", "<done>", done.join("\n") || "(nothing yet)", "</done>"].join("\n"),
+    };
+  }
+
+  /**
+   * The config's fallback takes a run that stopped on an error: when it covers, it finishes the work as a task, in
+   * the folder where kli runs and with the person's permission (Esc stops it); when it explains, it says what failed
+   * and where. Undefined when there is nothing to take (the run ended, or was stopped) or no fallback.
+   */
+  async rescue(result: RunbookResult, o: { onDelta?: (text: string) => void; onTool?: (e: ToolEvent) => void; onStart?: (mode: RescueMode, model: string) => void } = {}): Promise<RunbookRescue | undefined> {
+    const f = fallbackOf(this.o.config);
+    if (result.ok || result.interrupted || !result.error || !f) return undefined;
+    const failure = this.failure(result.error);
+    const trace = this.o.trace.tagged({ runbook: this.name });
+    const started = performance.now();
+    if (!f.covers) {
+      o.onStart?.("explain", f.models[0]!);
+      const r = await explainFailure(this.o.router, this.o.config, trace, failure, { signal: this.o.signal, onDelta: o.onDelta });
+      return r && { mode: "explain", model: r.ref, text: r.text, ms: Math.round(performance.now() - started), steps: 1, changed: [], inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd };
+    }
+    const [model, ...rest] = f.models;
+    o.onStart?.("cover", model!);
+    const session = new Session(this.o.router, rescueTrace(trace, failure, "cover", model!), this.o.config.instructions, this.o.workspace);
+    session.model = model;
+    const changed = new Set<string>();
+    const r = await session.send(coverRunbookMessage(failure), {
+      signal: this.o.signal,
+      fallback: rest,
+      onDelta: o.onDelta,
+      onTool: (t) => {
+        if (t.phase === "end" && t.result!.ok && WRITES.has(t.call.name)) changed.add(/^\w+\((.*)\)$/.exec(t.label)?.[1] ?? t.label);
+        o.onTool?.(t);
+      },
+    });
+    return { mode: "cover", model: r.ref, text: r.text, ms: Math.round(performance.now() - started), steps: r.steps, changed: [...changed], inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd };
   }
 
   /** What a line did, added to its measures. */
@@ -626,7 +745,7 @@ export class RunbookRunner {
       case "decide":
         return this.decider(at);
       case "fallback":
-        return this.env.fallback ?? this.o.config.fallback ?? [];
+        return this.env.fallback ?? cascade(this.o.config);
       case "temperature":
         return this.env.temperature ?? 0;
       case "mode":
@@ -846,9 +965,10 @@ export class RunbookRunner {
     const request: AskRequest = { question, vars, examples, token, ...(skills && { skills }), ...(think && { think }) };
     const d = model.startsWith(STACK)
       ? await this.askStack(model.slice(STACK.length), request, line)
-      : await decide(this.o.router, this.sink(line), request, { model, fallback: this.env.fallback ?? this.o.config.fallback, temperature: this.env.temperature ?? 0, signal: this.o.signal });
+      : await decide(this.o.router, this.sink(line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature: this.env.temperature ?? 0, signal: this.o.signal });
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(model);
     this.totals.inferences++;
+    if (d.fallbackOf) this.totals.fallbacks++;
     this.totals.inputTokens += d.inputTokens;
     this.totals.outputTokens += d.outputTokens;
     this.totals.costUsd += d.costUsd;
@@ -872,6 +992,7 @@ export class RunbookRunner {
       type: "decide",
       token: token.kind === "json" ? `json ${shapeName(token)}` : token.kind,
       model: d.model,
+      ...(d.fallbackOf && { fallbackOf: d.fallbackOf }),
       ms: d.ms,
       ...(scalar && token.kind !== "text" && { value: value as boolean | number | string }),
       ...(token.kind === "choice" && value !== undefined && !scalar && { value: show(value as Value) }),
@@ -890,6 +1011,7 @@ export class RunbookRunner {
       question,
       token,
       model: d.model,
+      ...(d.fallbackOf && { fallbackOf: d.fallbackOf }),
       ...(value !== undefined && { value }),
       ms: d.ms,
       retried: d.retried,
@@ -970,7 +1092,7 @@ export class RunbookRunner {
     try {
       r = await session.send(message, {
         signal: this.o.signal,
-        fallback: this.env.fallback ?? this.o.config.fallback ?? [],
+        fallback: this.env.fallback ?? cascade(this.o.config),
         onTool: (t) => {
           if (t.phase !== "end") return;
           const ok = t.result!.ok;
@@ -994,8 +1116,11 @@ export class RunbookRunner {
     this.totals.outputTokens += r.outputTokens ?? 0;
     this.totals.costUsd += r.costUsd ?? 0;
     const files = [...changed];
-    this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(r.notice && { error: r.notice }), content: message });
-    this.o.onEvent?.({ type: "task", phase: "end", line, text, model: r.ref, ms, steps: r.steps, changed: files, ...(r.notice && { error: r.notice }) });
+    // the fallback answered the task's last step: the model asked is said with it
+    const fallbackOf = r.fallback && (r.fallback.failed[0]?.provider ?? r.fallback.from);
+    if (fallbackOf) this.totals.fallbacks++;
+    this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(fallbackOf && { fallbackOf }), ...(r.notice && { error: r.notice }), content: message });
+    this.o.onEvent?.({ type: "task", phase: "end", line, text, model: r.ref, ...(fallbackOf && { fallbackOf }), ms, steps: r.steps, changed: files, ...(r.notice && { error: r.notice }) });
     return r.text;
   }
 

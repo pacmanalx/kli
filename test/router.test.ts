@@ -17,7 +17,7 @@ const config: Config = {
     vertex: { type: "google", project: "p", model: "gemini-3.5-flash-lite" },
   },
   model: "desk/llama.cpp/qwen",
-  fallback: ["mac/ollama/lfm3"],
+  fallback: { models: ["mac/ollama/lfm3"] },
 };
 
 type Behavior = "answers" | "fails-before" | "fails-after";
@@ -76,6 +76,21 @@ test("a session with no events leaves no file", () => {
 test("a chosen model goes first and the fallback still covers it", async () => {
   const r = await router({ "vertex/google/gemini-4": "fails-before", "mac/ollama/lfm3": "answers" }).chat(messages, { model: "vertex/gemini-4" }, trace());
   expect(r).toMatchObject({ ref: "mac/ollama/lfm3", fallback: { from: "vertex/google/gemini-4" } });
+});
+
+test("a fallback that only explains is not tried in the model's place; one named for the call still is", async () => {
+  const explains = new Router({ ...config, fallback: { models: ["mac/ollama/lfm3"], effort: false } }, (name, cfg): Provider => ({
+    name,
+    model: cfg.model,
+    async chat() {
+      if (name === "desk/llama.cpp") throw new ProviderError(name, "cannot connect");
+      return { text: `hi from ${name}` };
+    },
+  }));
+  const t = trace();
+  await expect(explains.chat(messages, {}, t)).rejects.toMatchObject({ provider: "desk/llama.cpp" });
+  expect(types(t)).toEqual(["start", "request", "failure"]);
+  expect((await explains.chat(messages, { fallback: ["mac/ollama"] }, trace())).ref).toBe("mac/ollama/lfm3");
 });
 
 test("choosing the fallback itself leaves no fallback; a model the config does not have is refused", async () => {

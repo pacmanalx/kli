@@ -19,7 +19,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const base: Config = {
   locations: { mac: { type: "machine", providers: { o: { type: "server", port: 1, model: "a" } } } },
   model: "mac/o/a",
-  fallback: ["mac/o/reserve"],
+  fallback: { models: ["mac/o/reserve"] },
 };
 
 /**

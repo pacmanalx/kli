@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, putLocation, putProvider, removeLocation, removeProvider, saveConfig } from "../src/core/config.ts";
+import { loadConfig, putLocation, putProvider, removeLocation, removeProvider, saveConfig, setFallback } from "../src/core/config.ts";
 import type { Config } from "../src/core/types.ts";
 
 const config: Config = {
@@ -11,7 +11,7 @@ const config: Config = {
     gpubox: { type: "machine", ssh: "admin@192.168.10.230", providers: { ollama: { type: "server", port: 11435, tunnel: true, model: "lfm3" } } },
   },
   model: "gpubox/ollama/lfm3",
-  fallback: ["mac/ollama/lfm3", "mac/agy"],
+  fallback: { models: ["mac/ollama/lfm3", "mac/agy"] },
 };
 
 test("renaming a location or a provider takes the model and the fallback along", () => {
@@ -19,7 +19,26 @@ test("renaming a location or a provider takes the model and the fallback along",
   expect(Object.keys(renamed.locations)).toEqual(["mac", "box"]); // same place in the list
   expect(renamed.model).toBe("box/ollama/lfm3");
   const p = putProvider(config, "mac", "antigravity", { type: "cli", command: "agy" }, "agy");
-  expect(p.fallback).toEqual(["mac/ollama/lfm3", "mac/antigravity"]);
+  expect(p.fallback).toEqual({ models: ["mac/ollama/lfm3", "mac/antigravity"] });
+});
+
+test("setFallback: the models written in full, the effort kept or changed, none = no fallback", () => {
+  const one = setFallback(config, { models: ["mac/ollama"] });
+  expect(one.fallback).toEqual({ models: ["mac/ollama/lfm3"] });
+  const off = setFallback(one, { effort: false });
+  expect(off.fallback).toEqual({ models: ["mac/ollama/lfm3"], effort: false });
+  // new models keep the effort; repeated names go once
+  expect(setFallback(off, { models: ["mac/agy", "mac/agy", "gpubox"] }).fallback).toEqual({ models: ["mac/agy", "gpubox/ollama/lfm3"], effort: false });
+  expect(setFallback(off, { effort: true }).fallback).toEqual({ models: ["mac/ollama/lfm3"], effort: true });
+  expect(setFallback(off, { models: [] }).fallback).toBeUndefined();
+  expect(() => setFallback({ ...config, fallback: undefined }, { effort: false })).toThrow(/no fallback model/);
+  expect(() => setFallback(config, { models: ["nowhere"] })).toThrow(/nowhere/);
+});
+
+test("the last model of the fallback going away leaves no fallback, and says so", () => {
+  const { config: c, changed } = removeLocation({ ...config, fallback: { models: ["gpubox/ollama/lfm3"], effort: false } }, "gpubox");
+  expect(c.fallback).toBeUndefined();
+  expect(changed).toContain("the fallback had no other model: nothing takes what fails");
 });
 
 test("a name already taken is refused", () => {
@@ -32,7 +51,7 @@ test("deleting stops the model and the fallback from pointing there", () => {
   expect(c.model).toBeUndefined();
   expect(changed).toEqual(["model gpubox/ollama/lfm3 removed"]);
   const r = removeProvider(config, "mac", "agy");
-  expect(r.config.fallback).toEqual(["mac/ollama/lfm3"]);
+  expect(r.config.fallback).toEqual({ models: ["mac/ollama/lfm3"] });
   expect(r.changed).toEqual(["left the fallback"]);
 });
 

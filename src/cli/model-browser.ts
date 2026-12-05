@@ -29,6 +29,8 @@ import { chosen, type Picker } from "./picker.ts";
  */
 export interface BrowserHost {
   core: Core;
+  /** What is being chosen, in the titles: "Model" (the default), "Fallback", "Triage". */
+  title?: string;
   /** The model the session is on. */
   current(): string | undefined;
   choose(ref: string): void;
@@ -82,8 +84,8 @@ export function openBrowser(host: BrowserHost, focus?: string, message?: Picker[
   const names = Object.keys(core.config.locations);
   const current = host.current();
   const picker: Picker = {
-    title: "Model › where",
-    subtitle: current ? `Using ${current}. Enter opens a location: its providers, then their models.` : "Enter opens a location: its providers, then their models.",
+    title: `${host.title ?? "Model"} › where`,
+    subtitle: current ? `${host.title ? `${host.title}: ${current}` : `Using ${current}`}. Enter opens a location: its providers, then their models.` : "Enter opens a location: its providers, then their models.",
     options: names.map((name) => {
       const l = core.config.locations[name]!;
       const status = core.status(name);
@@ -130,7 +132,7 @@ function openLocation(host: BrowserHost, name: string, message?: Picker["message
   const current = host.current();
   const remote = !!(l.host || l.ssh);
   const picker: Picker = {
-    title: `Model › ${name}`,
+    title: `${host.title ?? "Model"} › ${name}`,
     subtitle: `${describeLocation(l)}. Enter lists a provider's models.`,
     options: names.map((p) => {
       const prov = l.providers[p]!;
@@ -196,7 +198,7 @@ async function find(host: BrowserHost, name: string, picker: Picker): Promise<vo
 
 /** Level 2 on an API: the makers (DeepSeek, Google...), or straight to the models when there is only one. */
 function openMakers(host: BrowserHost, name: string): void {
-  const picker: Picker = { title: `Model › ${name}`, options: [], index: 0, message: { kind: "busy", text: `asking ${name} for its models…` } };
+  const picker: Picker = { title: `${host.title ?? "Model"} › ${name}`, options: [], index: 0, message: { kind: "busy", text: `asking ${name} for its models…` } };
   let makers: string[] = [];
   host.push(
     pickerOverlay(picker, (r) => {
@@ -238,7 +240,7 @@ function openModels(host: BrowserHost, ref: string, maker?: string): void {
   const prefix = maker ? `${ref}/${maker}` : ref;
   const cli = isMachine(l) ? l.providers[ref.split("/")[1]!] : undefined;
   const picker: Picker = {
-    title: `Model › ${prefix.replaceAll("/", " › ")}`,
+    title: `${host.title ?? "Model"} › ${prefix.replaceAll("/", " › ")}`,
     options: [],
     index: 0,
     filter: "",

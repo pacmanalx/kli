@@ -1,8 +1,11 @@
 {
   "model": "laptop/claude/sonnet",
-  "fallback": [
-    "laptop/ollama/qwen3:4b"
-  ],
+  "fallback": {
+    "models": [
+      "laptop/ollama/qwen3:4b"
+    ],
+    "effort": true
+  },
   "triage": {
     "model": "gpubox/llama.cpp/qwen2.5-7b"
   },

@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.11.2 • Bun • Um binário, sem SDK</span>
+      <span>v0.12.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.11.2</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.12.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1411,7 +1411,7 @@ Hello, Ana
         <div class="feature-icon">↷</div>
         <h3>Reserva</h3>
         <p>
-          O <code>fallback</code> é uma lista de modelos, tentada em ordem quando o modelo falha antes de responder. Cada troca aparece no rodapé e no rastro, e o golem balança a cabeça.
+          Se algo falha, seja um modelo, uma stack ou um runbook, quem responde é o <code>fallback</code>. Com o <code>effort</code> ligado, ele faz o trabalho: responde no lugar do modelo, responde sozinho o que a stack não respondeu, termina o runbook de onde ele parou. Desligado, explica o que falhou e onde. O <code>/fallback</code> escolhe, e cada troca aparece no rodapé e no rastro.
         </p>
       </div>
     </div>
@@ -1508,7 +1508,7 @@ modelo; o verificador só julga.</span></pre>
         <div class="feature-icon">⚖️</div>
         <h3>Sem reserva escondida</h3>
         <p>
-          O <code>fallback</code> geral não vale numa stack: se outro modelo respondesse por um nó, a comparação mentiria. Cada nó pode ter o seu, e a tela mostra quem respondeu de fato.
+          O <code>fallback</code> geral não vale num nó: se outro modelo respondesse por ele, a comparação mentiria. Cada nó pode ter o seu, e a tela mostra quem respondeu de fato. O geral só entra quando a stack inteira não respondeu.
         </p>
       </div>
 

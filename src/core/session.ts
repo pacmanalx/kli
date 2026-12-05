@@ -2,7 +2,7 @@ import { instructionsPrompt } from "./instructions.ts";
 import type { AgentToolEvent, LaterTurn } from "./providers/provider.ts";
 import type { ChatOptions, RoutedResponse, Router } from "./router.ts";
 import type { ToolResult, Workspace } from "./tools.ts";
-import type { TraceSink } from "./trace.ts";
+import type { RescueMode, TraceSink } from "./trace.ts";
 import type { Message, ToolCall } from "./types.ts";
 
 /** A tool being used: when it starts (before any permission question), what a command prints, and when it ends. */
@@ -20,6 +20,8 @@ export interface ToolEvent {
 
 export interface SendOptions extends ChatOptions {
   onTool?: (event: ToolEvent) => void;
+  /** The config's fallback takes something that failed: this turn's events carry the tag, and count for the model, not as a prompt. */
+  rescue?: RescueMode;
 }
 
 /**
@@ -67,7 +69,7 @@ export class Session {
   }
 
   /** A CLI agent's own tools (Claude Code, Antigravity…) go on screen and to the trace like Kli's. */
-  private agentTool(onTool?: (event: ToolEvent) => void): (e: AgentToolEvent) => void {
+  private agentTool(trace: TraceSink, onTool?: (event: ToolEvent) => void): (e: AgentToolEvent) => void {
     const started = new Map<string, number>();
     return (e) => {
       const call: ToolCall = { id: e.id, name: e.name, input: {} };
@@ -80,7 +82,7 @@ export class Session {
       if (e.output) onTool?.({ phase: "output", call, label: e.label, output: e.output, agent: true });
       const result: ToolResult = { ok: e.ok ?? true, output: e.output ?? "", summary: e.summary ?? "", ...(e.refused && { denied: true }) };
       const ms = Math.round(performance.now() - (started.get(e.id) ?? performance.now()));
-      this.trace.record({ type: "tool", name: e.name, detail: e.label, ok: result.ok, ms, summary: result.summary, ...(e.output && { content: e.output.slice(0, 2000) }) });
+      trace.record({ type: "tool", name: e.name, detail: e.label, ok: result.ok, ms, summary: result.summary, ...(e.output && { content: e.output.slice(0, 2000) }) });
       onTool?.({ phase: "end", call, label: e.label, result, agent: true });
     };
   }
@@ -115,7 +117,8 @@ export class Session {
    * no one was talking, and the model is woken to say what came of it (as Claude Code does).
    */
   async send(text: string, options: SendOptions = {}): Promise<RoutedResponse & { steps: number }> {
-    const { onTool, ...chat } = options;
+    const { onTool, rescue, ...chat } = options;
+    const trace: TraceSink = rescue ? { id: this.trace.id, file: this.trace.file, record: (event, more) => this.trace.record(event, { ...more, rescue }) } : this.trace;
     const start = this.messages.length;
     // what happened since the last prompt (a command the person ran, a background command that ended) goes first
     const notes = [...this.notes.splice(0), ...(this.workspace?.endedNotes() ?? [])];
@@ -123,14 +126,14 @@ export class Session {
     const content = !notes.length ? text : text ? `${told}\n\n${text}` : told;
     if (!content) throw new Error("nothing to send");
     this.messages.push({ role: "user", content });
-    this.trace.record({ type: "prompt", content: text || content });
+    trace.record({ type: "prompt", content: text || content });
     const started = performance.now();
     const totals = { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0, counted: false, cost: false };
     const notices: string[] = [];
     try {
       for (let step = 1; ; step++) {
-        const ws = this.workspace && { tools: this.workspace.specs(), workspace: { root: this.workspace.root, mode: this.workspace.mode }, onAgentTool: this.agentTool(onTool) };
-        const r = await this.router.chat(this.messages, { model: this.model, ...chat, ...ws }, this.trace);
+        const ws = this.workspace && { tools: this.workspace.specs(), workspace: { root: this.workspace.root, mode: this.workspace.mode }, onAgentTool: this.agentTool(trace, onTool) };
+        const r = await this.router.chat(this.messages, { model: this.model, ...chat, ...ws }, trace);
         if (r.inputTokens !== undefined) totals.counted = true;
         totals.inputTokens += r.inputTokens ?? 0;
         totals.outputTokens += r.outputTokens ?? 0;
@@ -160,7 +163,7 @@ export class Session {
           onTool?.({ phase: "start", call, label });
           const t0 = performance.now();
           const result = await this.workspace.run(call, chat.signal, onTool && ((output) => onTool({ phase: "output", call, label, output })));
-          this.trace.record({ type: "tool", name: call.name, detail: label, ok: result.ok, ms: Math.round(performance.now() - t0), summary: result.summary, content: JSON.stringify(call.input) });
+          trace.record({ type: "tool", name: call.name, detail: label, ok: result.ok, ms: Math.round(performance.now() - t0), summary: result.summary, content: JSON.stringify(call.input) });
           onTool?.({ phase: "end", call, label, result });
           this.messages.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name });
           if (result.refused) refused = true;

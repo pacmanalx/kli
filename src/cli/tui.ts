@@ -1,4 +1,4 @@
-import { duration, envFile, heardNote, MODES, plainText, ProviderError, stackOutputs, Workspace, type Core, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, envFile, heardNote, MODES, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, type Checked, type RunbookResult, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { statsReport } from "./charts.ts";
 import { Animator, type Activity } from "./animation.ts";
 import { drawGolem, GOLEM_WIDTH, type Look } from "./mascot.ts";
 import { takeTypedAhead, TOKENS, type Tokens } from "./theme.ts";
-import { bold, changesSummary, clay, clip, dim, green, measures, red, stackMeasures, wrap, yellow } from "./output.ts";
+import { bold, changesSummary, clay, clip, dim, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow } from "./output.ts";
 import { markdown, type Rendered } from "./markdown.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
@@ -46,6 +46,7 @@ const SESSION_HELP = [
   "/stack [name]    a stack answers instead of the model: several models at once, joined or side by side (/stack off: the model again)",
   "/stack again     the last message the triage gave to the model alone runs on the whole stack",
   "/triage [name]   the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)",
+  "/fallback [name] what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)",
   "/stackbuilder    a page in the browser to draw the stacks as graphs, test them with a prompt and save them",
   "/runbookbuilder  a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side",
   "/stats           outcomes, latency and tokens of this session (kli stats for all of them)",
@@ -210,6 +211,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let turns = 0;
   /** What CLIs that stayed after their answer said later, waiting for the screen to be free. */
   let laters: { job: CliJobLike; turn: LaterTurn }[] = [];
+  /** What the fallback takes when the screen is free: a runbook that stopped in the background. */
+  const rescues: (() => Promise<void>)[] = [];
   // what already went to the terminal's scrollback: the entries before `committed`, and the first `partial` rows of
   // the next one (an answer still coming); `liveRow` is the row of the live part the cursor is on
   let committed = 0;
@@ -248,7 +251,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return undefined; // no model in the config yet
     }
   };
-  const chain = () => (core.config.fallback ?? []).filter((f) => f !== current());
+  const chain = () => (core.fallback?.models ?? []).filter((f) => f !== current());
   const describe = (ref: string) => {
     try {
       const t = core.router.target(ref);
@@ -269,7 +272,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const now = current();
     if (!now) return yellow("no model yet · /model chooses one", true);
     const rest = chain().map(describe);
-    return describe(now) + (rest.length ? dim(` · fallback ${rest.join(" → ")}`, true) : "");
+    return describe(now) + (rest.length ? dim(` · fallback ${rest.join(" → ")}${core.fallback?.covers ? "" : " (explains)"}`, true) : "");
   };
   const activity = (): Activity => (status.kind === "ready" || status.kind === "asking" ? "idle" : status.kind === "running" ? "waiting" : status.kind);
 
@@ -526,6 +529,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     schedule();
     if (closed || suspended || turns || controller || overlays.length) return;
     for (const later of laters.splice(0)) showLater(later.job, later.turn);
+    const rescue = rescues.shift();
+    if (rescue) return void turn(rescue);
     if (workspace.untold) void turn(() => sendModel(""));
     schedule();
   }
@@ -561,8 +566,12 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    * The model answers. `triaged`: the triage of a stack sent the message here (it is on screen already), and the
    * stack's nodes hear the answer, so the conversation stays one.
    */
-  async function sendModel(text: string, triagedBy?: StackRunner): Promise<void> {
+  async function sendModel(text: string, triagedBy?: StackRunner, cover?: { session: Session; rest: string[] }): Promise<void> {
     if (!triagedBy && text) entries.push({ kind: "user", text });
+    // the fallback answers what a stack could not: its own session, and the model hears the exchange after
+    const answering = cover?.session ?? session;
+    let failure: Failure | undefined;
+    let failed: string | undefined;
     // a CLI that stays after its answer: said after the answer's measures
     const handed: CliJobLike[] = [];
     // what the stack answered while the model was not asked
@@ -572,7 +581,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const where = () => entries.length;
     let firstText = where();
     controller = new AbortController();
-    status = { kind: "waiting", provider: current() ?? "the model", since: Date.now() };
+    status = { kind: "waiting", provider: cover?.session.model ?? current() ?? "the model", since: Date.now() };
     ticker = setInterval(schedule, 100);
     const onEvent = (e: TraceEvent) => {
       if (e.type === "request") status = { kind: "waiting", provider: e.provider, since: Date.now() };
@@ -583,8 +592,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     };
     const tools = new Map<string, Entry & { kind: "tool" }>();
     try {
-      const r = await session.send(text, {
+      const r = await answering.send(text, {
         signal: controller.signal,
+        ...(cover && { fallback: cover.rest, rescue: "cover" as const }),
         onEvent,
         onLater: (job) => adoptLater(job, handed),
         onDelta: (t) => {
@@ -624,8 +634,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       if (text) {
         lastExchange = { prompt: text, answer: r.text };
         triagedBy?.note(lastExchange);
+        if (cover) session.note(heardNote(lastExchange, `the fallback ${r.ref}, as the stack gave no answer`));
       }
-      totals = { prompts: totals.prompts + 1, tokens: totals.tokens + (r.inputTokens ?? 0) + (r.outputTokens ?? 0) };
+      totals = { prompts: totals.prompts + (cover ? 0 : 1), tokens: totals.tokens + (r.inputTokens ?? 0) + (r.outputTokens ?? 0) };
       if (r.notice) entries.push({ kind: "info", text: r.notice });
       entries.push({ kind: "meta", text: measures(r) + (r.steps > 1 ? ` · ${r.steps} steps` : "") });
       for (const job of handed) entries.push({ kind: "info", text: `${job.provider} goes on in the background as ${job.id} · what it does later comes here · /jobs stop ${job.id} stops it` });
@@ -641,6 +652,113 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         entries.push({ kind: "error", text: e instanceof Error ? e.message : String(e) });
         status = { kind: "error", message: "unexpected error" };
       }
+      // a fallback that covers was tried in the model's place already; one that explains says what failed, and where
+      if (!controller.signal.aborted && text && !cover && core.fallback && !core.fallback.covers) {
+        failed = current();
+        failure = { of: "model", where: failed ?? "the model", errors: [e instanceof ProviderError ? `${e.provider}: ${e.message}` : (e as Error).message], request: text };
+      }
+    } finally {
+      for (const t of tools.values()) if (t.state === "running") Object.assign(t, { state: "failed", summary: "interrupted" });
+      if (answer) answer.text = answer.text.trimEnd();
+      writing = undefined;
+      controller = undefined;
+      clearInterval(ticker);
+      schedule();
+    }
+    if (failure) await explainOnScreen(failure, failed);
+  }
+
+  /** The fallback that explains: what failed and where, as it streams, below the error. */
+  async function explainOnScreen(failure: Failure, failed?: string): Promise<void> {
+    const model = core.fallback && rescuers(core.fallback, failed)[0];
+    if (!model) return;
+    entries.push({ kind: "info", text: rescueLine(failure.of, "explain", model, true) });
+    const answer: Entry & { kind: "assistant" } = { kind: "assistant", text: "" };
+    controller = new AbortController();
+    status = { kind: "waiting", provider: `fallback ${model}`, since: Date.now() };
+    ticker = setInterval(schedule, 100);
+    try {
+      const r = await core.explain(trace, failure, {
+        signal: controller.signal,
+        failed,
+        onDelta: (t) => {
+          if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
+          if (!answer.text) {
+            entries.push(answer);
+            writing = answer;
+          }
+          answer.text += t;
+          schedule();
+        },
+      });
+      if (r) entries.push({ kind: "meta", text: measures(r) });
+      status = { kind: "ready" };
+    } catch (e) {
+      entries.push(controller.signal.aborted ? { kind: "info", text: "interrupted" } : { kind: "error", text: `the fallback could not explain: ${(e as Error).message}` });
+      status = { kind: "ready" };
+    } finally {
+      answer.text = answer.text.trimEnd();
+      writing = undefined;
+      controller = undefined;
+      clearInterval(ticker);
+      schedule();
+    }
+  }
+
+  /**
+   * A runbook stopped on an error: the fallback finishes its work (its tools and words on screen, as a model's) or
+   * explains what failed and where. `stop` is the runbook's Esc, which stops the fallback too.
+   */
+  async function rescueRunbook(runner: RunbookRunner, r: RunbookResult, stop: AbortController): Promise<void> {
+    if (!core.fallback || !r.error || r.interrupted) return;
+    let answer: (Entry & { kind: "assistant" }) | undefined;
+    const tools = new Map<string, Entry & { kind: "tool" }>();
+    controller = stop;
+    status = { kind: "waiting", provider: "the fallback", since: Date.now() };
+    ticker = setInterval(schedule, 100);
+    try {
+      const rescue = await runner.rescue(r, {
+        onStart: (mode, model) => {
+          entries.push({ kind: "info", text: rescueLine("runbook", mode, model, true) });
+          status = { kind: "waiting", provider: `fallback ${model}`, since: Date.now() };
+          schedule();
+        },
+        onDelta: (t) => {
+          if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
+          if (!answer) {
+            answer = { kind: "assistant", text: "" };
+            entries.push(answer);
+            writing = answer;
+          }
+          answer.text += t;
+          schedule();
+        },
+        onTool: (e) => {
+          if (e.phase === "start") {
+            if (answer) answer.text = answer.text.trimEnd();
+            answer = undefined;
+            writing = undefined;
+            const entry: Entry & { kind: "tool" } = { kind: "tool", name: e.call.name, label: e.label, state: "running", started: Date.now(), ...(e.agent && { agent: true }) };
+            tools.set(e.call.id, entry);
+            entries.push(entry);
+            status = { kind: "running", what: e.label, since: Date.now() };
+          } else if (e.phase === "end") {
+            const entry = tools.get(e.call.id);
+            if (entry) Object.assign(entry, { state: e.result!.ok ? "ok" : "failed", summary: e.result!.summary, diff: e.result!.diff });
+            status = { kind: "waiting", provider: "the fallback", since: Date.now() };
+          }
+          schedule();
+        },
+      });
+      if (rescue) {
+        const did = [`${(rescue.ms / 1000).toFixed(1)}s`, ...(rescue.mode === "cover" ? [`${rescue.steps} step${rescue.steps === 1 ? "" : "s"}`] : []), ...(rescue.changed.length ? [`changed ${rescue.changed.join(", ")}`] : [])];
+        entries.push({ kind: "meta", text: `${rescue.model} · ${did.join(" · ")}` });
+        session.note(`The runbook ${runner.name} stopped, and the fallback ${rescue.model} ${rescue.mode === "cover" ? "finished its work" : "explained what failed"}. It said:\n${rescue.text || "(nothing)"}`);
+      }
+      status = { kind: "ready" };
+    } catch (e) {
+      entries.push(stop.signal.aborted ? { kind: "info", text: "interrupted" } : { kind: "error", text: `the fallback failed too: ${e instanceof ProviderError ? `${e.provider}: ` : ""}${(e as Error).message}` });
+      status = { kind: "ready" };
     } finally {
       for (const t of tools.values()) if (t.state === "running") Object.assign(t, { state: "failed", summary: "interrupted" });
       if (answer) answer.text = answer.text.trimEnd();
@@ -672,6 +790,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     const r = await showStack(name, stackRunner, stackView(name, stackRunner.stack, Date.now()), (options) => stackRunner.send(text, options));
     if (!r) return;
+    if (!r.outputs.some((o) => o.status === "ok") && core.fallback) {
+      // no answer came: the fallback answers the prompt alone (the stack's nodes hear it), or explains what failed
+      const failure = stackFailure(r, text);
+      const cover = core.coverSession(workspace, trace, failure);
+      if (!cover) return explainOnScreen(failure);
+      entries.push({ kind: "info", text: rescueLine("stack", "cover", cover.session.model!, true) });
+      return sendModel(text, stackRunner, cover);
+    }
     const answer = stackAnswer(r);
     lastExchange = { prompt: text, answer };
     missed = [...missed, heardNote({ prompt: text, answer }, `the stack ${name}`)].slice(-MISSED);
@@ -1061,6 +1187,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         // what it did while away, then how it ended
         entries.push({ kind: "runbook", view: { ...view, background: undefined, result: r } });
         ranRunbook(view, r, shown, source);
+        // the fallback takes it when the screen is free
+        if (r.error && !r.interrupted && core.fallback) rescues.push(() => rescueRunbook(runner, r, stop));
         maybeWake();
       });
       return schedule();
@@ -1068,6 +1196,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     view.result = first;
     ranRunbook(view, first, shown, source);
     schedule();
+    await rescueRunbook(runner, first, stop);
   }
 
   /** How a runbook ended, on screen and for the model: the problem, the measures by line, what it returned. */
@@ -1254,6 +1383,50 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     return `${describe(model)} · ${!stackName ? "reads the messages when a stack with a purpose answers" : purpose ? `reads each message before ${stackName}` : `off for ${stackName}: it has no "purpose", so it takes every message`}`;
   }
 
+  /** What the fallback does now, for /status and /fallback. */
+  function fallbackLine(): string {
+    const f = core.fallback;
+    if (!f) return "none · when something fails, nothing answers in its place (/fallback chooses a model)";
+    return `${f.models.map(describe).join(" → ")} · ${f.covers ? "effort on: does the work that failed" : "effort off: explains what failed and where"}`;
+  }
+
+  /** Changes the fallback (its models, its effort), saved in the config like /model does. */
+  function changeFallback(change: { models?: string[]; effort?: boolean }): void {
+    try {
+      const now = core.setFallback(change);
+      entries.push({ kind: "info", text: now ? `fallback: ${fallbackLine()} · saved in the config` : "fallback off: when something fails, nothing answers in its place · saved in the config" });
+    } catch (e) {
+      entries.push({ kind: "error", text: `fallback: ${(e as Error).message}` });
+    }
+  }
+
+  /** /fallback: the model browser (a model to choose), a list of names, effort on or off, or off. */
+  function fallbackCommand(words: string[]): void {
+    const [first, second] = words;
+    if (!first) return openFallback();
+    if (first === "off" || first === "none") return changeFallback({ models: [] });
+    if (first === "effort") {
+      if (second === "on" || second === "off") return changeFallback({ effort: second === "on" });
+      entries.push({ kind: "error", text: "/fallback effort on (it does the work that fails) or /fallback effort off (it explains what failed and where)" });
+      return;
+    }
+    changeFallback({ models: words });
+  }
+
+  function openFallback(): void {
+    openBrowser({
+      core,
+      title: "Fallback",
+      current: () => core.fallback?.models[0],
+      choose: (ref) => changeFallback({ models: ref ? [ref] : [] }),
+      moved: () => {},
+      push: (o) => overlays.push(o),
+      pop: () => void overlays.pop(),
+      close: () => void (overlays = []),
+      update: schedule,
+    });
+  }
+
   /** Makes `ref` the triage model (none = off), saved in the config like /model does. */
   function chooseTriage(ref?: string): void {
     try {
@@ -1277,6 +1450,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function openTriage(): void {
     openBrowser({
       core,
+      title: "Triage",
       current: () => core.config.triage?.model,
       choose: chooseTriage,
       moved: () => {},
@@ -1302,6 +1476,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       else if (wanted === "off" || wanted === "none") chooseStack(undefined);
       else if (wanted) chooseStack(wanted);
       else openStacks();
+    } else if (name === "/fallback") {
+      fallbackCommand(line.split(/\s+/).slice(1).filter(Boolean));
     } else if (name === "/triage") {
       const wanted = line.split(/\s+/)[1];
       if (wanted === "off" || wanted === "none") chooseTriage(undefined);
@@ -1342,7 +1518,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           `stack         ${stackName ? `${stackName} answers (/stack off: the model)` : "none · the model answers (/stack chooses one)"}`,
           `triage        ${triageLine()}`,
           `model         ${current() ?? "none yet"}`,
-          `fallback      ${chain().join(" → ") || "none"}`,
+          `fallback      ${fallbackLine()}`,
           `folder        ${workspace.root.replace(homedir(), "~")} · tools ${workspace.mode === "plan" ? "read only (plan mode)" : workspace.mode === "acceptEdits" ? "edit without asking" : "ask before writing or running"}`,
           `instructions  ${workspace.loaded.map((f) => f.shown).join(" · ") || "none · Kli reads AGENTS.md and CLAUDE.md here, in the folders above and in ~/.kli"}`,
           `user          ${core.user}`,

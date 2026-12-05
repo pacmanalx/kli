@@ -31,7 +31,10 @@ import {
   runbookChecks,
   RunbookError,
   RunbookRunner,
+  rescuers,
+  type Failure,
   type NodeResult,
+  type RunbookRescue,
   type StackResult,
   type StackRunner,
   type StoredEvent,
@@ -47,7 +50,7 @@ import { fullscreen } from "./tui.ts";
 import { langContext, serveLsp } from "./lsp.ts";
 import { openInBrowser, startBuilder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder } from "./runbookbuilder/server.ts";
-import { bold, dim, footer, green, nodeLine, red, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
+import { bold, dim, footer, green, measures, nodeLine, red, rescueLine, stackFailure, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
 
 export const EXIT = { ok: 0, failure: 1, usage: 2, interrupted: 130 } as const;
 
@@ -86,7 +89,7 @@ async function prompt(core: Core, args: Args): Promise<number> {
       return EXIT.interrupted;
     }
     if (r) process.stderr.write(dim(`triage (${r.model}, ${(r.ms / 1000).toFixed(1)}s): ${r.error ? `did not decide, so the stack runs: ${r.error}` : r.route === "one" ? "not the stack's work, the model answers alone" : "the stack's work"}`, err) + "\n");
-    if (r?.route !== "one") return promptStack(args, runner, text, controller);
+    if (r?.route !== "one") return promptStack(core, trace, args, runner, text, controller);
     await runner.close();
   }
 
@@ -131,7 +134,88 @@ async function prompt(core: Core, args: Args): Promise<number> {
       process.stderr.write("\n" + yellow("interrupted", useColor(process.stderr)) + "\n");
       return EXIT.interrupted;
     }
-    throw e;
+    // a fallback that covers was already tried in the model's place; one that explains says what failed, and where
+    if (!core.fallback || core.fallback.covers) throw e;
+    let failed: string | undefined;
+    try {
+      failed = session.model ?? core.defaultModel();
+    } catch {}
+    const error = e instanceof ProviderError ? `${e.provider}: ${e.message}` : (e as Error).message;
+    process.stderr.write(red(`kli: ${error}`, err) + "\n");
+    const rescue = await explain(core, trace, { of: "model", where: failed ?? "the model", errors: [error], request: text }, args, controller.signal, failed);
+    if (args.json) console.log(JSON.stringify({ session: session.id, error, ...(rescue && { rescue }) }, null, 2));
+    return EXIT.failure;
+  }
+}
+
+/**
+ * The config's fallback explains a failure: the line that says so, then the explanation, on stderr (with --json it
+ * comes back, for the JSON). Undefined when there is no fallback to ask, or its own call failed (said on stderr).
+ */
+async function explain(core: Core, trace: TraceSinkLike, failure: Failure, args: Args, signal: AbortSignal, failed?: string): Promise<{ mode: "explain"; model: string; text: string } | undefined> {
+  const err = useColor(process.stderr);
+  const model = core.fallback ? rescuers(core.fallback, failed)[0] : undefined;
+  if (!model) return undefined;
+  if (!args.json) process.stderr.write(rescueLine(failure.of, "explain", model, err) + "\n");
+  try {
+    const r = await core.explain(trace, failure, { signal, failed, ...(!args.json && { onDelta: (t: string) => void process.stderr.write(t) }) });
+    if (!r) return undefined;
+    if (!args.json) process.stderr.write((r.text.endsWith("\n") ? "" : "\n") + dim(measures(r), err) + "\n");
+    return { mode: "explain", model: r.ref, text: r.text };
+  } catch (e) {
+    process.stderr.write(red(signal.aborted ? "interrupted" : `the fallback could not explain: ${(e as Error).message}`, err) + "\n");
+    return undefined;
+  }
+}
+
+/** Where a rescue's events go: the session's trace. */
+type TraceSinkLike = Parameters<Core["explain"]>[0];
+
+/**
+ * A stack gave no answer: the config's fallback answers the prompt alone, in the folder and with the permission of
+ * kli -p (when it covers; the answer goes to stdout, as the stack's would), or explains what failed (on stderr).
+ */
+async function rescueStack(core: Core, trace: TraceSinkLike, args: Args, r: StackResult, text: string, signal: AbortSignal): Promise<{ ok: boolean; rescue?: { mode: "cover" | "explain"; model: string; text: string } }> {
+  const failure = stackFailure(r, text);
+  const err = useColor(process.stderr);
+  const workspace = new Workspace(process.cwd());
+  workspace.mode = args.permissionMode ?? "default";
+  const cover = core.coverSession(workspace, trace, failure);
+  if (!cover) {
+    const rescue = await explain(core, trace, failure, args, signal);
+    return { ok: false, ...(rescue && { rescue }) };
+  }
+  if (!args.json) process.stderr.write(rescueLine("stack", "cover", cover.session.model!, err) + "\n");
+  let midLine = false;
+  try {
+    const answer = await cover.session.send(text, {
+      signal,
+      fallback: cover.rest,
+      rescue: "cover",
+      ...(!args.json && {
+        onDelta: (t: string) => {
+          process.stdout.write(t);
+          midLine = !t.endsWith("\n");
+        },
+        onTool: (e: { phase: string; label: string; result?: { ok: boolean; summary: string } }) => {
+          if (e.phase !== "end") return;
+          if (midLine) process.stdout.write("\n");
+          midLine = false;
+          process.stderr.write(`${e.result!.ok ? green("●", err) : red("●", err)} ${e.label}\n  ${dim(`⎿ ${e.result!.summary}`, err)}\n`);
+        },
+      }),
+    });
+    await workspace.close();
+    if (!args.json) {
+      if (!answer.text.endsWith("\n")) process.stdout.write("\n");
+      process.stderr.write(footer(answer, trace.id, err) + "\n");
+    }
+    return { ok: true, rescue: { mode: "cover", model: answer.ref, text: answer.text } };
+  } catch (e) {
+    await workspace.close();
+    if (midLine) process.stdout.write("\n");
+    process.stderr.write(red(signal.aborted ? "interrupted" : `the fallback failed too: ${e instanceof ProviderError ? `${e.provider}: ` : ""}${(e as Error).message}`, err) + "\n");
+    return { ok: false };
   }
 }
 
@@ -139,7 +223,7 @@ async function prompt(core: Core, args: Args): Promise<number> {
  * A stack answers: each node's line goes to stderr as it ends; the answers go to stdout, as they come when there is
  * one output, or one after the other, each under its node's name, when there are several to compare.
  */
-async function promptStack(args: Args, runner: StackRunner, text: string, controller: AbortController): Promise<number> {
+async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner: StackRunner, text: string, controller: AbortController): Promise<number> {
   const outputs = stackOutputs(runner.stack);
   const single = outputs.length === 1 ? outputs[0] : undefined;
   const err = useColor(process.stderr);
@@ -180,9 +264,13 @@ async function promptStack(args: Args, runner: StackRunner, text: string, contro
           },
     });
     await runner.close();
+    const answered = r.outputs.some((o) => o.status === "ok");
     if (args.json) {
+      // no answer came: the fallback takes it before the JSON is written, and goes in it
+      const rescued = answered ? undefined : await rescueStack(core, trace, args, r, text, controller.signal);
       const node = ({ text, ...m }: NodeResult) => m;
-      console.log(JSON.stringify({ session: runner.id, stack: r.name, ms: r.ms, nodeMs: r.nodeMs, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, nodes: r.nodes.map(node), outputs: r.outputs.map((o) => ({ node: o.node, model: o.answeredBy ?? o.model, status: o.status, text: o.text })) }, null, 2));
+      console.log(JSON.stringify({ session: runner.id, stack: r.name, ms: r.ms, nodeMs: r.nodeMs, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, nodes: r.nodes.map(node), outputs: r.outputs.map((o) => ({ node: o.node, model: o.answeredBy ?? o.model, status: o.status, text: o.text })), ...(rescued?.rescue && { rescue: rescued.rescue }) }, null, 2));
+      return answered || rescued?.ok ? EXIT.ok : EXIT.failure;
     } else {
       print(r);
       // a verifier's verdict goes with the measurements, on stderr: stdout keeps only the answers
@@ -204,7 +292,8 @@ async function promptStack(args: Args, runner: StackRunner, text: string, contro
       if (changes.length) process.stderr.write(changes.join("\n") + "\n" + (toApply ? dim("nothing was applied, and the copies are gone: git apply <diff>, from the top of the folder, applies one", err) + "\n" : ""));
       process.stderr.write(stackFooter(r, runner.id, err) + "\n");
     }
-    return r.outputs.some((o) => o.status === "ok") ? EXIT.ok : EXIT.failure;
+    if (answered) return EXIT.ok;
+    return (await rescueStack(core, trace, args, r, text, controller.signal)).ok ? EXIT.ok : EXIT.failure;
   } catch (e) {
     await runner.close();
     if (controller.signal.aborted) {
@@ -253,7 +342,8 @@ function showLocations(core: Core, json: boolean): number {
   try {
     model = core.defaultModel();
   } catch {}
-  console.log(dim(`model ${model}${core.config.fallback?.length ? ` · fallback ${core.config.fallback.join(" → ")}` : ""}`, color));
+  const f = core.fallback;
+  console.log(dim(`model ${model}${f ? ` · fallback ${f.models.join(" → ")} (${f.covers ? "does the work that fails" : "explains what fails"})` : ""}`, color));
   return EXIT.ok;
 }
 
@@ -323,7 +413,7 @@ async function showCheck(core: Core, where: string | undefined, json: boolean): 
 
 function describeEvent(e: StoredEvent): string {
   // a stack's node: its name before what it did
-  const time = new Date(e.ts).toTimeString().slice(0, 8) + (e.node ? `  [${e.node}]` : "");
+  const time = new Date(e.ts).toTimeString().slice(0, 8) + (e.node ? `  [${e.node}]` : "") + (e.rescue ? "  [fallback]" : "");
   const short = (t?: string) => (t === undefined ? "" : JSON.stringify(t.length > 100 ? t.slice(0, 100) + "…" : t));
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   switch (e.type) {
@@ -354,6 +444,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  interrupted  ${e.provider} · ${secs(e.ms)} · by the user`;
     case "fallback":
       return `${time}  fallback     ${e.from} → ${e.to}`;
+    case "rescue":
+      return `${time}  rescue       ${e.of} · ${e.where} · ${e.to} ${e.mode === "cover" ? "does the work" : "explains"} · ${e.reason}`;
     case "tool":
       return `${time}  tool         ${e.detail} · ${secs(e.ms)} · ${e.ok ? "" : "✕ "}${e.summary}`;
     case "shell":
@@ -379,12 +471,13 @@ function describeEvent(e: StoredEvent): string {
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),
         ...(e.default ? ["?? value"] : []),
+        ...(e.fallbackOf ? [`fallback of ${e.fallbackOf}`] : []),
         ...(e.error ? [e.error] : []),
       ];
       return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${flags.map((f) => ` · ${f}`).join("")}  ${short(e.content)}`;
     }
     case "task":
-      return `${time}  task         L${e.line ?? "?"} · ${e.model} · ${secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
+      return `${time}  task         L${e.line ?? "?"} · ${e.model}${e.fallbackOf ? ` (fallback of ${e.fallbackOf})` : ""} · ${secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
     case "print":
       return `${time}  print        ${short(e.content)}`;
   }
@@ -406,7 +499,7 @@ function showSessions(core: Core, id: string | undefined, json: boolean): number
   }
   const summary = listSessions(dir).map((s) => {
     const events = readTrace(dir, s);
-    const prompts = events.filter((e) => e.type === "prompt");
+    const prompts = events.filter((e) => e.type === "prompt" && !e.rescue);
     const last = events.findLast((e) => e.type === "response" || e.type === "failure");
     const first = prompts[0]?.type === "prompt" ? (prompts[0].content ?? "") : "";
     return { session: s, prompts: prompts.length, provider: last && "provider" in last ? last.provider : undefined, first };
@@ -643,12 +736,15 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
   if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runner.name}${given.length ? ` (${given.join(", ")})` : ""}\n`);
   const r = await runner.run(values, args.vars ?? {});
+  if (!args.json && r.error) process.stderr.write(runbookProblem(file, source, r.error, err) + "\n");
+  // it stopped on an error: the config's fallback finishes the work, or explains what failed and where (on stderr:
+  // stdout keeps only what the runbook returns, and the exit code says it stopped)
+  const rescue = r.error && !r.interrupted ? await rescueRunbook(runner, r, args, controller.signal) : undefined;
   await workspace.close();
   if (args.json) {
     const { error, ...rest } = r;
-    console.log(JSON.stringify({ session: trace.id, ...rest, ...(error && { error: error.message, line: error.at?.line }) }, null, 2));
+    console.log(JSON.stringify({ session: trace.id, ...rest, ...(error && { error: error.message, line: error.at?.line }), ...(rescue && { rescue }) }, null, 2));
   } else {
-    if (r.error) process.stderr.write(runbookProblem(file, source, r.error, err) + "\n");
     // the measures of each line, when a line ran more than once (one run of each says nothing the run did not show)
     if (r.lines.some((l) => l.runs > 1)) process.stderr.write(measuresRows(r.lines, err, runner.name).join("\n") + "\n");
     process.stderr.write(runbookFooter(runner.name, r, trace.id, err) + "\n");
@@ -656,6 +752,42 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     if (r.ok && out) process.stdout.write(out);
   }
   return r.interrupted ? EXIT.interrupted : r.ok ? EXIT.ok : EXIT.failure;
+}
+
+/** The fallback takes a runbook that stopped: what it does goes to stderr as it does it; its own failure is said there. */
+async function rescueRunbook(runner: RunbookRunner, r: Parameters<RunbookRunner["rescue"]>[0], args: Args, signal: AbortSignal): Promise<RunbookRescue | undefined> {
+  const err = useColor(process.stderr);
+  let midLine = false;
+  const write = (t: string) => {
+    process.stderr.write(t);
+    midLine = !t.endsWith("\n");
+  };
+  try {
+    const rescue = await runner.rescue(
+      r,
+      args.json
+        ? {}
+        : {
+            onStart: (mode, model) => write(rescueLine("runbook", mode, model, err) + "\n"),
+            onDelta: write,
+            onTool: (t) => {
+              if (t.phase !== "end") return;
+              if (midLine) write("\n");
+              write(`    ${t.result!.ok ? green("●", err) : red("●", err)} ${t.label} ${dim(`⎿ ${t.result!.summary}`, err)}\n`);
+            },
+          },
+    );
+    if (rescue && !args.json) {
+      if (midLine) write("\n");
+      const did = [`${(rescue.ms / 1000).toFixed(1)}s`, ...(rescue.mode === "cover" ? [`${rescue.steps} step${rescue.steps === 1 ? "" : "s"}`] : []), ...(rescue.changed.length ? [`changed ${rescue.changed.join(", ")}`] : [])];
+      write(dim(`  ${rescue.model} · ${did.join(" · ")}`, err) + "\n");
+    }
+    return rescue;
+  } catch (e) {
+    if (midLine) write("\n");
+    write(red(signal.aborted ? "interrupted" : `the fallback failed too: ${e instanceof ProviderError ? `${e.provider}: ` : ""}${(e as Error).message}`, err) + "\n");
+    return undefined;
+  }
 }
 
 /** Whether a model is served by Ollama, which cuts a prompt longer than the model's num_ctx without saying (the lab, 29/11). */

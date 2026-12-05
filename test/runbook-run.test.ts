@@ -6,6 +6,8 @@ import { Fence } from "../src/core/fence.ts";
 import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
 import { askMessages, COT, exampleQuestion, readAnswer, SYSTEM } from "../src/core/runbook/ask.ts";
+import { EXPLAIN_SYSTEM } from "../src/core/fallback.ts";
+import { collectStats } from "../src/core/stats.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { lensText } from "../src/core/runbook/lang.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
@@ -74,7 +76,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
   const events: RunbookEvent[] = [];
   const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options } });
   const r = await runner.run(mainArguments(checked.main!, o.args ?? {}), o.args);
-  return { r, events, calls, folder, trace: readTrace(join(dir, "sessions"), trace.id) };
+  return { r, events, calls, folder, runner, trace: readTrace(join(dir, "sessions"), trace.id), read: () => readTrace(join(dir, "sessions"), trace.id) };
 }
 
 const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
@@ -236,9 +238,84 @@ test("who answers: env.decide, else the triage's model, else env.model; a ?name{
   const answered = (source: string, config?: Partial<Config>) => run(source, (m) => (m === "t" || m === "small" || m === "x" ? "yes" : `${m} wrote`), { config }).then((x) => x.calls.map((c) => c.model));
   expect(await answered(`text main() { bool a = ?("a?"); return ?("b"); }`, { triage: { model: "laptop/o/t" } })).toEqual(["t", "big"]);
   expect(await answered(`model forte = "laptop/o/x"; text main() { env.decide = "laptop/o/small"; bool a = ?("a?"); bool b = ?forte("b?"); env.model = "laptop/o/m"; return ?("c"); }`)).toEqual(["small", "x", "m"]);
-  const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?("a?"); return "$a"; }`, () => "yes", { config: { fallback: ["laptop/o/small"] } });
+  const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?("a?"); return "$a"; }`, () => "yes", { config: { fallback: { models: ["laptop/o/small"] } } });
   expect(r.calls.map((c) => c.model)).toEqual(["down", "small"]);
   expect(r.r.value).toBe("true");
+});
+
+test("the fallback that answers a question in the model's place is said on the line, in the trace and in the result", async () => {
+  const { r, events, trace } = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?("a?"); bool b = ?("b?"); return "$a $b"; }`, () => "yes", { config: { fallback: { models: ["laptop/o/small"] } } });
+  expect(r).toMatchObject({ ok: true, value: "true true", fallbacks: 2 });
+  expect(events.filter((e) => e.type === "decide").map((e) => e.type === "decide" && [e.model, e.fallbackOf])).toEqual([
+    ["laptop/o/small", "laptop/o/down"],
+    ["laptop/o/small", "laptop/o/down"],
+  ]);
+  expect(trace.find((e) => e.type === "decide")).toMatchObject({ model: "laptop/o/small", fallbackOf: "laptop/o/down" });
+  // env.fallback, written in the runbook, is the runbook's own: what it names is tried, whatever the effort
+  const own = await run(`text main() { env.decide = "laptop/o/down"; env.fallback = ["laptop/o/x"]; bool a = ?("a?"); return "${"$"}{env.fallback}"; }`, () => "yes", { config: { fallback: { models: ["laptop/o/small"], effort: false } } });
+  expect(own.calls.map((c) => c.model)).toEqual(["down", "x"]);
+  expect(own.r).toMatchObject({ ok: true, value: "laptop/o/x", fallbacks: 1 });
+});
+
+test("a fallback that explains is not tried in the model's place: the run stops, and it says what failed and where", async () => {
+  const x = await run(`text main() {\n  print("começo");\n  env.decide = "laptop/o/down";\n  bool a = ?("a?");\n  return "$a";\n}`, (m) => (m === "small" ? "O modelo laptop/o/down não respondeu na linha 4." : "yes"), {
+    args: {},
+    config: { fallback: { models: ["laptop/o/small"], effort: false } },
+  });
+  expect(x.calls.map((c) => c.model)).toEqual(["down"]);
+  expect(x.r).toMatchObject({ ok: false, fallbacks: 0 });
+  expect(x.r.error?.at?.line).toBe(4);
+  // env.fallback says what a question tries after its model: nothing, when the fallback only explains
+  expect((await run(`text main() { return "${"$"}{env.fallback}"; }`, () => "", { config: { fallback: { models: ["laptop/o/small"], effort: false } } })).r.value).toBe("");
+  const rescue = await x.runner.rescue(x.r);
+  expect(rescue).toMatchObject({ mode: "explain", model: "laptop/o/small", text: "O modelo laptop/o/down não respondeu na linha 4.", changed: [] });
+  const [system, report] = x.calls.at(-1)!.request.messages;
+  expect(system!.content).toBe(EXPLAIN_SYSTEM);
+  expect(report!.content).toContain('<failure of="runbook">');
+  expect(report!.content).toContain("Where: t.runbook, line 4");
+  expect(report!.content).toContain("Error: laptop/o/down: cannot connect");
+  // the runbook, numbered, with the line where it stopped marked; and what it did before
+  expect(report!.content).toContain('   4>   bool a = ?("a?");');
+  expect(report!.content).toContain('<done>\nL2 print: começo\nL4 ?("a?") → no answer\n</done>');
+  const rescued = x.read().find((e) => e.type === "rescue");
+  expect(rescued).toMatchObject({ of: "runbook", mode: "explain", to: "laptop/o/small", rescue: "explain", runbook: "t" });
+  expect(x.read().filter((e) => e.rescue).map((e) => e.type)).toEqual(["rescue", "request", "response"]);
+  // a run that ended well, or with no fallback, has nothing to take
+  expect(await (await run(`text main() { return "x"; }`, () => "")).runner.rescue({ ...x.r, ok: true })).toBeUndefined();
+});
+
+test("a fallback that covers finishes a runbook that stopped: in the same folder, from where it stopped", async () => {
+  const source = `text main() {
+    write("a.txt", "um\\n");
+    bool b = ?("b?");
+    write("b.txt", "dois\\n");
+    return "ok";
+}`;
+  const answer: Answerer = (m, last, request) => {
+    if (m === "big") return "talvez";
+    // the fallback: writes what the runbook did not, then reports
+    return request.messages.at(-1)!.role === "tool" ? "Gravei b.txt; nada falta." : { text: "", toolCalls: [{ id: "c1", name: "Write", input: { file_path: "b.txt", content: "dois\n" } }] };
+  };
+  const x = await run(source, answer, { mode: "acceptEdits", config: { fallback: { models: ["laptop/o/small"] } } });
+  expect(x.r.ok).toBe(false);
+  expect(x.r.error?.message).toContain("did not answer in the format asked");
+  const tools: string[] = [];
+  const rescue = await x.runner.rescue(x.r, { onTool: (t) => t.phase === "end" && tools.push(t.label) });
+  expect(rescue).toMatchObject({ mode: "cover", model: "laptop/o/small", text: "Gravei b.txt; nada falta.", steps: 2, changed: ["b.txt"] });
+  expect(tools).toEqual(["Write(b.txt)"]);
+  expect(readFileSync(join(x.folder, "b.txt"), "utf8")).toBe("dois\n");
+  // it got the runbook, where it stopped, and what was done; with the tools of the folder
+  const first = x.calls.find((c) => c.model === "small")!.request;
+  const asked = first.messages.find((m) => m.role === "user")!.content;
+  expect(asked).toContain("finish the work it was doing, from where it stopped");
+  expect(asked).toContain('   3>     bool b = ?("b?");');
+  expect(asked).toMatch(/<done>\nL2 Write\(a\.txt\) → .*\nL3 \?\("b\?"\) → no answer\n<\/done>/);
+  expect(first.tools!.map((t) => t.name)).toContain("Write");
+  // the trace: the rescue, then the fallback's turn, tagged; the prompt was not the person's
+  const tagged = x.read().filter((e) => e.rescue);
+  expect(tagged[0]).toMatchObject({ type: "rescue", of: "runbook", mode: "cover", to: "laptop/o/small" });
+  expect(tagged.map((e) => e.type)).toEqual(["rescue", "prompt", "request", "response", "tool", "request", "response"]);
+  expect(collectStats(join(dir, "sessions"), { sessions: [x.r.seed ? x.read()[0]!.session : ""] }).prompts).toBe(0);
 });
 
 test("the structure is Kli's: loops, break and continue, functions that call themselves, lists, texts and C's int", async () => {
