@@ -15,6 +15,8 @@ import { parseRunbook } from "../src/core/runbook/parser.ts";
 import { listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
+import { nistPulse, pulseSeed, type Pulse } from "../src/core/entropy.ts";
+import { AT_2200, fakeBeacon, PULSES } from "./fixtures/fake-beacon.ts";
 import { ProviderError, type Config } from "../src/core/types.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kli-runbook-"));
@@ -43,6 +45,9 @@ interface Options {
   files?: Record<string, string>;
   /** kli run --seed: the master seed (64 hex digits). */
   seed?: string;
+  /** kli run --prereg: the pulse the seed came from, and the pre-registration. */
+  pulse?: Pulse;
+  prereg?: { file: string; sha256: string };
 }
 
 async function run(source: string, answer: Answerer, o: Options = {}) {
@@ -79,7 +84,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
   if (o.ask) workspace.ask = o.ask;
   const trace = new Trace(join(dir, "sessions"), { user: "test", surface: "run" });
   const events: RunbookEvent[] = [];
-  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options }, ...(o.seed && { seed: o.seed }) });
+  const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options }, ...(o.seed && { seed: o.seed }), ...(o.pulse && { pulse: o.pulse }), ...(o.prereg && { prereg: o.prereg }) });
   const r = await runner.run(mainArguments(checked.main!, o.args ?? {}), o.args);
   return { r, events, calls, folder, runner, trace: readTrace(join(dir, "sessions"), trace.id), read: () => readTrace(join(dir, "sessions"), trace.id) };
 }
@@ -1000,4 +1005,57 @@ test("sample() asks the same question n times, one after the other, each with it
   expect(zero.r.error?.message).toBe("sample() asks a question 1 or more times, and this is 0");
   const empty = await run('text main() {\n    list<bool> r = [];\n    return "${p(r)}";\n}', answer);
   expect(empty.r.error?.message).toBe("p() of an empty list: there is no answer to count");
+});
+
+test("slice 5, part 4: env.seed = pulse(\"nist\") takes the seed from NIST's pulse, checked and whole in the trace; from a time on, that minute's; --seed with it draws the same", async () => {
+  const b = fakeBeacon();
+  process.env.KLI_NIST_BEACON = b.url;
+  try {
+    const source = `text main() {\n    env.seed = pulse("nist", "2026-12-05 19:00 -03:00");\n    return pick(["a", "b", "c", "d", "e", "f"]) + pick(["a", "b", "c", "d", "e", "f"]);\n}`;
+    const { r, trace, events } = await run(source, () => "");
+    const output = (PULSES[0]!.pulse.outputValue as string).toLowerCase();
+    expect(r).toMatchObject({ ok: true, seed: output.slice(0, 64), draws: 2 });
+    expect(trace.find((e) => e.type === "pulse")).toMatchObject({ source: "nist", chain: 2, index: 2051206, time: "2026-12-05T22:00:00.000Z", output, status: 0, uri: PULSES[0]!.pulse.uri, runbook: "t", line: 2 });
+    expect(trace.find((e) => e.type === "seed")).toMatchObject({ seed: output.slice(0, 64), line: 2 });
+    expect(events.filter((e) => e.type === "tool")).toEqual([
+      { type: "tool", line: 2, label: "Pulse(nist)", ok: true, summary: expect.stringMatching(/^pulse 2051206 of 2026-12-05 .* · checked · [0-9a-f]{16}…$/) },
+    ]);
+    // anyone with the pulse draws the same: its seed by --seed
+    expect((await run(source, () => "", { seed: output.slice(0, 64) })).r.value).toBe(r.value);
+    // with no time, the latest pulse; it is a text like any other
+    expect((await run('text main() {\n    return pulse("nist");\n}', () => "")).r.value).toBe((PULSES[1]!.pulse.outputValue as string).slice(0, 64).toLowerCase());
+  } finally {
+    delete process.env.KLI_NIST_BEACON;
+    b.stop();
+  }
+  // a pulse that does not check stops the runbook at its line, with why
+  const bad = fakeBeacon({ edit: (p) => (p.outputValue = "00" + p.outputValue.slice(2)) });
+  process.env.KLI_NIST_BEACON = bad.url;
+  try {
+    const { r } = await run('text main() {\n    text t = "2026-12-05 22:00";\n    env.seed = pulse("nist");\n    return pulse("nist", t);\n}', () => "");
+    expect(r.error?.message).toBe("pulse(): NIST's pulse 2051207 (2026-12-05T22:01:00.000Z) does not check: its output is not the hash of what it says and its signature");
+    expect(r.error?.at?.line).toBe(3);
+    const late = await run('text main() {\n    text t = "2026-12-05 22:00";\n    return pulse("nist", t);\n}', () => "");
+    expect(late.r.error?.message).toBe('pulse()\'s time is a date, a time and its zone, so that it is the same pulse anywhere: "2026-12-06 14:00 -03:00" or "2026-12-06 17:00 UTC", not "2026-12-05 22:00"');
+  } finally {
+    delete process.env.KLI_NIST_BEACON;
+    bad.stop();
+  }
+});
+
+test("slice 5, part 4: a run that follows a pre-registration starts with its file and its pulse in the trace, and env.seed is left aside", async () => {
+  const b = fakeBeacon();
+  let pulse: Pulse;
+  try {
+    pulse = await nistPulse(AT_2200, { beacon: b.url });
+  } finally {
+    b.stop();
+  }
+  const prereg = { file: "t.prereg.json", sha256: "ab".repeat(32) };
+  const { r, trace } = await run('text main() {\n    env.seed = "1";\n    return pick(["a", "b", "c"]);\n}', () => "", { seed: pulseSeed(pulse), pulse, prereg });
+  expect(r).toMatchObject({ ok: true, seed: pulseSeed(pulse) });
+  const [start, first, second] = trace.filter((e) => e.type === "runbook" || e.type === "pulse" || e.type === "seed");
+  expect(start).toMatchObject({ type: "runbook", phase: "start", seed: pulseSeed(pulse), given: true, prereg });
+  expect(first).toMatchObject({ type: "pulse", index: 2051206, output: pulse.output, runbook: "t" });
+  expect(second).toMatchObject({ type: "seed", ignored: true });
 });

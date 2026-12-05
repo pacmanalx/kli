@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 import { SEED_FORMAT, seedOf } from "./chance.ts";
+import { SOURCES, ZONED_FORMAT, zonedTime } from "../entropy.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
 import { skillBody, skillSection, type SkillFile } from "./skills.ts";
 
@@ -127,6 +128,9 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   p: { min: 1, max: 1, returns: "num" },
   entropy: { min: 1, max: 1, returns: "num" },
   minentropy: { min: 1, max: 1, returns: "num" },
+  // a seed from a source of entropy anyone can check afterwards (entropy.ts): NIST's beacon, its latest pulse or the
+  // first one from a time on
+  pulse: { min: 1, max: 2, returns: "text" },
   stack: { min: 1, max: 1, returns: "model" },
   run: { min: 1, max: 20, returns: "any" },
   runbooks: { min: 0, max: 1, returns: "list", of: "text" },
@@ -654,6 +658,7 @@ class Checker {
         if (l.type !== "list" && l.type !== "any") this.err(`${e.callee}() takes a list, and ${this.shown(e.args[0]!)} is ${l.type}`, e.args[0]!.span);
         else if (l.type === "list") return e.callee === "shuffle" ? l : { type: l.of ?? "any", ...(l.ref?.of && { ref: l.ref.of }) };
       }
+      if (e.callee === "pulse") this.pulse(e);
       if (e.callee === "stack" && e.args[0] && this.options.stack) {
         const name = this.literal(e.args[0]);
         if (name !== undefined)
@@ -699,6 +704,18 @@ class Checker {
     const times = n?.kind === "literal" && typeof n.value === "number" ? `${n.value} sample${n.value === 1 ? "" : "s"}` : "samples";
     const v = this.within(times, () => this.expr(q, scope, item));
     return { type: "list", of: v.type, ...(v.ref && { ref: { name: "list", of: v.ref, span: e.span } }) };
+  }
+
+  /**
+   * pulse("nist"), pulse("nist", "2026-12-06 14:00 -03:00"): a source Kli knows, and a time with its zone, so that a
+   * runbook run anywhere takes the same pulse.
+   */
+  private pulse(e: Extract<Expr, { kind: "call" }>): void {
+    const [source, time] = e.args;
+    const name = source && this.literal(source);
+    if (name !== undefined && !(SOURCES as readonly string[]).includes(name)) this.err(`pulse() takes a source of entropy: ${SOURCES.map((x) => `"${x}"`).join(", ")} (NIST's beacon), not "${name}"`, source!.span);
+    const at = time && this.literal(time);
+    if (at !== undefined && !zonedTime(at)) this.err(`pulse()'s time is ${ZONED_FORMAT}, not "${at}"`, time!.span);
   }
 
   /**

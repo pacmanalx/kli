@@ -39,7 +39,7 @@ export interface CommandResult {
 
 const GIT = ["git", "-c", "core.quotepath=off"];
 
-async function git(cwd: string, args: string[], env?: Record<string, string>): Promise<{ code: number; out: string; err: string }> {
+export async function git(cwd: string, args: string[], env?: Record<string, string>): Promise<{ code: number; out: string; err: string }> {
   const proc = Bun.spawn([...GIT, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", ...(env && { env: { ...process.env, ...env } }) });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, out, err };

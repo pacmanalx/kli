@@ -88,8 +88,10 @@ export type TraceEvent =
       file?: string;
       args?: Record<string, string>;
       seed?: string;
-      /** The seed came with kli run --seed: the run repeats another one's draws. */
+      /** The seed came with kli run --seed (the run repeats another one's draws) or from a pre-registration's pulse. */
       given?: boolean;
+      /** kli run --prereg: the pre-registration the run follows (its file and SHA-256); its pulse is the next event. */
+      prereg?: { file: string; sha256: string };
       /** At the end: how many draws (random, pick, shuffle, a from list's order) came from the seed. */
       draws?: number;
       /** At the end: how many answers came from a request that went with a seed derived from it. */
@@ -107,6 +109,12 @@ export type TraceEvent =
    * it; `ignored` when kli run --seed gave the run's seed, which stays.
    */
   | { type: "seed"; seed: string; ignored?: boolean }
+  /**
+   * A pulse of a source of entropy (with its runbook and line tags): pulse("nist"), or the one a pre-registration
+   * names. Whole, as Kli checked it (its certificate, its signature, its output): anyone fetches it again at `uri`
+   * and checks it; the seed is the output's first 64 hex digits.
+   */
+  | { type: "pulse"; source: string; uri: string; chain: number; index: number; time: string; output: string; status: number; certificate: string; ms?: number }
   /**
    * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;

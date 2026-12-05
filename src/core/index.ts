@@ -279,6 +279,8 @@ export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
 export { newSeed, SEED_FORMAT, seedOf } from "./runbook/chance.ts";
+export { EntropyError, givenTime, nistPulse, pulseSeed, shownTime, type Pulse } from "./entropy.ts";
+export { preregDiffers, preregFile, PreregError, preregister, readPrereg, sha256, witness, type Prereg } from "./runbook/prereg.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export {

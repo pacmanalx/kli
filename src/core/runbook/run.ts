@@ -4,6 +4,7 @@ import { KLI_DIR } from "../config.ts";
 import { repoOf, runIn } from "../copies.ts";
 import { Fence } from "../fence.ts";
 import { cascade, coverRunbookMessage, explainFailure, fallbackOf, rescueTrace, type Failure } from "../fallback.ts";
+import { nistPulse, pulseSeed, shownTime, ZONED_FORMAT, zonedTime, type Pulse } from "../entropy.ts";
 import { cutMiddle } from "../jobs.ts";
 import { projectHere, type ProjectCommands } from "../project.ts";
 import type { Router } from "../router.ts";
@@ -38,6 +39,10 @@ export interface RunbookOptions {
   model?: string;
   /** kli run --seed: the master seed to run with (64 hex digits), to draw again what a run drew; env.seed keeps it. */
   seed?: string;
+  /** The pulse the given seed came from (kli run --prereg): the trace keeps it with the run's start. */
+  pulse?: Pulse;
+  /** kli run --prereg: the pre-registration the run follows, its file and its SHA-256, for the trace. */
+  prereg?: { file: string; sha256: string };
   signal?: AbortSignal;
   onEvent?: (e: RunbookEvent) => void;
   /** How a runbook that run() reads is checked: its skills, stacks and models (as kli run checks the first one). */
@@ -353,7 +358,9 @@ export class RunbookRunner {
     this.done = [];
     this.dropped = 0;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
-    this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }) }, { runbook: this.name });
+    this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }), ...(this.o.prereg && { prereg: this.o.prereg }) }, { runbook: this.name });
+    // the seed came from a pulse (a pre-registration's): the pulse goes with it, whole, for anyone to check at NIST
+    if (this.o.pulse) this.o.trace.record({ type: "pulse", ...this.o.pulse }, { runbook: this.name });
     const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, seeded: 0, ...this.totals, lines: [] };
     try {
       this.prepared = true;
@@ -1336,6 +1343,27 @@ export class RunbookRunner {
         const list = args[0];
         if (!Array.isArray(list)) return this.fail(`shuffle() takes a list, and this is ${kindOf(list ?? null)}`, e.args[0]?.span ?? at);
         return shuffled(list, this.chance.draw(this.name, at));
+      }
+      case "pulse": {
+        // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
+        const source = text(0, "source");
+        if (source !== "nist") return this.fail(`pulse() takes a source of entropy: "nist" (NIST's beacon), not "${source}"`, e.args[0]!.span);
+        let from: Date | undefined;
+        if (args[1] !== undefined) {
+          from = zonedTime(text(1, "time"));
+          if (!from) return this.fail(`pulse()'s time is ${ZONED_FORMAT}, not "${args[1]}"`, e.args[1]!.span);
+        }
+        const label = "Pulse(nist)";
+        let p: Pulse;
+        try {
+          p = await nistPulse(from, { signal: this.o.signal, onWait: (f) => this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `waits for the pulse of ${shownTime(f)}: NIST gives it about a minute later` }) });
+        } catch (err) {
+          if (this.o.signal?.aborted) throw err;
+          return this.fail(`pulse(): ${(err as Error).message}`, at);
+        }
+        this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
+        this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `pulse ${p.index} of ${shownTime(new Date(p.time))} · checked · ${p.output.slice(0, 16)}…` });
+        return pulseSeed(p);
       }
       case "now": {
         const d = new Date();

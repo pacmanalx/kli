@@ -53,6 +53,20 @@ test("kli run --seed takes a run's seed: hex digits, up to 64, zeros put on the 
   expect(() => parseArgs(["--seed", "1", "hi"])).toThrow("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
 });
 
+test("kli prereg takes a runbook, main's arguments and the time of the pulse; kli run --prereg takes the pre-registration, and not --seed", () => {
+  expect(parseArgs(["prereg", "x.runbook", "n=8", "--pulse", "14:00", "-m", "laptop/o/big"])).toEqual({ command: "prereg", id: "x.runbook", vars: { n: "8" }, model: "laptop/o/big", pulse: "14:00", print: false, json: false });
+  expect(parseArgs(["run", "x.runbook", "--prereg", "x.prereg.json"])).toMatchObject({ command: "run", id: "x.runbook", prereg: "x.prereg.json" });
+  expect(parseArgs(["run", "--dry", "x.runbook", "--prereg=x.prereg.json"])).toMatchObject({ command: "run", dry: true, prereg: "x.prereg.json" });
+  expect(() => parseArgs(["prereg", "x.runbook"])).toThrow("kli prereg needs the time of the pulse the seed will come from: kli prereg x.runbook --pulse 14:00 (NIST's first pulse from then on)");
+  expect(() => parseArgs(["prereg", "--pulse", "14:00"])).toThrow("kli prereg needs a runbook: kli prereg hello.runbook --pulse 14:00");
+  expect(() => parseArgs(["prereg", "x.txt", "--pulse", "14:00"])).toThrow("kli prereg takes a file that ends in .runbook, not x.txt");
+  expect(() => parseArgs(["prereg", "x.runbook", "--pulse", "14:00", "--seed", "1"])).toThrow("--seed does not go with kli prereg: the seed is the pulse's");
+  expect(() => parseArgs(["run", "x.runbook", "--prereg", "p.json", "--seed", "1"])).toThrow("--seed and --prereg: the pre-registration's pulse gives the seed; choose one");
+  expect(() => parseArgs(["run", "x.runbook", "--pulse", "14:00"])).toThrow(/^--pulse goes with kli prereg/);
+  expect(() => parseArgs(["--prereg", "p.json", "hi"])).toThrow("--prereg goes with kli run: kli run x.runbook --prereg x.prereg.json");
+  expect(() => parseArgs(["--pulse", "14:00", "hi"])).toThrow("--pulse goes with kli prereg: kli prereg x.runbook --pulse 14:00");
+});
+
 test("unknown options, --model without a value, and the options that went away", () => {
   expect(() => parseArgs(["--xyz"])).toThrow(ArgsError);
   expect(() => parseArgs(["--model"])).toThrow(ArgsError);

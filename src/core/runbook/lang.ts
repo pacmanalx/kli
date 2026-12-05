@@ -263,6 +263,7 @@ const BUILTIN_DOCS: Record<string, string> = {
   p: "p(x) → num: of a variable a question answered, the probability of its answer, from the logprobs of the first word (yes or no, a from list's option); of a list, the share of the answer that came most",
   entropy: "entropy(x) → num: Shannon's entropy in bits of the distribution behind an answer, or of the answers in a list (0 is certain; between two, 1 is a coin)",
   minentropy: "minentropy(x) → num: the min-entropy in bits, -log2 of the likeliest answer's probability: the worst case, how sure of the answer taken",
+  pulse: 'pulse("nist") → text: a seed from NIST\'s beacon that anyone can check: its latest pulse, or the first from a time on, pulse("nist", "2026-12-06 14:00 -03:00") (waited for); checked (certificate, signature, output) and kept whole in the trace; env.seed = pulse("nist");',
   stack: 'stack("name") → model: a stack of the config, as a model (one answer)',
   run: "run(path, args…): runs another runbook, checked first, with the folder's permission",
   runbooks: "runbooks(pattern) → list<text>: the runbooks that run by name (runbooks/, ~/.kli/runbooks)",

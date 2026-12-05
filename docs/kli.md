@@ -1173,8 +1173,8 @@ text main(int n = 4) {
   o `runbook` do fim, quantas respostas tiveram semente (`seeded`). O `kli sessions <id>` mostra todas.
 - **Sem semente, por enquanto:** as tarefas `!("…")` (cada passo é uma conversa com ferramentas, e repeti-la pede mais
   que a semente) e uma stack num marcador.
-- **Ficaram para a parte 3** (abaixo) o `sample(?("…"), n)`, o `p()` e a `entropy()`; e, para depois, a semente que
-  vem de uma fonte de entropia (`env.seed = entropy("…")`).
+- **Ficaram para a parte 3** (abaixo) o `sample(?("…"), n)`, o `p()` e a `entropy()`; e, para a parte 4, a semente
+  que vem de uma fonte de entropia (`env.seed = pulse("nist")`).
 
 **A quinta fatia, parte 3** (05/12/2026, Kli 0.15.0): a incerteza de uma decisão, pelos `logprobs` ou por amostras.
 
@@ -1228,7 +1228,70 @@ text main(int n = 30) {
   mostra `p 0.52` e `sample 3/30` na linha da decisão.
 - **Fica para depois:**
   - a medição conjunta e o `superpose`/`collapse`, cuja sintaxe ainda está em aberto;
-  - as fontes de entropia (`env.seed = entropy("rf")`): o `entropy()` de um texto escrito fica reservado para elas.
+  - as fontes de entropia, que vieram na parte 4 pelo `pulse()` (abaixo).
+
+**A quinta fatia, parte 4** (05/12/2026, Kli 0.16.0): uma semente que ninguém escolheu, do farol do NIST, e o
+pré-registro.
+
+```c
+text main(int n = 4) {
+    env.seed = pulse("nist", "2026-12-06 14:00 -03:00");   // o pulso das 14:00, o mesmo em qualquer máquina
+    list<text> nomes = ["Ana", "Bia", "Caio", "Davi", "Eva", "Fabi"];
+    text saida = "";
+    for (i = 0; i < n; i++)
+        saida += pick(nomes) + " ";
+    return saida;
+}
+```
+
+- **`pulse("nist")`** dá uma semente do farol de aleatoriedade do NIST (o Randomness Beacon, versão 2.0): um pulso por
+  minuto, com 512 bits aleatórios, assinado com o certificado do NIST e encadeado ao anterior. A semente são os
+  primeiros 64 dígitos hexadecimais da saída do pulso (o `outputValue`), o tamanho de uma semente mestra, e
+  `env.seed = pulse("nist")` faz a rodada sortear com ela. Sem hora, vale o pulso mais recente. Com hora
+  (`pulse("nist", "2026-12-06 14:00 -03:00")`), vale o primeiro pulso daquele minuto em diante. A hora leva a data e o
+  fuso (`-03:00`, `UTC`, `Z`), para ser o mesmo pulso em qualquer máquina, e o `check` recusa uma sem eles.
+- **O NIST não pede configuração:** é um endereço público (`beacon.nist.gov`), e o Kli só lê dele, sem mandar nada de
+  quem usa. A fonte física (o `rfentropy`) e as fontes declaradas na configuração (`"entropy": { … }`) vêm depois,
+  juntas.
+- **O Kli confere cada pulso antes de usar:**
+  - o certificado que o pulso nomeia é o que o NIST serve para aquele id (o SHA-512 dele) e valia na hora do pulso;
+  - a assinatura RSA desse certificado cobre os campos do pulso, na ordem e no formato da versão 2.0;
+  - a saída é o SHA-512 desses campos com a assinatura.
+
+  Um pulso que não confere para o runbook na linha, com o motivo. Sem dependência: a conta é do `node:crypto` do Bun.
+- **Uma hora que ainda não chegou é esperada,** sem limite (o Esc ou o Ctrl+C para). O NIST publica o pulso de um
+  minuto cerca de um minuto depois (medido em 05/12/2026: o das 22:37 UTC saiu entre 22:38:05 e 22:38:16) e, até lá,
+  responde 404. O Kli pergunta de novo a cada 5 s, e a tela diz que está esperando.
+- **Um pulso é público por natureza** (o NIST o mostra a quem pedir): ele torna um sorteio auditável e nunca serve de
+  chave. O token do `/stackbuilder` e o id das sessões continuam no gerador do sistema.
+- **O pré-registro** fecha a última brecha: sem ele, daria para tirar 50 pulsos e ficar com o que deu o resultado
+  bonito. `kli prereg x.runbook [nome=valor…] --pulse 14:00` grava o `x.prereg.json` ao lado do runbook, com:
+  - os arquivos que a rodada lê antes de começar (o runbook, os que ele inclui e as skills), cada um pelo SHA-256;
+  - os argumentos do `main`;
+  - os modelos que o texto deixa para a configuração (`env.model` e `env.decide`);
+  - a hora do pulso, que precisa estar à frente.
+
+  O `--pulse` aceita `14:00` (hoje), `2026-12-06 14:00`, a forma com fuso do runbook e `10min`. Uma hora entre dois
+  minutos vale como a do minuto seguinte, porque os pulsos são de minuto em minuto. O Kli não grava por cima de um
+  pré-registro que já existe: depois do push, ele é o registro.
+- **Commit e push antes da hora:** a data do push no GitHub é a testemunha de que a regra veio antes do pulso. Depois,
+  `kli run x.runbook --prereg x.prereg.json`:
+  - confere que a rodada é a registrada: cada arquivo pelo SHA-256, os argumentos (sem nenhum na linha de comando,
+    valem os do registro) e os modelos. A que não é, ele recusa, dizendo cada diferença;
+  - espera o pulso, confere e roda com a semente dele. O `env.seed` do texto fica de lado, como com o `--seed`;
+  - avisa, e roda mesmo assim, quando o arquivo não está num commit, mudou depois dele, foi commitado depois da hora do
+    pulso ou está num commit que nenhuma branch remota conhecida tem. A rodada é a mesma, só prova menos.
+
+  O `kli run --dry x.runbook --prereg x.prereg.json` confere sem rodar.
+- **Qualquer pessoa refaz a rodada:** o NIST serve o pulso pelo endereço que vai no rastro, e com ele a semente e os
+  sorteios são os mesmos (pelo `--prereg` ou pelo `--seed` com a semente).
+- **Rastro:** o evento `pulse` traz o pulso inteiro como o Kli o conferiu (a fonte, a cadeia, o número, a hora, a
+  saída, o status, o id do certificado e o endereço no NIST). O `runbook` do começo traz o `prereg` (o arquivo e o
+  SHA-256 dele) quando a rodada segue um, e o pulso vem logo depois.
+- **Um `run()` que lê outro runbook na hora não entra no pré-registro,** porque o arquivo só é lido quando a linha roda.
+  Para que ele conte, inclua-o com `#include`.
+- **Fica para depois:** a fonte física e as fontes na configuração; a medição conjunta e o `superpose`/`collapse`; o
+  `--prereg` no `/runbook` da tela cheia (o `pulse()` já funciona lá).
 
 **Fora destas fatias, por enquanto:**
 
@@ -1239,7 +1302,8 @@ text main(int n = 30) {
 - **A versão compacta de uma skill.**
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
-`skills.ts`, `chance.ts` (a semente e os sorteios) e `uncertainty.ts` (o `p()` e a entropia). A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+`skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()` e a entropia) e `prereg.ts` (o
+pré-registro); o farol do NIST está em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1452,9 +1516,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia:** o resto da incerteza (a medição conjunta, o `superpose` e as fontes de entropia; os
-   sorteios, a semente de cada pedido, o `p()` e as amostras estão feitos, Kli 0.13.0 a 0.15.0); o motor
-   combinatório; o replay, o
+7. **Os runbooks, fatia a fatia:** o resto da incerteza (a medição conjunta, o `superpose` e a fonte física de
+   entropia; os sorteios, a semente de cada pedido, o `p()`, as amostras, o pulso do NIST e o pré-registro estão
+   feitos, Kli 0.13.0 a 0.16.0); o motor combinatório; o replay, o
    `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 

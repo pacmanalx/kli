@@ -20,6 +20,8 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Executar: escopos, laços, `env`, as funções do Kli, as tarefas, a stack num marcador, o rastro | `src/core/runbook/run.ts` |
 | A semente mestra e os sorteios (`random`, `pick`, `shuffle`, a ordem do `from`) | `src/core/runbook/chance.ts` (`Chance`, `numbers`, `seedOf`) |
 | A incerteza: a distribuição dos `logprobs`, as parcelas de uma lista, a entropia | `src/core/runbook/uncertainty.ts` (`spreadOf`, `shares`, `entropy`, `minEntropy`); as respostas de cada pergunta em `answersOf` (`ask.ts`) |
+| O farol do NIST: buscar, esperar e conferir um pulso; as horas de um pulso | `src/core/entropy.ts` (`nistPulse`, `pulseSeed`, `zonedTime`, `givenTime`); o farol falso dos testes em `test/fixtures/fake-beacon.ts`, com dois pulsos de verdade |
+| O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
 | `/runbook` na tela cheia (lista, árvore, Esc, Ctrl+B, `/jobs`) | `src/cli/tui.ts` (`runbookCommand`, `runRunbook`) e o desenho em `runbook-view.ts` (`RunbookView`, `runbookRows`) |
@@ -215,6 +217,27 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   pergunta com temperatura (`Chance.used`; depois, o runbook para na linha);
   com o `--seed`, a semente dada fica (`Chance.given`), e o `env.seed` vai para o rastro como deixado de lado. O `check`
   confere uma semente escrita no texto.
+- **`pulse("nist")`** (fatia 5, parte 4; Kli 0.16.0; `entropy.ts`): uma semente do farol do NIST (versão 2.0), os
+  primeiros 64 hex da saída do pulso, para o `env.seed`. Escolhido pelo Alexandre em 05/12/2026, entre o NIST e o
+  drand: a assinatura do NIST (RSA com SHA-512) se confere com o `node:crypto`, sem dependência; a do drand (BLS) não.
+  - **o pulso é conferido antes de usar:** o certificado pelo SHA-512 do DER (é o `certificateId`), válido na hora do
+    pulso; a assinatura sobre os campos na ordem da versão 2.0 (número em 4 bytes big-endian, os índices em 8, texto e
+    hex com o tamanho em 4 bytes antes; `signed`); e a saída, que é o SHA-512 dos campos **com a assinatura crua**
+    (sem o tamanho antes). Conferido contra pulsos de verdade: não mude a ordem nem o formato sem conferir de novo;
+  - **com hora, o primeiro pulso daquele minuto em diante** (`/pulse/time/<ms>`), e a hora do runbook tem data e fuso
+    (`zonedTime`), para ser o mesmo pulso em qualquer máquina. Uma hora à frente é esperada sem limite (o Esc para): o
+    NIST publica o pulso cerca de um minuto depois e responde 404 até lá; o Kli pergunta de novo a cada 5 s. Cada
+    pedido ao farol tem 30 s (não é a resposta de um modelo);
+  - **`KLI_NIST_BEACON`** troca o endereço nos testes (o farol falso); os certificados ficam em memória pelo id;
+  - um pulso é público: nunca chave. Função do runbook chamada `pulse` é recusada, como as outras do Kli.
+- **O pré-registro** (`prereg.ts`): `kli prereg x.runbook [a=b…] --pulse <hora>` grava o `x.prereg.json` ao lado:
+  os arquivos lidos antes de rodar (`runbookFiles`: o runbook, os incluídos e as skills, cada um pelo SHA-256, com o
+  caminho a partir da pasta do registro), os argumentos, os modelos de fora do texto (`env.model`, `env.decide`, como
+  o `--dry` os acha) e a hora do pulso, arredondada para o minuto seguinte e à frente. Não grava por cima de um que
+  existe. O `kli run --prereg` recusa a rodada que difere (`preregDiffers`, cada diferença numa linha), usa os
+  argumentos do registro quando a linha de comando não dá nenhum, espera o pulso e roda com a semente dele
+  (`Chance.given`: o `env.seed` fica de lado). O `witness` só avisa (fora do Git, sem commit, mudado, commitado depois da
+  hora, num commit que nenhuma branch remota tem): quem prova a data é o push. Um `run()` lido na hora não entra.
 - **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
   com `env.mode = "plan"` deixaria a tela em plan.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
@@ -238,7 +261,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`runbook`** no começo (nome, arquivo, argumentos e a semente mestra, 64 hex, **desde a primeira fatia**, para o
   replay valer sempre; `given` quando veio do `--seed`) e no fim (ok, interrompido ou o erro com a linha; a semente de
   que os sorteios e as respostas com semente vieram, e quantos foram, `draws` e `seeded`; o `return` no `content`).
-- **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` a manteve. Os sorteios
+- **`pulse`** por pulso (o do `pulse()`, com a linha; ou o do pré-registro, logo depois do `runbook` do começo, que
+  então traz o `prereg` com o arquivo e o SHA-256): o pulso inteiro como foi conferido (fonte, cadeia, número, hora,
+  saída, status, certificado e o `uri` no NIST), para qualquer um conferir de novo.
+- **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` ou o `--prereg` a manteve. Os sorteios
   em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
   `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve
   sorteio ou resposta com semente (`seedLine`), para o `--seed`.
@@ -273,10 +299,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
-Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 a 3 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
-0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), e o `p()`, a entropia e as amostras (Kli 0.15.0). Faltam
-dela a medição conjunta e o `superpose`/`collapse` (sintaxe em aberto) e as fontes de entropia, que vão usar o
-`entropy("…")` de um texto escrito (hoje recusado).
+Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 a 4 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
+0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), o `p()`, a entropia e as amostras (Kli 0.15.0), e o
+pulso do NIST e o pré-registro (Kli 0.16.0). Faltam dela a medição conjunta e o `superpose`/`collapse` (sintaxe em
+aberto) e a fonte física (`rfentropy`), que vem com as fontes na configuração (`"entropy": { … }`).
 Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
