@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { analyze, complete, configModels, definition, highlights, hover, lastRun, lenses, type LangContext } from "../src/core/runbook/lang.ts";
+import { analyze, complete, configModels, definition, highlights, hover, lastRun, lenses, tokenLabel, type LangContext } from "../src/core/runbook/lang.ts";
 import type { Config } from "../src/core/types.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kli-lang-"));
@@ -181,6 +181,18 @@ test("the colors: a question's and a task's text apart from a plain text, a text
     ["+", "operator"],
     ["2", "number"],
   ]);
+});
+
+test("superpose and collapse are keywords, and orders before its number; a joint measurement's point names its variables; chi2() and round() explain themselves", () => {
+  const source = 'text main() {\n    int orders = 2;\n    bool a;\n    int(1..2) b;\n    (a, b) = ?("x?") orders 2;\n    superpose ("q?") {\n        case "u": a = true;\n        case "v": a = false;\n    } collapse ?("qual?");\n    num r = round(chi2([a]), 2);\n    return "$r";\n}\n';
+  const a = analyze(source, file, ctx);
+  expect(a.problems).toEqual([]);
+  const h = highlights(a).map((x) => [source.slice(x.start, x.end), x.kind]);
+  expect(h.filter(([t]) => ["orders", "superpose", "collapse"].includes(t!))).toEqual([["orders", "variable"], ["orders", "keyword"], ["superpose", "keyword"], ["collapse", "keyword"]]);
+  expect(a.checked!.points.map((p) => tokenLabel(p.token))).toEqual(["(a, b) one of 4", "u | v"]);
+  expect(hover(a, at(source, "chi2"))!.text).toContain("Pearson's χ²");
+  expect(hover(a, at(source, "round"))!.text).toContain("digits after the point");
+  expect(complete(a, at(source, "orders 2")).items.find((i) => i.label === "orders")?.detail).toContain("each option once in each place");
 });
 
 test("the models a config names, for the completion: each provider's default, where to go on from, the model and the triage's", () => {

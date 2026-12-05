@@ -494,6 +494,7 @@ function describeEvent(e: StoredEvent): string {
         ...(e.p !== undefined ? [`p ${e.p}${e.spread ? ` (${Object.entries(e.spread).map(([k, x]) => `${k} ${x}`).join(", ")}; mass ${e.mass})` : ""}`] : []),
         ...(e.unread ? [`no p: ${e.unread}`] : []),
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
+        ...(e.order ? [`order ${e.order[0]}/${e.order[1]}${e.position ? `, its answer in place ${e.position}` : ""}`] : []),
         ...(e.temperature ? [`temperature ${e.temperature}`] : []),
         ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),
@@ -504,6 +505,14 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  task         L${e.line ?? "?"} · ${e.model}${e.fallbackOf ? ` (fallback of ${e.fallbackOf})` : ""} · ${secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
     case "print":
       return `${time}  print        ${short(e.content)}`;
+    case "orders": {
+      const agreed = e.share === 1 ? "every order agreed" : `${Math.round(e.share * e.orders)} of ${e.orders} orders${e.tie ? ", a tie drawn from the seed" : ""} · the place decided some`;
+      return `${time}  orders       L${e.line ?? "?"} · ${e.value === undefined ? "no answer" : short(e.value)}${e.default ? " (the ?? value)" : ""} · ${agreed} · places ${e.positions.map((p) => p ?? "✕").join(", ")}`;
+    }
+    case "world":
+      return `${time}  world        L${e.line ?? "?"} ${short(e.case)} · ${secs(e.ms)} · ${e.ok ? [e.vars?.length ? `changed ${e.vars.join(", ")}` : "changed no variable", e.changed?.length ? `files ${e.changed.join(", ")}${e.patch ? ` (${e.patch})` : ""}` : ""].filter(Boolean).join(" · ") : `failed: ${e.error}`}`;
+    case "collapse":
+      return `${time}  collapse     L${e.line ?? "?"} → ${short(e.chosen)} ${e.by === "alone" ? "(the only world that ended)" : `of ${e.worlds.join(", ")}`}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`;
   }
 }
 

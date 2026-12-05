@@ -253,6 +253,14 @@ rodada vai ser: os arquivos pelo SHA-256, os argumentos, os modelos e a hora do 
 hora, o `kli run x.runbook --prereg x.prereg.json` espera o pulso, recusa a rodada que difere e roda com a semente
 dele: um experimento que qualquer pessoa refaz, com uma semente que ninguém pôde escolher.
 
+**Ordens, medição conjunta e mundos.** O `?("…") from lista orders 4` pergunta em quatro ordens das opções, cada uma
+uma vez em cada lugar, e fica com a resposta que mais ordens deram; o `p()` é essa parcela, e o rastro diz quando o
+lugar decidiu. O `(tipo, urgente) = ?("…");` dá o valor de duas variáveis com uma resposta. O `superpose (pergunta) {
+case "a": … case "b": … } collapse ?("…");` roda cada caso como um mundo, das mesmas variáveis, numa cópia da pasta
+quando ele muda arquivos, e um modelo escolhe o que fica: só os arquivos dele chegam à pasta, pedidos como uma edição.
+O `chi2(respostas, categorias)` é o p-valor do χ² de Pearson contra parcelas iguais; o `examples/dado.runbook` separa
+o dado do Kli do de um modelo.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.

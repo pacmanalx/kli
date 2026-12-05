@@ -4,6 +4,7 @@ import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Includ
 import { SEED_FORMAT, seedOf } from "./chance.ts";
 import { SOURCES, ZONED_FORMAT, zonedTime } from "../entropy.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
+import type { Value } from "./ask.ts";
 import { skillBody, skillSection, type SkillFile } from "./skills.ts";
 
 /**
@@ -19,8 +20,11 @@ export type Token =
   | { kind: "int" | "num"; min?: number; max?: number }
   | { kind: "text" }
   | { kind: "json"; shape: Shape }
-  /** `from list`: one of the list's items, known only as it runs (the options are given then). */
-  | { kind: "choice"; options?: string[] };
+  /**
+   * `from list`: one of the list's items, known only as it runs (the options are given then). A joint measurement,
+   * (a, b) = ?("…"), is one too: its options are the combinations, each giving a value to every variable in `joint`.
+   */
+  | { kind: "choice"; options?: string[]; joint?: string[] };
 
 type CallExpr = Extract<Expr, { kind: "call" }>;
 
@@ -75,6 +79,8 @@ export interface Checked {
   models: { model?: string; decide?: string; vars: Record<string, string> };
   /** The runbooks it includes, by the function their main becomes. */
   uses: Map<string, Checked>;
+  /** The superposes whose worlds may change the folder (a task, write(), bash()…): each world works in a copy of it. */
+  copies: Set<Stmt>;
   /** The functions that come from an included runbook: their name → the include's (its main's function). */
   imported: Map<string, string>;
 }
@@ -128,6 +134,9 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   p: { min: 1, max: 1, returns: "num" },
   entropy: { min: 1, max: 1, returns: "num" },
   minentropy: { min: 1, max: 1, returns: "num" },
+  // Pearson's χ² of a list's answers against equal shares of its categories: the p-value
+  chi2: { min: 1, max: 2, returns: "num" },
+  round: { min: 1, max: 2, returns: "num" },
   // a seed from a source of entropy anyone can check afterwards (entropy.ts): NIST's beacon, its latest pulse or the
   // first one from a time on
   pulse: { min: 1, max: 2, returns: "text" },
@@ -135,6 +144,35 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   run: { min: 1, max: 20, returns: "any" },
   runbooks: { min: 0, max: 1, returns: "list", of: "text" },
 };
+
+/** At most this many combinations come from the variables' types in a joint measurement (more are given with from). */
+export const JOINT_MAX = 50;
+
+/** What changes the folder: a world that calls one of these works in a copy of it. */
+const FOLDER = ["write", "append", "bash", "check", "run"];
+
+/**
+ * The combinations a joint measurement's types give, each with a value for every variable: yes and no for a bool,
+ * each number of an int(a..b). Undefined for a type that has no options of its own (a text: give them with from).
+ */
+export function combinations(types: TypeRef[]): Value[][] | undefined {
+  let out: Value[][] = [[]];
+  for (const t of types) {
+    const options: Value[] | undefined =
+      t.name === "bool" ? [true, false]
+      : t.name === "int" && t.min !== undefined && t.max! - t.min <= JOINT_MAX ? Array.from({ length: t.max! - t.min + 1 }, (_, i) => t.min! + i)
+      : undefined;
+    if (!options) return undefined;
+    out = out.flatMap((c) => options.map((o) => [...c, o]));
+  }
+  return out;
+}
+
+/** A combination as the model reads it, one line: tipo: bug; urgente: yes. */
+export function combinationLabel(names: string[], values: Value[]): string {
+  const shown = (v: Value): string => (typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "string" ? v : JSON.stringify(v));
+  return names.map((n, i) => `${n}: ${shown(values[i] ?? null)}`).join("; ");
+}
 
 /** env's fields and their types. */
 export const ENV: Record<string, SType> = { root: "text", mode: "text", model: "model", decide: "model", fallback: "list", temperature: "num", seed: "text" };
@@ -146,6 +184,8 @@ interface Var {
   type: SType;
   of?: SType;
   ref?: TypeRef;
+  /** Measured together with others ((a, b) = ?("…")): p() reads the share of the orders it was asked in, whatever its type. */
+  joint?: boolean;
 }
 
 class Scope {
@@ -187,12 +227,15 @@ class Checker {
   private readonly skills: Skill[] = [];
   private readonly uses = new Map<string, Checked>();
   private readonly imported = new Map<string, string>();
+  private readonly copies = new Set<Stmt>();
   /** Where a problem of an included runbook goes in the list: at its #include. */
   private readonly order = new Map<RunbookError, number>();
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
   private readonly context: string[] = [];
   private loops = 0;
   private switches = 0;
+  /** Inside a superpose's world: a world ends at its case's end, and does not split again. */
+  private worlds = 0;
   private func?: Func;
 
   constructor(
@@ -259,6 +302,7 @@ class Checker {
       models: this.models,
       uses: this.uses,
       imported: this.imported,
+      copies: this.copies,
     };
   }
 
@@ -493,6 +537,10 @@ class Checker {
         this.switches--;
         return;
       }
+      case "joint":
+        return this.joint(s, scope);
+      case "superpose":
+        return this.superpose(s, scope);
       case "break":
         if (!this.loops && !this.switches) this.err("break goes inside a loop or a switch", s.span);
         return;
@@ -502,6 +550,7 @@ class Checker {
       case "return": {
         const f = this.func;
         if (!f) return this.err("return goes inside a function", s.span);
+        if (this.worlds) this.err("a world ends at the end of its case: return goes after collapse, with what the chosen world left", s.span);
         if (f.returns.name === "void" && s.value) this.err(`${f.name}() is void: it returns no value`, s.span);
         if (f.returns.name !== "void" && !s.value) this.err(`${f.name}() returns ${f.returns.name}: return needs a value`, s.span);
         if (s.value) this.expr(s.value, scope, wantOf(f.returns));
@@ -538,6 +587,8 @@ class Checker {
       this.expr(s.value, scope);
       return;
     }
+    if (this.worlds && t.kind === "member" && t.object.kind === "name" && t.object.name === "env" && ["root", "mode", "seed"].includes(t.field))
+      this.err(`a world runs where the superpose put it, with the run's permission and seed: env.${t.field} goes before superpose`, t.span);
     if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && ["default", "acceptEdits", "plan"].includes(s.value.name))
       return this.err(`env.mode takes a text: env.mode = "${s.value.name}";`, s.value.span);
     // a seed written in the text is checked here; one that comes from a value, when it runs
@@ -651,7 +702,14 @@ class Checker {
       if (e.callee === "sample") return this.sample(e, scope, want);
       if (e.callee === "p" || e.callee === "entropy" || e.callee === "minentropy") return this.spread(e, scope);
       const drawn = e.callee === "pick" || e.callee === "shuffle";
-      const given = e.args.map((a, i) => this.expr(a, scope, e.callee === "grep" && i === 2 ? { type: "int" } : e.callee === "sleep" ? { type: "int" } : e.callee === "run" && i > 0 ? undefined : drawn ? { type: "list" } : { type: "text" }));
+      const wanted = (i: number): Want | undefined =>
+        (e.callee === "grep" && i === 2) || e.callee === "sleep" || (e.callee === "round" && i === 1) ? { type: "int" }
+        : e.callee === "round" ? { type: "num" }
+        : e.callee === "run" && i > 0 ? undefined
+        : drawn || e.callee === "chi2" ? { type: "list" }
+        : { type: "text" };
+      const given = e.args.map((a, i) => this.expr(a, scope, wanted(i)));
+      if (e.callee === "chi2") given.forEach((l, i) => l.type !== "list" && l.type !== "any" && this.err(`chi2() takes ${i ? "the categories" : "the answers"} in a list, and ${this.shown(e.args[i]!)} is ${l.type}`, e.args[i]!.span));
       // pick and shuffle draw from a list: pick gives one of its items, with the items' type; shuffle the list
       if (drawn && given[0]) {
         const l = given[0];
@@ -734,7 +792,7 @@ class Checker {
     }
     const f = e.callee;
     if (a.kind !== "name") this.err(`${f}() takes the variable a question answered, ${f}(limpo), or a list of answers, ${f}(sample(?("…"), 20))`, a.span);
-    else if (t.type !== "bool" && t.type !== "text") this.err(`${f}() of ${a.name}, ${t.type}: only yes or no and a from list's option have their distribution in one answer; sample the question: list<${t.type === "struct" && t.ref?.struct ? t.ref.struct : t.type}> r = sample(?("…"), 20); ${f}(r)`, a.span);
+    else if (t.type !== "bool" && t.type !== "text" && !t.joint) this.err(`${f}() of ${a.name}, ${t.type}: only yes or no and a from list's option have their distribution in one answer; sample the question: list<${t.type === "struct" && t.ref?.struct ? t.ref.struct : t.type}> r = sample(?("…"), 20); ${f}(r)`, a.span);
     else this.spreads = true;
     return { type: "num" };
   }
@@ -781,9 +839,10 @@ class Checker {
     let who = token.kind === "text" || token.kind === "json" ? "env.model" : "env.decide";
     if (e.model) who = this.named("?", e.model, scope, e.span) ?? who;
     this.examples(e, token);
+    this.orders(e, token);
     if (e.orElse) this.expr(e.orElse, scope, want && want.type !== "option" ? want : { type: "text" });
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.context.join(" · ") || "once" });
+    this.points.push({ marker: e, token, who, where: this.where(e) });
     if (token.kind === "json") return want && "ref" in want && want.ref ? typeOf(want.ref) : { type: "list", of: "text" };
     return { type: token.kind === "option" || token.kind === "text" ? "text" : token.kind };
   }
@@ -797,10 +856,130 @@ class Checker {
     if (list.type !== "list" && list.type !== "any") this.err(`from takes a list to choose from: ${this.shown(e.from!)} is ${list.type}`, e.from!.span);
     const token: Token = { kind: "choice" };
     const who = (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
+    this.orders(e, token);
     if (e.orElse) this.expr(e.orElse, scope);
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.context.join(" · ") || "once" });
+    this.points.push({ marker: e, token, who, where: this.where(e) });
     return { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) };
+  }
+
+  /** Where a marker runs, for --dry: "per idioma · if L7 is yes", and how many orders it is asked in. */
+  private where(e: Ask): string {
+    const at = this.context.join(" · ") || "once";
+    return e.orders ? `${at} · in ${e.orders} orders` : at;
+  }
+
+  /**
+   * `orders n`: the options asked in n orders, so a choice made by position shows (the lab's experiment 7); only a
+   * question with options to reorder takes it, and a switch has as many orders as cases at most.
+   */
+  private orders(e: Ask, token: Token): void {
+    if (e.orders === undefined) return;
+    if (e.orders < 2) return this.err("orders asks in 2 or more orders of the options: orders 4", e.span);
+    if (token.kind === "choice") return;
+    if (token.kind === "option") {
+      if (e.orders > token.labels.length) this.err(`orders ${e.orders} of ${token.labels.length} cases: ${token.labels.length} at most, each case once in each place`, e.span);
+      return;
+    }
+    const gives = token.kind === "bool" ? "yes or no" : token.kind === "int" || token.kind === "num" ? "a number" : token.kind === "json" ? "JSON" : "a text";
+    this.err(`orders asks in several orders of the options (a switch's cases, a from list, a joint measurement's combinations), and this question gives ${gives}`, e.span);
+  }
+
+  /**
+   * (a, b) = ?("…"): one answer among the combinations gives each variable its value, so they always agree with each
+   * other (the design's 5.2). The combinations come from the list after from, or from the types: yes and no, an
+   * int(a..b)'s numbers. Each variable is declared before: its type says what it holds.
+   */
+  private joint(s: Extract<Stmt, { kind: "joint" }>, scope: Scope): void {
+    const e = s.value;
+    const names = s.targets.map((t) => t.name);
+    if (s.targets.length < 2) this.err('a joint measurement is of two or more variables: (a, b) = ?("…")', s.span);
+    const seen = new Set<string>();
+    const types: TypeRef[] = [];
+    for (const t of s.targets) {
+      if (seen.has(t.name)) this.err(`${t.name} is measured twice here`, t.span);
+      seen.add(t.name);
+      const v = scope.find(t.name);
+      if (!v) this.err(`${t.name} is not declared: declare each variable first (bool ${t.name};), its type says what it holds`, t.span);
+      else if (!v.ref) this.err(`${t.name} has no type written: declare it with one (bool ${t.name};) before measuring it`, t.span);
+      else if (!["bool", "int", "num", "text"].includes(v.type)) this.err(`${t.name} is ${v.type}: a joint measurement gives each variable one value, a bool, an int, a num or a text`, t.span);
+      else {
+        types.push(v.ref);
+        v.joint = true;
+      }
+    }
+    for (const p of e.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
+    const token: Token = { kind: "choice", joint: names };
+    if (e.from) {
+      const list = this.expr(e.from, scope);
+      if (list.type !== "list" && list.type !== "any") this.err(`from takes the list of combinations, one list of ${names.length} values each: ${this.shown(e.from)} is ${list.type}`, e.from.span);
+    } else if (types.length === s.targets.length) {
+      const all = combinations(types);
+      const loose = s.targets.find((_, i) => !combinations([types[i]!]));
+      if (loose) this.err(`${loose.name} has no options of its own: give the combinations, (${names.join(", ")}) = ?("…") from [[…], …]; a bool or an int(a..b) needs none`, loose.span);
+      else if (!all || all.length > JOINT_MAX) this.err(`(${names.join(", ")}) makes ${all ? all.length : "too many"} combinations, more than ${JOINT_MAX}: give the ones that can be, with from`, s.span);
+      else token.options = all.map((c) => combinationLabel(names, c));
+    }
+    const who = (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
+    this.orders(e, token);
+    if (e.orElse) this.expr(e.orElse, scope, { type: "list" });
+    this.tokens.set(e, token);
+    this.points.push({ marker: e, token, who, where: this.where(e) });
+  }
+
+  /**
+   * superpose (?("…")) { case "a": … } collapse ?("…");: every case runs, as a world of its own, and the question after
+   * collapse chooses one. Its own question is not asked: it tells the one that chooses what was decided. A world
+   * ends at its case's end (break ends it sooner); one that may change the folder works in a copy of it.
+   */
+  private superpose(s: Extract<Stmt, { kind: "superpose" }>, scope: Scope): void {
+    if (this.worlds) this.err("a superpose inside a world: the worlds do not split again", s.span);
+    const q = s.subject;
+    for (const p of q.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
+    if (q.model || q.think || q.from || q.orders || q.orElse || q.examples.length)
+      this.err("superpose's question is not asked: every case runs, and collapse's question chooses; a model, think, from, orders, ex() and ?? go on that one", q.span);
+    const labels = s.cases.map((c) => String(c.labels[0]));
+    const seen = new Set<string>();
+    for (const [i, l] of labels.entries()) {
+      if (seen.has(l.toLowerCase())) this.err(`case ${l} appears twice`, s.cases[i]!.span);
+      seen.add(l.toLowerCase());
+    }
+    if (s.cases.length < 2) this.err('a superpose has two or more worlds: case "a": … case "b": …', s.span);
+    const saved = { loops: this.loops, switches: this.switches };
+    this.worlds++;
+    for (const c of s.cases) {
+      // break ends the world; continue and return do not leave it
+      this.loops = 0;
+      this.switches = 1;
+      this.within(`world ${c.labels[0]}`, () => {
+        const inner = new Scope(scope);
+        c.body.forEach((x) => this.stmt(x, inner));
+      });
+    }
+    this.worlds--;
+    Object.assign(this, saved);
+    if (s.judge.from) this.err("collapse's question chooses one of the worlds: it takes no from", s.judge.from.span);
+    this.within(`collapse of L${s.span.line}`, () => this.expr(s.judge, scope, { type: "option", labels }));
+    if (this.touches(s.cases.map((c) => c.body), new Set())) this.copies.add(s);
+  }
+
+  /** Whether running a part of the tree may change the folder: a task, a function of FOLDER, or a function that has one. */
+  private touches(node: unknown, seen: Set<string>): boolean {
+    if (!node || typeof node !== "object") return false;
+    if (Array.isArray(node)) return node.some((n) => this.touches(n, seen));
+    const n = node as { kind?: string; callee?: string };
+    if (n.kind === "task") return true;
+    if (n.kind === "call" && n.callee) {
+      if (FOLDER.includes(n.callee)) return true;
+      const child = this.uses.get(this.imported.get(n.callee) ?? "");
+      if (child) return child.points.some((p) => p.marker.kind === "task") || FOLDER.some((f) => child.calls.has(f));
+      const f = this.functions.get(n.callee);
+      if (f && !seen.has(n.callee)) {
+        seen.add(n.callee);
+        if (this.touches(f.body, seen)) return true;
+      }
+    }
+    return Object.entries(node).some(([k, v]) => k !== "span" && this.touches(v, seen));
   }
 
   /** A task: the values it cites, who does it; it gives the model's last message, a text. */

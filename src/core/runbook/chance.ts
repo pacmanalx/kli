@@ -99,12 +99,21 @@ export class Chance {
     return () => below(REQUEST_SEEDS, next);
   }
 
+  /**
+   * The draw that breaks a tie between the orders of a question (`orders n`): one of its own, "tie:<runbook>:<line>:
+   * <column>:<k>", so the draws of the question's place (a from list's order) do not move with what the model answered.
+   */
+  tie(runbook: string, at: { line: number; col: number }): () => number {
+    this.draws++;
+    return this.next("tie", runbook, at);
+  }
+
   /** How many times the run used its seed: env.seed may only change it before the first. */
   get used(): number {
     return this.draws + this.asked;
   }
 
-  private next(kind: "draw" | "seed", runbook: string, at: { line: number; col: number }): () => number {
+  private next(kind: "draw" | "seed" | "tie", runbook: string, at: { line: number; col: number }): () => number {
     const place = `${kind}:${runbook}:${at.line}:${at.col}`;
     const k = (this.places.get(place) ?? 0) + 1;
     this.places.set(place, k);

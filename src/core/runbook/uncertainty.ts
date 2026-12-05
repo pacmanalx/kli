@@ -84,3 +84,65 @@ export function minEntropy(probs: number[]): number {
 
 /** A probability as the trace keeps it: six digits are plenty to audit, and the line stays short. */
 export const rounded = (p: number) => Math.round(p * 1e6) / 1e6;
+
+/**
+ * Pearson's χ² of counts against equal shares (the test the design's 5.3 takes from a random generator's own checks):
+ * the statistic, its degrees of freedom (one less than the categories) and its p-value, the chance of counts at least
+ * this uneven if every category were as likely. Near 1, as even as luck makes them; below 0.05, rarely by luck.
+ */
+export function chiSquare(counts: number[]): { stat: number; df: number; p: number } {
+  const n = counts.reduce((a, b) => a + b, 0);
+  const df = counts.length - 1;
+  if (df < 1 || n === 0) return { stat: 0, df: Math.max(0, df), p: 1 };
+  const expected = n / counts.length;
+  const stat = counts.reduce((s, c) => s + (c - expected) ** 2 / expected, 0);
+  return { stat, df, p: gammaQ(df / 2, stat / 2) };
+}
+
+/** ln Γ(z), Lanczos' approximation (g = 7, 9 terms): 15 digits, plenty for a p-value. */
+function lnGamma(z: number): number {
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lnGamma(1 - z);
+  const x = z - 1;
+  let sum = c[0]!;
+  for (let i = 1; i < c.length; i++) sum += c[i]! / (x + i);
+  const t = x + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(sum);
+}
+
+/**
+ * Q(a, x), the regularized upper incomplete gamma: the χ² distribution's tail is Q(df/2, χ²/2). Its series below
+ * a + 1, its continued fraction (Lentz) above, as Numerical Recipes does.
+ */
+function gammaQ(a: number, x: number): number {
+  if (x <= 0) return 1;
+  const EPS = 1e-15;
+  const TINY = 1e-300;
+  const front = Math.exp(-x + a * Math.log(x) - lnGamma(a));
+  if (x < a + 1) {
+    let term = 1 / a;
+    let sum = term;
+    for (let n = 1; n < 1000 && Math.abs(term) > Math.abs(sum) * EPS; n++) {
+      term *= x / (a + n);
+      sum += term;
+    }
+    return Math.min(1, Math.max(0, 1 - sum * front));
+  }
+  let b = x + 1 - a;
+  let c = 1 / TINY;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i < 1000; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = b + an / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    const step = d * c;
+    h *= step;
+    if (Math.abs(step - 1) < EPS) break;
+  }
+  return Math.min(1, Math.max(0, front * h));
+}

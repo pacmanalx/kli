@@ -217,6 +217,7 @@ export function tokenLabel(t: Token | undefined): string {
   if (!t) return "task";
   switch (t.kind) {
     case "choice":
+      if (t.joint) return `(${t.joint.join(", ")}) one of ${t.options ? t.options.length : "the list"}`;
       return t.options ? `one of ${t.options.length}` : "one of the list";
     case "json":
       return shapeLabel(t.shape);
@@ -263,10 +264,19 @@ const BUILTIN_DOCS: Record<string, string> = {
   p: "p(x) → num: of a variable a question answered, the probability of its answer, from the logprobs of the first word (yes or no, a from list's option); of a list, the share of the answer that came most",
   entropy: "entropy(x) → num: Shannon's entropy in bits of the distribution behind an answer, or of the answers in a list (0 is certain; between two, 1 is a coin)",
   minentropy: "minentropy(x) → num: the min-entropy in bits, -log2 of the likeliest answer's probability: the worst case, how sure of the answer taken",
+  chi2: "chi2(list, categories) → num: Pearson's χ² of the answers in a list against equal shares of the categories, its p-value: near 1 as even as luck makes them, below 0.05 rarely by luck; chi2(r, [1, 2, 3, 4, 5, 6]), or chi2(r) with the answers seen (yes and no for a list<bool>)",
+  round: "round(x, digits) → num: x rounded to that many digits after the point (0 if not given)",
   pulse: 'pulse("nist") → text: a seed from NIST\'s beacon that anyone can check: its latest pulse, or the first from a time on, pulse("nist", "2026-12-06 14:00 -03:00") (waited for); checked (certificate, signature, output) and kept whole in the trace; env.seed = pulse("nist");',
   stack: 'stack("name") → model: a stack of the config, as a model (one answer)',
   run: "run(path, args…): runs another runbook, checked first, with the folder's permission",
   runbooks: "runbooks(pattern) → list<text>: the runbooks that run by name (runbooks/, ~/.kli/runbooks)",
+};
+
+/** The words after a question's ), as the completion explains them. */
+const MARKER_WORDS: Record<string, string> = {
+  think: "after a question: reasoning first",
+  from: "after a question: one of a list's items",
+  orders: "after a question: asked in n orders of its options, each option once in each place; the answer most orders gave",
 };
 
 /** What each field of env is. */
@@ -417,7 +427,7 @@ export function complete(a: Analysis, offset: number, ctx: LangContext = {}): { 
   }
   const items: Completion[] = [
     ...[...KEYWORDS].filter((k) => !TYPES.has(k)).map((k) => ({ label: k, kind: "keyword" as const })),
-    ...["think", "from"].map((k) => ({ label: k, kind: "keyword" as const, detail: k === "think" ? "after a question: reasoning first" : "after a question: one of a list's items" })),
+    ...Object.entries(MARKER_WORDS).map(([k, detail]) => ({ label: k, kind: "keyword" as const, detail })),
     ...[...TYPES].map((t) => ({ label: t, kind: "type" as const })),
     ...(a.checked ? [...a.checked.structs.keys()].map((s) => ({ label: s, kind: "type" as const, detail: "struct" })) : []),
     ...Object.keys(BUILTINS).map((f) => ({ label: f, kind: "function" as const, detail: BUILTIN_DOCS[f], insert: `${f}(` })),
@@ -730,6 +740,7 @@ export function highlights(a: Analysis): { start: number; end: number; kind: Hig
           if (TYPES.has(t.text) || t.text === "struct" || structs.has(t.text)) return "type";
           if (KEYWORDS.has(t.text)) return "keyword";
           if ((t.text === "think" || t.text === "from") && before?.text === ")") return "keyword";
+          if (t.text === "orders" && code[i + 1]?.kind === "number") return "keyword";
           if (code[i + 1]?.text === "(") return "function";
           return "variable";
         }

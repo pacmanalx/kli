@@ -116,8 +116,39 @@ test("a problem says where it is and what to write instead", () => {
 });
 
 test("what comes in later slices is said by name, not as a syntax error", () => {
-  expect(problem("text main() { superpose x; }").message).toMatch(/come with uncertainty \(kli#7\)/);
   expect(problem("text main() { thread t; }").message).toMatch(/still an open decision/);
+});
+
+test("slice 5, part 5: orders after a question, (a, b) = ?(\"…\") and superpose, with its worlds and collapse", () => {
+  const source = `text main() {
+    text c = ?("qual?") from cores orders 4 ?? "azul";
+    (tipo, urgente) = ?("que issue é $i?") from combos;
+    switch (?("bom?") orders 2) { case "a": break; case "b": break; }
+    superpose ("$d é detalhe?") {
+        case "detalhe": !("corrija");
+        case "sentido": r += "x";
+    } collapse ?forte("qual ficou certo?") orders 2;
+    return c;
+}`;
+  const p = parseRunbook(source);
+  expect(p.tokens.map((t) => t.text).join("")).toBe(source);
+  const [c, joint, sw, sup] = body(p);
+  expect(c).toMatchObject({ kind: "var", init: { kind: "ask", orders: 4, from: { kind: "name", name: "cores" }, orElse: { kind: "text" } } });
+  expect(joint).toMatchObject({ kind: "joint", targets: [{ name: "tipo" }, { name: "urgente" }], value: { kind: "ask", from: { kind: "name", name: "combos" } }, span: { line: 3 } });
+  expect(sw).toMatchObject({ kind: "switch", subject: { kind: "ask", orders: 2 } });
+  expect(sup).toMatchObject({ kind: "superpose", subject: { kind: "ask", free: true }, cases: [{ labels: ["detalhe"], body: [{ kind: "expr" }] }, { labels: ["sentido"], body: [{ kind: "assign" }] }], judge: { kind: "ask", model: "forte", orders: 2 }, span: { line: 5 } });
+  // what is not one of them is said
+  expect(problem('text main() { x = ?("a") from l orders; }').message).toBe('orders takes how many orders, a whole number: ?("…") from list orders 4');
+  expect(problem('text main() { if ("a" orders 2) {} }').message).toBe('a text alone is asked as it is: with orders, write the marker, ?("…") orders …');
+  expect(problem('text main() { superpose (?("a")) { case "a": break; default: break; } collapse ?("b"); }').message).toBe("superpose runs every case: a default has no place in it");
+  expect(problem('text main() { superpose (?("a")) { case "a": case "b": break; } collapse ?("b"); }').message).toBe("superpose runs each case on its own, as a world: one label each, with its body (a world that does nothing is break;)");
+  expect(problem('text main() { superpose (?("a")) { case 1: break; } collapse ?("b"); }').message).toBe('a world is named by a text: case "detalhe":');
+  expect(problem('text main() { superpose (?("a")) { case "a": break; case "b": break; } }').message).toMatch(/^a superpose ends with collapse/);
+  expect(problem('text main() { superpose (x) { case "a": break; } collapse ?("b"); }').message).toMatch(/^superpose takes the question whose answers all run/);
+  expect(problem('text main() { superpose (?("a")) { case "a": break; } collapse x; }').message).toMatch(/^collapse takes a question/);
+  expect(problem('text main() { collapse ?("b"); }').message).toMatch(/^collapse goes after the \} of a superpose/);
+  expect(problem("text main() { (a, b) = 3; }").message).toBe('(a, b) = takes a question, ?("…"): one answer gives each its value');
+  expect(problem('superpose (?("a")) {}').message).toBe("superpose goes inside a function");
 });
 
 test("slice 2: a struct, #include of a skill (a section, for decisions), a task, think after a question", () => {

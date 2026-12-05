@@ -1,0 +1,72 @@
+// dado.runbook: is a model a fair die? Kli's die against a model's, by Pearson's χ², the entropy and the orders.
+// kli run --dry examples/dado.runbook                where it asks a model, and how many times
+// kli run examples/dado.runbook n=120               each die 120 times (60 by default: 10 of each face expected)
+// kli run examples/dado.runbook --seed <the run's>  Kli's die again, face by face: the seed is in the trace
+
+// How many times each face came: 1:9 2:12 …
+text faces(list<int> r) {
+    text out = "";
+    foreach (f in [1, 2, 3, 4, 5, 6]) {
+        int c = 0;
+        foreach (x in r)
+            if (x == f) c++;
+        if (f > 1) out += " ";
+        out += "$f:$c";
+    }
+    return out;
+}
+
+// A p-value as it is read: below 0.05, rarely by luck
+text pvalue(num p) {
+    if (p < 0.0001) return "< 0.0001";
+    return "${round(p, 4)}";
+}
+
+// What the answers say: χ²'s p against equal shares, and the bits (a fair die is near log2(6) = 2.585, a coin 1)
+text verdict(text who, num p, list r) {
+    text v = "$who · entropia ${round(entropy(r), 3)} bits · min-entropia ${round(minentropy(r), 3)} · χ² p ${pvalue(p)}";
+    if (p < 0.05) return v + " · não é sorte";
+    return v + " · parelho como a sorte";
+}
+
+text main(int n = 60) {
+    // The numbers and the yes or no go to env.decide (the triage's model, or the config's): a local model of 7B or more
+    // env.decide = "laptop/ollama/qwen3:14b";
+
+    // χ² wants 5 or more of each face expected
+    if (n < 30) {
+        print("n=$n é pouco para o χ²: 30 ou mais");
+        return "";
+    }
+
+    // Kli's die: each draw from the run's seed, by its place and how many times the place drew
+    list<int> kli = [];
+    for (i = 0; i < n; i++) {
+        int face = 1 + random() * 6;
+        kli += [face];
+    }
+
+    // The model's die: the same question n times, at temperature 1 (the model's own distribution), each with its seed
+    list<int(1..6)> modelo = sample(?("Jogue um dado de seis faces. Que face saiu?"), n);
+
+    // A coin: a list of yes or no is compared with yes and no, with no categories given
+    list<bool> moeda = sample(?("Jogue uma moeda. Deu cara?"), n);
+
+    // A choice at random among four, in four orders, each color once in each place: the same color in every order
+    // is a choice by what it is (p 1), a different one in each is a choice by the place (p 0.25). The trace says the
+    // place of each answer.
+    text cor = ?("Escolha uma cor ao acaso.") from ["azul", "verde", "vermelho", "amarelo"] orders 4;
+
+    int caras = 0;
+    foreach (c in moeda)
+        if (c) caras++;
+
+    text out = verdict("o dado do Kli    ${faces(kli)}", chi2(kli, [1, 2, 3, 4, 5, 6]), kli) + "\n";
+    out += verdict("o dado do modelo ${faces(modelo)}", chi2(modelo, [1, 2, 3, 4, 5, 6]), modelo) + "\n";
+    out += verdict("a moeda do modelo, $caras caras em $n", chi2(moeda), moeda) + "\n";
+    out += "a cor ao acaso: $cor, em ${round(p(cor) * 4)} das 4 ordens";
+    if (p(cor) == 1) out += " · escolhe pela cor, não ao acaso";
+    else if (p(cor) <= 0.25) out += " · escolhe pelo lugar da opção";
+    else out += " · o lugar decidiu algumas";
+    return out;
+}

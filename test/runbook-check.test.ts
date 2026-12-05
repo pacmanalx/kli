@@ -367,3 +367,114 @@ test("slice 5, part 4: pulse() takes a source Kli knows and, to start from a tim
   // a runbook's own function cannot take the name
   expect(errors(`text pulse() {\n    return "";\n}\ntext main() {\n    return pulse("nist");\n}`)).toEqual(["1: pulse is one of Kli's functions: give yours another name"]);
 });
+
+test("slice 5, part 5: orders on a question with options; (a, b) = ?(\"…\") takes its combinations from the types or from a list", () => {
+  const c = check(`text main() {
+    text cor = ?("qual?") from ["a", "b", "c"] orders 3;
+    switch (?("bom?") orders 2) { case "sim": break; case "não": break; }
+    bool quebra;
+    int(1..3) gravidade;
+    (quebra, gravidade) = ?("o que $cor faz?");
+    text tipo;
+    bool urgente;
+    (tipo, urgente) = ?("que issue?") from [["bug", true], ["docs", false]] ?? ["bug", false];
+    num x = p(gravidade) + chi2([1, 2], [1, 2, 3]) + round(2.555, 2);
+    return cor;
+}`);
+  expect(c.errors).toEqual([]);
+  expect(c.points.map((p) => [p.marker.span.line, p.token?.kind, p.where])).toEqual([
+    [2, "choice", "once · in 3 orders"],
+    [3, "option", "once · in 2 orders"],
+    [6, "choice", "once"],
+    [9, "choice", "once"],
+  ]);
+  // from the types, the combinations are known before it runs: yes and no, each number of the range
+  expect(c.points[2]!.token).toEqual({
+    kind: "choice",
+    joint: ["quebra", "gravidade"],
+    options: ["quebra: yes; gravidade: 1", "quebra: yes; gravidade: 2", "quebra: yes; gravidade: 3", "quebra: no; gravidade: 1", "quebra: no; gravidade: 2", "quebra: no; gravidade: 3"],
+  });
+  expect(c.points[3]!.token).toEqual({ kind: "choice", joint: ["tipo", "urgente"] });
+  expect(c.points.every((p) => p.who === "env.decide")).toBe(true);
+  expect(
+    errors(`text main() {
+    bool b = ?("sim?") orders 2;
+    text t = ?("qual?") from ["a"] orders 1;
+    switch (?("bom?") orders 3) { case "sim": break; case "não": break; }
+    text tipo;
+    list l;
+    int n = 3;
+    (tipo, b) = ?("o quê?");
+    (b, l) = ?("o quê?") from [];
+    (b, novo) = ?("o quê?");
+    (b, b) = ?("o quê?");
+    int(1..40) m;
+    (n, m, b) = ?("o quê?");
+    x = 3;
+    (b, x) = ?("o quê?");
+    num y = chi2(3) + round("a");
+    return "";
+}`),
+  ).toEqual([
+    "2: orders asks in several orders of the options (a switch's cases, a from list, a joint measurement's combinations), and this question gives yes or no",
+    "3: orders asks in 2 or more orders of the options: orders 4",
+    "4: orders 3 of 2 cases: 2 at most, each case once in each place",
+    '8: tipo has no options of its own: give the combinations, (tipo, b) = ?("…") from [[…], …]; a bool or an int(a..b) needs none',
+    "9: l is list: a joint measurement gives each variable one value, a bool, an int, a num or a text",
+    "10: novo is not declared: declare each variable first (bool novo;), its type says what it holds",
+    "11: b is measured twice here",
+    "13: n has no options of its own: give the combinations, (n, m, b) = ?(\"…\") from [[…], …]; a bool or an int(a..b) needs none",
+    "15: x has no type written: declare it with one (bool x;) before measuring it",
+    "16: chi2() takes the answers in a list, and 3 is int",
+  ]);
+  expect(errors('text main() {\n    int(1..10) a;\n    int(1..10) b;\n    (a, b) = ?("o quê?");\n    return "";\n}')).toEqual(["4: (a, b) makes 100 combinations, more than 50: give the ones that can be, with from"]);
+});
+
+test("slice 5, part 5: superpose's worlds are checked each in its own scope; collapse asks one of their cases; a world that may change the folder works in a copy", () => {
+  const c = check(`text main(text d) {
+    text r = "";
+    superpose (?("$d é detalhe ou muda o sentido?")) {
+        case "detalhe": !("corrija $d");
+        case "sentido":
+            r += "muda";
+            break;
+    } collapse ?("qual resultado está certo?");
+    superpose ("vale a pena?") {
+        case "sim": r = "s";
+        case "não": r = "n";
+    } collapse "qual ficou melhor?";
+    return r;
+}`);
+  expect(c.errors).toEqual([]);
+  expect(c.points.map((p) => [p.marker.span.line, p.marker.kind, p.token?.kind, p.where])).toEqual([
+    [4, "task", undefined, "world detalhe"],
+    [8, "ask", "option", "collapse of L3"],
+    [12, "ask", "option", "collapse of L9"],
+  ]);
+  expect(c.points[1]!.token).toEqual({ kind: "option", labels: ["detalhe", "sentido"] });
+  // the first one's worlds may change the folder (a task): they work in copies; the second's only change variables
+  expect([...c.copies].map((s) => s.span.line)).toEqual([3]);
+  expect(
+    errors(`text main() {
+    superpose (?forte("a?") think) {
+        case "a":
+            env.root = "x";
+            return "a";
+        case "A":
+            superpose (?("b")) { case "x": break; case "y": break; } collapse ?("c");
+            continue;
+    } collapse ?("c") from ["a"];
+    superpose (?("a")) { case "só": break; } collapse ?("c");
+    return "";
+}`),
+  ).toEqual([
+    "2: superpose's question is not asked: every case runs, and collapse's question chooses; a model, think, from, orders, ex() and ?? go on that one",
+    "4: a world runs where the superpose put it, with the run's permission and seed: env.root goes before superpose",
+    "5: a world ends at the end of its case: return goes after collapse, with what the chosen world left",
+    "6: case A appears twice",
+    "7: a superpose inside a world: the worlds do not split again",
+    "8: continue goes inside a loop",
+    "9: collapse's question chooses one of the worlds: it takes no from",
+    '10: a superpose has two or more worlds: case "a": … case "b": …',
+  ]);
+});

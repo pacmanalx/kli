@@ -250,6 +250,13 @@ arguments, its models and the pulse's time. Commit and push it before then; `kli
 x.prereg.json` waits for the pulse, refuses a run that differs, and runs with its seed: an experiment anyone can
 redo, whose seed no one could pick.
 
+**Orders, joint answers and worlds.** `?("…") from list orders 4` asks in four orders of the options, each option once
+in each place, and keeps the answer most orders gave; `p()` is that share, and the trace says when the place decided.
+`(kind, urgent) = ?("…");` sets two variables with one answer. `superpose (question) { case "a": … case "b": … }
+collapse ?("…");` runs each case as a world from the same variables, in a copy of the folder when it changes files, and
+a model chooses the one that stays: only its files come to the folder, asked as an edit. `chi2(answers, categories)` is
+Pearson's χ² p-value against equal shares; `examples/dado.runbook` tells Kli's die from a model's.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.

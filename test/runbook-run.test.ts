@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Fence } from "../src/core/fence.ts";
@@ -1058,4 +1058,178 @@ test("slice 5, part 4: a run that follows a pre-registration starts with its fil
   expect(start).toMatchObject({ type: "runbook", phase: "start", seed: pulseSeed(pulse), given: true, prereg });
   expect(first).toMatchObject({ type: "pulse", index: 2051206, output: pulse.output, runbook: "t" });
   expect(second).toMatchObject({ type: "seed", ignored: true });
+});
+
+test("slice 5, part 5: chi2() is Pearson's χ² of a list's answers against equal shares of its categories; round() rounds", async () => {
+  const source = `num main() {
+    list<int> kli = [];
+    for (i = 0; i < 600; i++) {
+        int face = 1 + random() * 6;
+        kli += [face];
+    }
+    list<int(1..6)> modelo = sample(?("Jogue um dado. Que face saiu?"), 12);
+    print("\${round(chi2(kli, [1, 2, 3, 4, 5, 6]), 3)} \${chi2(modelo, [1, 2, 3, 4, 5, 6])} \${chi2([true, true, false, false])} \${round(2.71828, 2)} \${round(2.5)}");
+    return entropy(kli);
+}`;
+  // a model asked for a die says 4, always
+  const { r, events } = await run(source, () => "4", { seed: "1" });
+  expect(r.ok).toBe(true);
+  const [kli, modelo, coin, e, half] = (events.find((x) => x.type === "print") as { text: string }).text.split(" ").map(Number);
+  // Kli's dice are even: far from 0.05; the model's 12 fours are χ² = 60 with 5 degrees, p ≈ 1.2·10⁻¹¹
+  expect(kli).toBeGreaterThan(0.05);
+  expect(modelo).toBeCloseTo(1.2e-11, 12);
+  expect([coin, e, half]).toEqual([1, 2.72, 3]);
+  // six faces, nearly even: nearly log2(6) bits
+  expect(r.value as number).toBeGreaterThan(2.57);
+  expect(r.value as number).toBeLessThanOrEqual(Math.log2(6));
+  const stop = async (expr: string) => (await run(`num main() {\n    return ${expr};\n}`, () => "")).r.error?.message;
+  expect(await stop("chi2([1, 7], [1, 2, 3])")).toBe("chi2(): the answer 7 is not one of the categories (1, 2, 3)");
+  expect(await stop("chi2([4, 4])")).toBe("chi2() compares 2 or more categories, and the answers have only 4: give the ones the answers could be, chi2(r, [1, 2, 3, 4, 5, 6])");
+  expect(await stop("chi2([])")).toBe("chi2() counts a list of answers, and this is an empty list");
+  expect(await stop("round(1.5, -1)")).toBe("round()'s second argument is how many digits after the point, 0 to 15");
+});
+
+test("slice 5, part 5: orders n asks in n orders of the options, a Latin square's rows; the answer most orders gave is kept, and the trace says when the place decided", async () => {
+  const source = `text main() {
+    text cor = ?("Qual cor é a mais bonita?") from ["azul", "verde", "vermelho", "amarelo"] orders 4;
+    text ceu = ?("Qual é a cor do céu?") from ["azul", "verde", "vermelho", "amarelo"] orders 4;
+    switch (?("Bom ou ruim?") orders 2) {
+        case "bom": print("bom"); break;
+        case "ruim": print("ruim"); break;
+    }
+    return "$cor \${p(cor)} $ceu \${p(ceu)}";
+}`;
+  const optionsOf = (last: string) => /<format>one of these, exactly as written, and nothing else:\n([^<]*)<\/format>/.exec(last)?.[1]!.split("\n") ?? /<format>one word, one of: ([^<]*)<\/format>/.exec(last)![1]!.split(", ");
+  // a model that answers the sky right, and otherwise takes the first option it sees
+  const firstSeen: Answerer = (_, last) => (last.includes("céu") ? "azul" : optionsOf(last)[0]!);
+  const { r, calls, trace, events } = await run(source, firstSeen, { seed: "2" });
+  expect(r.ok).toBe(true);
+  const [cor, pCor, ceu, pCeu] = (r.value as string).split(" ");
+  expect(["azul", "verde", "vermelho", "amarelo"]).toContain(cor!);
+  expect([pCor, ceu, pCeu]).toEqual(["0.25", "azul", "1"]);
+  // each order is the first turned by one more place: each option once in each place
+  const seen = calls.slice(0, 4).map((c) => optionsOf(c.request.messages.at(-1)!.content));
+  for (const [j, o] of seen.entries()) expect(o).toEqual([...seen[0]!.slice(j), ...seen[0]!.slice(0, j)]);
+  expect(calls.slice(8).map((c) => optionsOf(c.request.messages.at(-1)!.content))).toEqual([["bom", "ruim"], ["ruim", "bom"]]);
+  // each order a decision of its own, with the place of its answer; then what they gave together
+  const decide = trace.filter((e) => e.type === "decide");
+  expect(decide.slice(0, 4).map((e) => e.type === "decide" && [e.order, e.position])).toEqual([[[1, 4], 1], [[2, 4], 1], [[3, 4], 1], [[4, 4], 1]]);
+  const orders = trace.filter((e) => e.type === "orders");
+  expect(orders[0]).toMatchObject({ line: 2, orders: 4, positions: [1, 1, 1, 1], value: cor, share: 0.25, tie: true });
+  expect(orders[1]).toMatchObject({ line: 3, answers: ["azul", "azul", "azul", "azul"], value: "azul", share: 1 });
+  expect(orders[1]).not.toHaveProperty("tie");
+  expect([...(orders[1] as { positions: number[] }).positions].sort()).toEqual([1, 2, 3, 4]);
+  expect(orders[2]).toMatchObject({ line: 4, answers: ["bom", "ruim"], positions: [1, 1], share: 0.5, tie: true });
+  expect(events.filter((e) => e.type === "orders").map((e) => e.type === "orders" && e.share)).toEqual([0.25, 1, 0.5]);
+  // the tie is drawn from the seed, in a place of its own: the same seed, the same answer
+  expect((await run(source, firstSeen, { seed: "2" })).r.value).toBe(r.value);
+  // more orders than options, as it runs
+  const many = await run('text main() {\n    return ?("qual?") from ["a", "b"] orders 3;\n}', firstSeen);
+  expect(many.r.error?.message).toBe("orders 3 of 2 options: 2 at most, each option once in each place");
+});
+
+test("slice 5, part 5: (a, b) = ?(\"…\") chooses one combination, and each variable gets its value; from a list too, in several orders, with ??", async () => {
+  const source = `text main(text erro = "o login cai") {
+    bool quebra;
+    int(1..3) gravidade;
+    (quebra, gravidade) = ?("O que faz $erro?");
+    text tipo;
+    bool urgente;
+    (tipo, urgente) = ?("Que issue é $erro?") from [["bug", true], ["bug", false], ["docs", false]] orders 3;
+    return "$quebra $gravidade $tipo $urgente \${p(tipo)} \${round(p(urgente), 3)}";
+}`;
+  let issue = 0;
+  const answer: Answerer = (_, last) => (last.includes("quebra:") ? "quebra: yes; gravidade: 3" : ++issue < 3 ? "tipo: bug; urgente: yes" : "**tipo: bug; urgente: no**");
+  const { r, calls, trace } = await run(source, answer);
+  expect(r).toMatchObject({ ok: true, value: "true 3 bug true 1 0.667" });
+  // one question, its combinations from the types, one per line, in an order drawn from the seed
+  const first = calls[0]!.request.messages.at(-1)!.content;
+  const lines = /<format>one of these, exactly as written, and nothing else:\n([^<]*)<\/format>/.exec(first)![1]!.split("\n");
+  expect([...lines].sort()).toEqual(["quebra: no; gravidade: 1", "quebra: no; gravidade: 2", "quebra: no; gravidade: 3", "quebra: yes; gravidade: 1", "quebra: yes; gravidade: 2", "quebra: yes; gravidade: 3"]);
+  expect(calls[0]!.request.maxTokens).toBe(32);
+  const decide = trace.filter((e) => e.type === "decide");
+  expect(decide[0]).toMatchObject({ token: "choice", value: "quebra: yes; gravidade: 3" });
+  expect(trace.find((e) => e.type === "orders")).toMatchObject({ value: "tipo: bug; urgente: yes", share: 0.666667 });
+  // without orders, a joint answer has no distribution in its first word: p() says why
+  const unread = await run(source.replace("return", 'return "${p(quebra)}" +'), answer);
+  expect(unread.r.error?.message).toMatch(/^p\(quebra\): it is a joint measurement: its options all begin alike/);
+  // what is not one of the combinations is asked again, and then ?? gives its combination
+  const vague = await run('text main() {\n    text tipo;\n    bool urgente;\n    (tipo, urgente) = ?("Que issue?") from [["bug", true], ["docs", false]] ?? ["docs", false];\n    return "$tipo $urgente";\n}', () => "não sei");
+  expect(vague.r).toMatchObject({ ok: true, value: "docs false" });
+  const wrong = await run('text main() {\n    text tipo;\n    bool urgente;\n    (tipo, urgente) = ?("Que issue?") from [["bug", "sim"]];\n    return tipo;\n}', () => "");
+  expect(wrong.r.error?.message).toBe("expected yes or no (bool), and this is text");
+});
+
+test("slice 5, part 5: superpose runs every case, each a world from the same variables; collapse's question sees what each did and chooses the one that stays", async () => {
+  const source = `text main() {
+    text r = "nada";
+    int n = 0;
+    superpose (?("O texto $r precisa mudar?")) {
+        case "manter":
+            n = 1;
+            print("mantive");
+        case "trocar":
+            r = "novo";
+            n = 2;
+    } collapse ?("Qual mundo ficou melhor?");
+    return "$r $n";
+}`;
+  const { r, calls, trace, events } = await run(source, () => "trocar");
+  expect(r).toMatchObject({ ok: true, value: "novo 2", inferences: 1 });
+  // the superposed question is not asked: only collapse's, with the decision and each world
+  expect(calls.map((c) => c.request.messages.at(-1)!.content)).toEqual([
+    '<var name="r">nada</var>\n<var name="decision">O texto $r precisa mudar?</var>\n<var name="world manter">Line 7 printed: mantive\n\nThe variables it changed:\nn = 1</var>\n<var name="world trocar">The variables it changed:\nr = "novo"\nn = 2</var>\n<question>Qual mundo ficou melhor?</question>\n<format>one word, one of: manter, trocar</format>',
+  ]);
+  expect(events.map((e) => (e.type === "world" ? `${e.phase} ${e.label}${e.vars ? ` ${e.vars.join(",")}` : ""}` : e.type === "collapse" ? `collapse ${e.chosen}` : e.type))).toEqual(["start manter", "print", "end manter n", "start trocar", "end trocar r,n", "decide", "collapse trocar"]);
+  expect(trace.filter((e) => e.type === "world").map((e) => e.type === "world" && [e.line, e.case, e.ok, e.vars])).toEqual([[5, "manter", true, ["n"]], [8, "trocar", true, ["r", "n"]]]);
+  expect(trace.find((e) => e.type === "collapse")).toMatchObject({ line: 4, worlds: ["manter", "trocar"], chosen: "trocar", by: "judge" });
+  // the other world is chosen: its values stay, and the first one's do not leak into it
+  expect((await run(source, () => "manter")).r.value).toBe("nada 1");
+  // a world that fails is left out; with one left, it is the one, and no one is asked
+  const failed = await run('text main() {\n    text r = "x";\n    superpose ("ok?") {\n        case "a": r = read("falta.txt");\n        case "b": r = "b";\n    } collapse "qual?";\n    return r;\n}', () => "a");
+  expect(failed.r).toMatchObject({ ok: true, value: "b", inferences: 0 });
+  expect(failed.trace.find((e) => e.type === "world")).toMatchObject({ case: "a", ok: false, error: expect.stringMatching(/^line 4: Read\(falta\.txt\)/) });
+  expect(failed.trace.find((e) => e.type === "collapse")).toMatchObject({ chosen: "b", by: "alone" });
+  const none = await run('text main() {\n    superpose ("ok?") {\n        case "a": read("x");\n        case "b": read("y");\n    } collapse "qual?";\n    return "";\n}', () => "a");
+  expect(none.r.error?.message).toMatch(/^every world of the superpose failed: a \(line 3: Read\(x\).*\); b \(line 4: Read\(y\)/);
+});
+
+test("slice 5, part 5: worlds that change the folder work in copies of it; only the chosen one's files come to the folder, asked as an edit, and every copy goes away", async () => {
+  const source = `text main() {
+    superpose (?("Onde anoto?")) {
+        case "a": !("anote em a.txt");
+        case "b": !("anote em b.txt");
+    } collapse ?("Qual ficou certo?");
+    return read("a.txt");
+}`;
+  const worker: Answerer = (_, last, request) =>
+    !request.tools ? "a"
+    : request.messages.at(-1)!.role === "tool" ? "Anotei."
+    : { text: "", toolCalls: [{ id: "c1", name: "Write", input: { file_path: last.includes("a.txt") ? "a.txt" : "b.txt", content: "linha\n" } }] };
+  const { r, calls, trace, folder } = await run(source, worker, { mode: "acceptEdits", files: { "notas.md": "já estava\n" } });
+  expect(r).toMatchObject({ ok: true, value: "linha\n" });
+  expect(existsSync(join(folder, "b.txt"))).toBe(false);
+  expect(readFileSync(join(folder, "notas.md"), "utf8")).toBe("já estava\n");
+  // collapse's question sees what each task said and the diff of what it changed
+  const judged = calls.at(-1)!.request.messages.at(-1)!.content;
+  expect(judged).toContain('<var name="world a">Line 3, the task !("anote em a.txt") ended saying:\nAnotei.\n\nThe files it changed:\na.txt (+1 −0)\ndiff --git a/a.txt b/a.txt');
+  expect(judged).toContain('<var name="world b">Line 4, the task !("anote em b.txt") ended saying:\nAnotei.\n\nThe files it changed:\nb.txt (+1 −0)');
+  const worlds = trace.filter((e) => e.type === "world");
+  expect(worlds.map((e) => e.type === "world" && [e.case, e.changed])).toEqual([["a", ["a.txt"]], ["b", ["b.txt"]]]);
+  expect(trace.find((e) => e.type === "collapse")).toMatchObject({ chosen: "a", applied: ["a.txt"] });
+  expect(trace.find((e) => e.type === "tool" && e.name === "Apply")).toMatchObject({ detail: "Apply(a)", ok: true });
+  // the copies went away; their diffs stay next to the trace
+  const copies = join(dir, "sessions", `${trace[0]!.session}.copies`);
+  expect(readdirSync(copies).filter((f) => !f.endsWith(".patch") && f !== ".owner")).toEqual([]);
+  expect(readdirSync(copies).filter((f) => f.endsWith(".patch"))).toHaveLength(2);
+  // kli run without acceptEdits has no one to ask: the chosen world's files do not come, and the run stops saying so
+  const denied = await run(source, worker, { files: { "notas.md": "já estava\n" } });
+  expect(denied.r.ok).toBe(false);
+  expect(denied.r.error?.message).toMatch(/^collapse chose a, and what it changed did not come to the folder: Not allowed: Apply the world a of line 2: 1 file \(\+1 −0\) needs the person's permission/);
+  expect(existsSync(join(denied.folder, "a.txt"))).toBe(false);
+  // with someone to ask, it is asked with the diff
+  let asked = "";
+  const yes = await run(source, worker, { ask: async () => ((asked = "yes"), "yes") });
+  expect(asked).toBe("yes");
+  expect(yes.r).toMatchObject({ ok: true, value: "linha\n" });
 });

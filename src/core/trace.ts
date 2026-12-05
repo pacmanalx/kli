@@ -142,6 +142,9 @@ export type TraceEvent =
       seeds?: number[];
       /** One of sample()'s answers: which, of how many. */
       sample?: [number, number];
+      /** Asked in several orders (`orders n`): which order this is, of how many, and the place its answer had in it (from 1). */
+      order?: [number, number];
+      position?: number;
       /**
        * The distribution behind the answer, read from the logprobs of its first word (the runbook reads it with p()):
        * the answer's probability, each answer's, and how much of the first word's went to the answers.
@@ -161,6 +164,19 @@ export type TraceEvent =
   | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; fallbackOf?: string; error?: string; content?: string }
   /** A runbook's print(). */
   | { type: "print"; content?: string }
+  /**
+   * A question asked in several orders (`orders n`), after its decide events: each order's answer and the place it
+   * had, the answer kept (the one most orders gave; a tie drawn from the seed) and its share. A share below 1 is a
+   * choice the options' place decided in some orders.
+   */
+  | { type: "orders"; orders: number; answers: (string | null)[]; positions: (number | null)[]; value?: string; share: number; tie?: boolean; default?: boolean }
+  /**
+   * A world of a superpose, when it ended: its case, how long, the variables and the files it changed (the diff saved
+   * in `patch`), or why it failed.
+   */
+  | { type: "world"; case: string; ok: boolean; ms: number; vars?: string[]; changed?: string[]; added?: number; removed?: number; patch?: string; error?: string }
+  /** A superpose collapsed: the worlds that ended, the one chosen (by collapse's question, or the only one), and the files it brought to the folder. */
+  | { type: "collapse"; worlds: string[]; chosen: string; by: "judge" | "alone"; applied?: string[] }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";

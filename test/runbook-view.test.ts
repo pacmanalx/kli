@@ -40,6 +40,19 @@ test("--dry says a runbook takes a pulse from NIST's beacon: it goes to the netw
   expect(dryRun(checked, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main() · tools: pulse (NIST's beacon, on the network)");
 });
 
+test("--dry shows each world's points and collapse's, and says when the worlds work in copies of the folder", () => {
+  const source = 'text main() {\n    text r = "";\n    superpose (?("Como?")) {\n        case "a": r = ?("um título");\n        case "b": !("anote em b.txt");\n    } collapse ?("Qual?");\n    superpose ("Só variáveis?") {\n        case "c": r = "c";\n        case "d": r = "d";\n    } collapse "Qual?";\n    return r;\n}';
+  const out = dryRun(checkRunbook(parseRunbook(source, "w.runbook")), "w.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n");
+  expect(out.slice(1)).toEqual([
+    '  L4   ?("um título")       text   a/b/big    world a',
+    '  L5   !("anote em b.txt")  task   a/b/big    world b',
+    '  L6   ?("Qual?")           a | b  a/b/small  collapse of L3',
+    '  L10  ?("Qual?")           c | d  a/b/small  collapse of L7',
+    "  L3 superpose: each world works in a copy of the folder; only the one collapse chooses comes to it, as an edit (it asks; kli run, with --permission-mode acceptEdits)",
+    "4 points where a model is asked (1 from a text alone, read as ?(\"…\") or !(\"…\"): L10); nothing was asked now",
+  ]);
+});
+
 test("a problem shows the line it is on, with a mark under the place", () => {
   const source = "text main() {\n  x = y + 1;\n  return \"\";\n}";
   const e = checkRunbook(parseRunbook(source)).errors[0]!;

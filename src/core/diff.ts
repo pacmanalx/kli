@@ -66,3 +66,34 @@ export function lineDiff(before: string, after: string, context = 3): DiffLine[]
 export function diffCount(diff: DiffLine[]): { added: number; removed: number } {
   return { added: diff.filter((d) => d.op === "+").length, removed: diff.filter((d) => d.op === "-").length };
 }
+
+/**
+ * A git diff (a copy's, a world's) as a permission shows it: each file's name on a line of its own, then its lines,
+ * numbered as the hunks say. What git says about a file (index, mode, a binary) is left out.
+ */
+export function patchDiff(patch: string): DiffLine[] {
+  const out: DiffLine[] = [];
+  let old = 0;
+  let line = 0;
+  for (const l of patch.split("\n")) {
+    const file = /^diff --git a\/(.*) b\//.exec(l);
+    if (file) {
+      out.push({ op: " ", text: `── ${file[1]}`, line: 0 });
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+    if (hunk) {
+      old = Number(hunk[1]);
+      line = Number(hunk[2]);
+      continue;
+    }
+    if (/^(\+\+\+|---|index |new file|deleted file|old mode|new mode|similarity|rename |Binary )/.test(l)) continue;
+    if (l.startsWith("+")) out.push({ op: "+", text: l.slice(1), line: line++ });
+    else if (l.startsWith("-")) out.push({ op: "-", text: l.slice(1), line: old++ });
+    else if (l.startsWith(" ")) {
+      out.push({ op: " ", text: l.slice(1), line: old++ });
+      line++;
+    }
+  }
+  return out;
+}
