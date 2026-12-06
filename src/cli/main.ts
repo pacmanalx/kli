@@ -39,6 +39,7 @@ import {
   preregFile,
   preregister,
   readPrereg,
+  readTape,
   PreregError,
   pulseSeed,
   qualityLine,
@@ -47,6 +48,7 @@ import {
   witness,
   type Checked,
   type Prereg,
+  type Tape,
   type Pulse,
   type Value,
   type Failure,
@@ -464,7 +466,7 @@ function describeEvent(e: StoredEvent): string {
     case "rescue":
       return `${time}  rescue       ${e.of} · ${e.where} · ${e.to} ${e.mode === "cover" ? "does the work" : "explains"} · ${e.reason}`;
     case "tool":
-      return `${time}  tool         ${e.detail} · ${secs(e.ms)} · ${e.ok ? "" : "✕ "}${e.summary}`;
+      return `${time}  tool         ${e.detail} · ${e.replayed ? "replayed" : secs(e.ms)} · ${e.ok ? "" : "✕ "}${e.summary}`;
     case "shell":
       return `${time}  shell        ! ${e.command} · ${secs(e.ms)} · exit ${e.code ?? "none"}`;
     case "later":
@@ -475,14 +477,16 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  ground       ${e.excerpts.length} excerpts · ${e.tokens} tokens${e.cut ? ` (${e.cut} left out)` : ""} · ${e.sources.map((x) => `${x.name} ${x.error ? `✕ ${x.error}` : `${x.kept}/${x.found}`}`).join(" · ")}`;
     case "runbook":
       return e.phase === "start"
-        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.prereg ? ` (the pulse of ${e.prereg.file})` : e.given ? " (--seed)" : ""}`
-        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws || e.seeded ? ` · ${used(e.draws ?? 0, e.seeded ?? 0)} from seed ${e.seed}` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
+        ? `${time}  runbook      ${e.name}${e.file ? ` · ${e.file}` : ""}${e.args && Object.keys(e.args).length ? ` · ${Object.entries(e.args).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} · seed ${e.seed}${e.prereg ? ` (the pulse of ${e.prereg.file})` : e.given ? " (--seed)" : ""}${e.replays ? ` · replays ${e.replays}` : ""}`
+        : `${time}  runbook      ${e.name} · ${secs(e.ms ?? 0)} · ${e.ok ? "ended" : e.interrupted ? "interrupted" : `stopped: ${e.error}`}${e.draws || e.seeded ? ` · ${used(e.draws ?? 0, e.seeded ?? 0)} from seed ${e.seed}` : ""}${e.replayed !== undefined ? ` · ${e.replayed} step${e.replayed === 1 ? "" : "s"} replayed` : ""}${e.content ? `  ${short(e.content)}` : ""}`;
+    case "replay":
+      return `${time}  replay       L${e.line ?? "?"} · ${e.replayed} step${e.replayed === 1 ? "" : "s"} given back from ${e.of}; from here on it ran: ${e.why}`;
     case "seed":
       return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: the run's seed was given (kli run --seed or --prereg)" : ""}`;
     case "pulse":
       return "uri" in e
-        ? `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}`
-        : `${time}  pulse        ${e.source} · healthy · ${qualityLine(e.quality)} · ${e.output} · ${e.url}`;
+        ? `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}${e.replayed ? " · replayed" : ""}`
+        : `${time}  pulse        ${e.source} · healthy · ${qualityLine(e.quality)} · ${e.output} · ${e.url}${e.replayed ? " · replayed" : ""}`;
     case "decide": {
       const value =
         e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))
@@ -503,10 +507,10 @@ function describeEvent(e: StoredEvent): string {
         ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),
       ];
-      return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${secs(e.ms)} · ${value}${flags.map((f) => ` · ${f}`).join("")}  ${short(e.content)}`;
+      return `${time}  decide       L${e.line ?? "?"} ${e.token} · ${e.model} · ${e.replayed ? "replayed" : secs(e.ms)} · ${value}${flags.map((f) => ` · ${f}`).join("")}  ${short(e.content)}`;
     }
     case "task":
-      return `${time}  task         L${e.line ?? "?"} · ${e.model}${e.fallbackOf ? ` (fallback of ${e.fallbackOf})` : ""} · ${secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
+      return `${time}  task         L${e.line ?? "?"} · ${e.model}${e.fallbackOf ? ` (fallback of ${e.fallbackOf})` : ""} · ${e.replayed ? "replayed" : secs(e.ms)} · ${e.steps} step${e.steps === 1 ? "" : "s"}${e.changed?.length ? ` · changed ${e.changed.join(", ")}` : ""}${e.error ? ` · ${e.error}` : ""}  ${short(e.content)}`;
     case "print":
       return `${time}  print        ${short(e.content)}`;
     case "orders": {
@@ -522,7 +526,7 @@ function describeEvent(e: StoredEvent): string {
     case "analysis":
       return `${time}  analysis     L${e.line ?? "?"} ${e.result}${e.design ? ` over ${e.design.name}` : ""} · ${analysisSummary({ kind: e.kind, runs: e.whole.n, value: e.whole.value, lo: e.whole.lo, hi: e.whole.hi, tests: e.factors.flatMap((f): [string, number][] => (f.test ? [[f.name, f.test.p]] : [])), apart: e.pairs.apart.length, examined: e.pairs.examined }, false)}`;
     case "solve":
-      return `${time}  solve        L${e.line ?? "?"} ${e.solver} · ${e.status ?? `failed: ${e.error}`}${e.objective !== undefined ? ` · objective ${e.objective}` : ""} · seed ${e.seed}${e.limit !== undefined ? ` · limit ${secs(e.limit)}` : ""} · ${secs(e.ms)} · ${e.fence}`;
+      return `${time}  solve        L${e.line ?? "?"} ${e.solver} · ${e.status ?? `failed: ${e.error}`}${e.objective !== undefined ? ` · objective ${e.objective}` : ""} · seed ${e.seed}${e.limit !== undefined ? ` · limit ${secs(e.limit)}` : ""} · ${e.replayed ? "replayed" : secs(e.ms)} · ${e.fence}`;
   }
 }
 
@@ -804,6 +808,17 @@ function untilText(ms: number): string {
 }
 
 async function runRunbook(core: Core, args: Args): Promise<number> {
+  // kli run --replay: the run it follows, from its trace; its file, arguments and -m when the command gives none
+  let tape: Tape | undefined;
+  if (args.replay) {
+    const t = readTape(core.sessionsDir, { ...(args.replay.session && { session: args.replay.session }), ...(args.id && { file: args.id }) });
+    if ("problem" in t) throw new ArgsError(t.problem);
+    const kept = args.id ?? t.file;
+    if (!kept) throw new ArgsError(`the run in ${t.session} does not say its file: kli run <file> --replay ${t.session}`);
+    if (!args.id && !existsSync(kept)) throw new ArgsError(`the run in ${t.session} ran ${kept}, relative to the folder it ran in, and it is not here: run it from there, or give the file (kli run <file> --replay ${t.session})`);
+    tape = t;
+    args = { ...args, id: kept, vars: args.vars && Object.keys(args.vars).length ? args.vars : t.args, ...((args.model ?? t.model) && { model: args.model ?? t.model }) };
+  }
   const file = args.id!;
   const err = useColor(process.stderr);
   if (args.model) core.router.target(args.model);
@@ -855,7 +870,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   process.once("SIGINT", () => controller.abort());
 
   const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${basename(checked.program.file).replace(/\.runbook$/, "")}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}\n`);
+  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${basename(checked.program.file).replace(/\.runbook$/, "")}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}${tape ? dim(` · replaying ${tape.session}: ${tape.steps.length} step${tape.steps.length === 1 ? "" : "s"} in its trace`, err) : ""}\n`);
 
   // the pre-registration's pulse: waited for when it is not out yet, checked, and the seed of the run
   let pulse: Pulse | undefined;
@@ -890,6 +905,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     config: core.config,
     model: args.model,
     ...(pulse ? { seed: pulseSeed(pulse), pulse, prereg: { file: prereg!.file, sha256: prereg!.sha256 } } : args.seed && { seed: args.seed }),
+    ...(tape && { replay: tape }),
     signal: controller.signal,
     // a runbook run() reads is checked as this one was; its skills are looked for from the folder up
     check: runbookChecks(core.config, core.router, process.cwd()),

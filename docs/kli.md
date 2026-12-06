@@ -87,6 +87,7 @@ kli sessions [id]                  # as últimas sessões, ou o rastro de uma
 kli stats [--days N]               # gráficos do rastro: desfechos, latência e tokens por modelo, respostas por dia
 kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; um modelo responde cada ?("…") e faz cada !("…") (ver Runbooks)
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
+kli run x.runbook --replay [sessão] # segue o rastro de uma rodada: devolve o que ela recebeu até o primeiro passo diferente
 kli lsp                            # o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o sobe)
 kli runbookbuilder [arquivo]       # a página para escrever runbooks: o editor, o fluxo, cada pergunta experimentada
 kli golem                          # o mascote e as poses
@@ -108,7 +109,7 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
 ↑/↓ trazem os prompts anteriores.
 
@@ -1177,8 +1178,8 @@ text main(int n = 4) {
 - **Medido em 05/12/2026,** no Ollama local, com o qwen2.5:7b e temperatura 1,2: com a mesma semente, a resposta saiu
   igual em 8 de 8 pares; sem semente, em 0 de 8. O primeiro pedido depois de o modelo carregar chegou a divergir no
   meio, uma vez. Por isso a semente repete as respostas **onde dá**: o mesmo modelo, no mesmo servidor e no mesmo
-  build, sem pedidos em paralelo (a ordem das contas muda o resultado). O replay da fatia 8 lê as respostas do rastro
-  e não pergunta de novo.
+  build, sem pedidos em paralelo (a ordem das contas muda o resultado). O replay (Kli 0.23.0) lê as respostas do
+  rastro e não pergunta de novo.
 - **`kli run x.runbook --seed <hex>`** repete as duas camadas: os sorteios do Kli, sempre, e as respostas sorteadas,
   onde o servidor respeita a semente. O fim do `kli run` diz o que veio da semente (`3 draws and 4 seeded answers from
   seed 9f2c… · --seed repeats them`).
@@ -1676,6 +1677,80 @@ text main(text pedido = "pedido.txt") {
   - o qwen3:14b local, no lugar do Haiku, mandou as restrições sem os campos que o tipo não usa, e na nova tentativa
     pensou por mais de 9 minutos: a extração é a ponta fraca, como o lab já tinha visto em 29/11.
 
+**A sétima fatia, parte 1** (06/12/2026, Kli 0.23.0): o replay. O `--seed` repete os sorteios, mas não as respostas:
+a mesma semente só repete um modelo no mesmo servidor, no mesmo build e sem pedidos em paralelo, e uma tarefa, a API
+da Anthropic e os CLIs não têm semente nenhuma. O replay não pergunta de novo: lê o rastro de uma rodada e devolve o
+que ela recebeu e fez, passo a passo, até o primeiro passo em que esta rodada faz outra coisa. Dali em diante, roda
+de verdade. Serve para retomar uma rodada que parou (o Esc, um modelo que caiu, uma linha com erro) sem pagar de novo
+pelo que ficou feito, para mudar uma linha e ver o efeito só dali em diante, e para trocar o modelo e ver onde a
+rodada se separa.
+
+```
+kli run frutas.runbook --replay              # a última rodada de frutas.runbook nas sessões
+kli run frutas.runbook --replay 20261206-1828 # a de uma sessão: o id ou o começo dele, como no kli sessions
+kli run --replay 20261206-182805-92ee        # sem o arquivo: o que aquela rodada rodou, nesta pasta
+```
+
+Na tela cheia, `/runbook frutas --replay [sessão]`. Uma rodada interrompida depois de três frutas, e o replay dela:
+
+```
+● runbook frutas · replaying 20261206-182805-92ee: 9 steps in its trace
+  L5 ?("A fruta \"$f\" é doce?") → no · qwen2.5:7b · ↺ replayed
+  L6 ?("Escreva uma frase curta, em português, sobre a …") → "A maçã é uma fruta vermelha deliciosa." · qwen2.5:7b · ↺ replayed
+  ● Append(frutas.txt) ⎿ Wrote 1 line to frutas.txt · ↺ replayed
+  …
+  L5 ↺ the replay ends after 9 steps: the trace ends here: the run it replays stopped before · from here on it runs
+  L5 ?("A fruta \"$f\" é doce?") → no · qwen2.5:7b · 0.2s
+```
+
+- **O que muda a pasta não roda de novo no trecho devolvido** (decisão do Alexandre, 06/12/2026): `write`, `append`,
+  `bash()`, `check()`, `solve()` e as tarefas vêm do rastro. O que eles fizeram já está na pasta; o runbook recebe o
+  que receberia (o código e a saída de um comando, a resposta do solver, a última mensagem de uma tarefa). Só o que
+  lê roda de novo (`read`, `glob`, `grep`): se um arquivo lido mudou, a pergunta seguinte muda, e o replay acaba nela.
+  Um `pulse()` volta do rastro (a mesma semente), e um `sleep()` no trecho devolvido não espera.
+- **No primeiro passo diferente, segue de verdade dali** (decisão do Alexandre, 06/12/2026), e a tela marca a linha
+  em que o replay acabou, com o porquê. Um passo é o mesmo quando é do mesmo tipo, no mesmo runbook, e foi chamado com
+  o mesmo:
+
+  | Passo | É o mesmo quando |
+  |---|---|
+  | uma pergunta (o marcador, a linha livre, cada amostra, cada ordem) | o modelo pedido e a mensagem exata, com os valores |
+  | uma tarefa | o modelo pedido e a mensagem |
+  | `write`, `append` | o arquivo e o SHA-256 do que grava |
+  | `bash()`, `check()` | o comando |
+  | `solve()` | o solver e o que entra nele (o problema, a semente, o limite) |
+  | `pulse()` | a fonte e a hora pedida |
+
+  O porquê diz o que mudou: `the question is not the one the run asked: a value in it or its text changed`, `it asks
+  laptop/ollama/qwen3:14b, and the run it replays asked laptop/ollama/qwen2.5:7b`, `the run it replays asked a model
+  (frutas:L6) here, and this one runs a command`.
+- **Uma rodada que parou num passo** (um modelo sem resposta no formato e sem `??`, uma tarefa que falhou, uma função
+  recusada, um solver que falhou) tem esse passo feito de novo, de verdade: `the run it replays stopped here: …`. Uma
+  interrompida pelo Esc acaba onde o rastro acaba: `the trace ends here: the run it replays stopped before`.
+- **A rodada segue a semente da outra:** a semente mestra (e o `given`, se veio do `--seed`) sai do rastro, e os
+  sorteios saem iguais. Cada pergunta devolvida com temperatura acima de 0 avança as sementes do lugar dela, e as
+  perguntas feitas depois do fim do replay levam as sementes que teriam levado. Por isso `--seed`, `--dry` e
+  `--prereg` não vão com o `--replay`. Os argumentos e o `-m` vêm do rastro quando a linha de comando não dá nenhum;
+  um `-m` diferente faz o replay acabar na primeira pergunta que o modelo novo responde.
+- **Os runbooks chamados** (`#include`, `run()`) seguem o mesmo rastro, na ordem. Um `superpose` cujos mundos mudam a
+  pasta acaba o replay ali e roda os mundos de novo: o rastro não guarda as cópias deles.
+- **O que foi devolvido não é inferência:** não conta nos totais, na reserva nem nas medidas por linha (seria a
+  mesma resposta duas vezes). O fim diz `9 steps replayed from 20261206-182805-92ee` (`, to the end`, quando a rodada
+  inteira veio do rastro).
+- **Rastro:** o `runbook` do começo traz `tape: 1`, a forma em que o rastro guarda os passos (uma rodada de antes da
+  0.23.0 não tem, e é recusada: o rastro dela não guardava a última mensagem de uma tarefa nem o que um comando
+  imprimiu), o `model` do `-m` e, num replay, `replays` com a sessão seguida; o do fim, `replayed`. Cada passo leva
+  `replay`, o que um replay devolve: no `decide`, o modelo pedido e o valor lido (com a distribuição, quando houve);
+  no `task`, o modelo e a última mensagem; no `tool` de uma função que muda a pasta, a chave e o código e a saída de
+  um comando; o `pulse` do NIST, a hora pedida (`asked`). O que veio do rastro é marcado `replayed`, e o evento
+  `replay` diz onde acabou (`of`, `replayed`, `why`). Um rastro sem conteúdo (`"sessions": { "content": false }`)
+  não serve: o replay compara cada pergunta com a mensagem que a rodada mandou. Uma sessão em que dois runbooks rodaram
+  ao mesmo tempo (um no segundo plano) também não: os passos dos dois não se separam.
+- **Conferido em 06/12/2026** com o qwen2.5:7b no Ollama local: uma rodada de quatro frutas interrompida pelo Esc
+  depois da terceira; o replay devolveu os 9 passos sem perguntar, sem gravar de novo as três linhas, e respondeu a
+  quarta fruta de verdade (2 inferências). O replay dessa segunda rodada inteira fez 0 inferências, e o arquivo ficou
+  como estava.
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1687,7 +1762,7 @@ text main(text pedido = "pedido.txt") {
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
 `skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²), `prereg.ts` (o
 pré-registro), `design.ts` (os casos de um desenho), `analysis.ts` (a análise dos resultados) e `solve.ts` (o
-contrato do solver e a cerca em que ele roda); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+contrato do solver e a cerca em que ele roda) e `replay.ts` (o rastro que um replay segue); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1912,7 +1987,7 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
-   Depois vêm o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   Da sétima fatia, o replay está feito (Kli 0.23.0); depois vêm o voto e o `parallel foreach`. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

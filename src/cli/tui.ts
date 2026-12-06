@@ -1,5 +1,5 @@
 import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
-import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Value } from "../core/index.ts";
+import { checkRunbook, listRunbooks, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
@@ -1091,7 +1091,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({
         kind: "info",
         text: list.length
-          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · --dry lists where it asks a model · --seed <hex> draws as a run did"].join("\n")
+          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · --dry lists where it asks a model · --seed <hex> draws as a run did · --replay [session] follows its last run (or that session's) up to the first step that differs"].join("\n")
           : "no runbooks yet · put .runbook files in runbooks/ here or in ~/.kli/runbooks/ · /runbook path/to/x.runbook runs any file",
       });
       return schedule();
@@ -1108,6 +1108,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const vars: Record<string, string> = {};
     let dry = false;
     let seed: string | undefined;
+    let replay: { session?: string } | undefined;
     const given = words.slice(1);
     for (let i = 0; i < given.length; i++) {
       const w = given[i]!;
@@ -1118,11 +1119,30 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           entries.push({ kind: "error", text: `--seed takes the seed of a run: ${SEED_FORMAT}` });
           return schedule();
         }
+      } else if (w === "--replay" || w.startsWith("--replay=")) {
+        // the session is optional: a word after --replay is one only when it looks like a session's id
+        const value = w === "--replay" ? (/^\d{8}-\d/.test(given[i + 1] ?? "") ? given[++i] : undefined) : w.slice("--replay=".length);
+        replay = value ? { session: value } : {};
       } else if (/^[\p{L}_][\p{L}\p{N}_]*=/u.test(w)) vars[w.slice(0, w.indexOf("="))] = w.slice(w.indexOf("=") + 1).replace(/^"(.*)"$/, "$1");
       else {
         entries.push({ kind: "error", text: `${w}: the arguments go as name=value (/runbook ${target} quem=Ana)` });
         return schedule();
       }
+    }
+    if (replay && (dry || seed)) {
+      entries.push({ kind: "error", text: `${dry ? "--dry" : "--seed"} does not go with --replay: a replay runs from the seed of the run it follows` });
+      return schedule();
+    }
+    // the run it follows: the file's last run, or its run in that session; its arguments when none are given
+    let tape: Tape | undefined;
+    if (replay) {
+      const t = readTape(core.sessionsDir, { file, ...(replay.session && { session: replay.session }) });
+      if ("problem" in t) {
+        entries.push({ kind: "error", text: t.problem });
+        return schedule();
+      }
+      tape = t;
+      if (!Object.keys(vars).length) Object.assign(vars, t.args);
     }
     const shown = shownPath(file);
     const source = readFileSync(file, "utf8");
@@ -1153,14 +1173,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({ kind: "error", text: runbookProblem(shown, source, e, false) });
       return schedule();
     }
-    void turn(() => runRunbook(checked, values, vars, shown, source, seed));
+    void turn(() => runRunbook(checked, values, vars, shown, source, seed, tape));
   }
 
   /**
    * A runbook on screen: its tree fills in as it runs; Esc stops it, Ctrl+B sends it to the background. Its return
    * goes into the conversation, as its answer, and the model hears it with the next message.
    */
-  async function runRunbook(checked: Checked, values: Map<string, Value>, vars: Record<string, string>, shown: string, source: string, seed?: string): Promise<void> {
+  async function runRunbook(checked: Checked, values: Map<string, Value>, vars: Record<string, string>, shown: string, source: string, seed?: string, tape?: Tape): Promise<void> {
     const args = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(" ");
     const stop = new AbortController();
     const runner = new RunbookRunner(checked, {
@@ -1168,8 +1188,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       trace,
       workspace,
       config: core.config,
-      ...(session.model && { model: session.model }),
+      ...((tape?.model ?? session.model) && { model: tape?.model ?? session.model }),
       ...(seed && { seed }),
+      ...(tape && { replay: tape }),
       signal: stop.signal,
       onEvent: (e) => {
         applyRunbookEvent(view, e);

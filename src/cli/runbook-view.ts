@@ -201,18 +201,21 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       // an option is a word, as the case says it; a choice, as the list has it
       const value = e.value === undefined ? red("✕", color) : (e.token.kind === "option" || e.token.kind === "choice") && typeof e.value === "string" ? e.value : shownValue(e.value);
       // the fallback answered in the place of the model asked: said on the line, not only in the trace (the lab, 03/12)
-      const tail = dim(" · ", color) + answeredBy(e.model, e.fallbackOf, color) + dim(` · ${(e.ms / 1000).toFixed(1)}s${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
+      const tail = dim(" · ", color) + answeredBy(e.model, e.fallbackOf, color) + dim(` · ${e.replayed ? "↺ replayed" : `${(e.ms / 1000).toFixed(1)}s`}${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
       return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "task": {
       const t = escaped(e.text).replace(/\s+/g, " ");
       const task = `!("${cutText(t, 48)}")`;
       if (e.phase === "start") return `  ${at(e.line)} ${task} ${dim(`· ${shortModel(e.model)} · working`, color)}`;
-      const done = dim(`${e.steps} step${e.steps === 1 ? "" : "s"} · `, color) + answeredBy(e.model, e.fallbackOf, color) + dim([`${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`changed ${e.changed.join(", ")}`] : [])].map((x) => ` · ${x}`).join(""), color);
+      const done = dim(`${e.steps} step${e.steps === 1 ? "" : "s"} · `, color) + answeredBy(e.model, e.fallbackOf, color) + dim([e.replayed ? "↺ replayed" : `${((e.ms ?? 0) / 1000).toFixed(1)}s`, ...(e.changed?.length ? [`${e.replayed ? "had changed" : "changed"} ${e.changed.join(", ")}`] : [])].map((x) => ` · ${x}`).join(""), color);
       return `  ${at(e.line)} ${task} → ${e.steps ? done : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "tool":
-      return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}`, color)}`;
+      return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}${e.replayed ? " · ↺ replayed" : ""}`, color)}`;
+    case "replay":
+      // where the replay stopped following the run: what came before was given back, what comes after runs
+      return `  ${at(e.line)} ${yellow(`↺ the replay ends after ${e.replayed} step${e.replayed === 1 ? "" : "s"}: ${e.why}`, color)}${dim(" · from here on it runs", color)}`;
     case "print":
       return `  ${e.text}`;
     case "orders": {
@@ -290,6 +293,7 @@ export function runbookFooter(name: string, r: RunbookResult, session: string, c
   const measures = [
     `${(r.ms / 1000).toFixed(1)}s`,
     `${r.inferences} inference${r.inferences === 1 ? "" : "s"}`,
+    ...(r.replayed ? [`${r.replayed.steps} step${r.replayed.steps === 1 ? "" : "s"} replayed from ${r.replayed.session}${r.replayed.ended ? "" : ", to the end"}`] : []),
     ...(r.inputTokens || r.outputTokens ? [`${r.inputTokens}→${r.outputTokens} tokens`] : []),
     ...(r.costUsd ? [`$${r.costUsd.toFixed(2)}`] : []),
     `session ${session}`,
@@ -350,8 +354,9 @@ export function applyRunbookEvent(view: RunbookView, e: RunbookEvent): void {
     view.loops.set(`${who}:${e.line}`, e);
     return;
   }
-  if (e.type === "decide") view.inferences++;
-  if (e.type === "task" && e.phase === "end") view.inferences += e.steps ?? 0;
+  // what a replay gave back asked no model
+  if (e.type === "decide" && !e.replayed) view.inferences++;
+  if (e.type === "task" && e.phase === "end" && !e.replayed) view.inferences += e.steps ?? 0;
   view.events.push(e);
 }
 
