@@ -15,7 +15,7 @@ import { StackRunner } from "../stack-run.ts";
 import type { RescueMode, TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
-import type { Config, EntropyConfig, StackConfig } from "../types.ts";
+import type { Config, EntropyConfig, SolverConfig, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { below, Chance, newSeed, numbers, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
 import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type DesignInfo, type Token } from "./check.ts";
@@ -24,6 +24,7 @@ import { shapeLabel } from "./shape.ts";
 import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { analyse, report, type Row } from "./analysis.ts";
 import { findSkill, skillFolders } from "./skills.ts";
+import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput } from "./solve.ts";
 import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
@@ -274,6 +275,18 @@ export function entropySource(config: Config, name: string): EntropyConfig {
     names.length
       ? `pulse() takes a source of entropy: "nist" (NIST's beacon) or one of the config's "entropy" (${names.join(", ")}), not "${name}"`
       : `pulse() takes a source of entropy: "nist" (NIST's beacon), or a physical one the config names in "entropy", as "${name}": { "url": "http://…:8787" }`,
+  );
+}
+
+/** A solver the config names in "solvers": solve("horario", problema). The runbook never writes its command. */
+export function solverOf(config: Config, name: string): SolverConfig {
+  const solver = config.solvers?.[name];
+  if (solver) return solver;
+  const names = Object.keys(config.solvers ?? {});
+  throw new RunbookError(
+    names.length
+      ? `solve() takes a solver the config names in "solvers" (${names.join(", ")}), not "${name}"`
+      : `solve() takes a solver the config names in "solvers", as "${name}": { "command": "python3 ~/solvers/${name}.py" }`,
   );
 }
 
@@ -1685,6 +1698,8 @@ export class RunbookRunner {
         return this.bash(text(0, "command"), at);
       case "check":
         return this.check(at);
+      case "solve":
+        return this.solve(args, e);
       case "print": {
         const out = show(args[0] ?? null);
         this.sink(at.line).record({ type: "print", content: out });
@@ -1977,6 +1992,62 @@ export class RunbookRunner {
     return { code: r.code, out: r.output };
   }
 
+  /**
+   * solve(name, problem, limit?): the config's solver by name, without asking, in a fence where it writes only in the
+   * temporary folders (solve.ts), with the problem, a seed of the run's for its ties (the first 31 bits of
+   * "seed:<runbook>:<line>:<column>:<k>:0", as a question's first request) and the limit. Its answer is read by the
+   * contract; the contract's fields the place's struct has and the solver left out (no solution when infeasible) hold
+   * their zero. Plan mode runs it only in a fence, where it cannot write.
+   */
+  private async solve(args: Value[], e: Extract<Expr, { kind: "call" }>): Promise<Value> {
+    const at = e.span;
+    const name = args[0];
+    if (typeof name !== "string") return this.fail(`solve()'s first argument is the name of a solver, and this is ${kindOf(name ?? null)}`, e.args[0]!.span);
+    let solver: SolverConfig;
+    try {
+      solver = solverOf(this.o.config, name);
+    } catch (err) {
+      return this.fail((err as Error).message, e.args[0]!.span);
+    }
+    const limit = args[2];
+    if (limit !== undefined && (typeof limit !== "number" || limit <= 0)) return this.fail("solve()'s third argument is the solver's time limit, as 30s or 5min", e.args[2]!.span);
+    const fence = solverFence();
+    if (this.ws.mode === "plan" && !(fence instanceof Fence)) return this.fail(`solve() would run ${name} without a fence here (${fence.none}), and plan mode only runs what cannot write`, at);
+    const seed = this.chance.seeds(this.name, at)();
+    this.chance.seeded++;
+    const input: SolveInput = { problem: args[1] ?? null, seed, ...(limit !== undefined && { limit: Math.round(limit) }) };
+    const sent = JSON.stringify(input);
+    const r = await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.o.signal);
+    if (this.o.signal?.aborted) throw new Error("interrupted");
+    const read = r.code === 0 ? readSolution(r.out) : { problem: `${name} ${solverFailed(r)}` };
+    const value = "value" in read ? read.value : undefined;
+    const objective = typeof value?.objective === "number" ? value.objective : undefined;
+    this.sink(at.line).record({
+      type: "solve",
+      solver: name,
+      command: solver.command,
+      fence: fence instanceof Fence ? fence.describe("the temporary folders") : `none: ${fence.none}`,
+      seed,
+      ...(limit !== undefined && { limit: input.limit }),
+      code: r.code,
+      ms: r.ms,
+      ...(value && { status: value.status as string }),
+      ...(objective !== undefined && { objective }),
+      ...("problem" in read && { error: read.problem }),
+      input: sent,
+      output: r.out,
+      ...(r.err.trim() && { errors: cutMiddle(r.err.trim(), 4000) }),
+    });
+    const took = `${(r.ms / 1000).toFixed(1)}s`;
+    this.o.onEvent?.({ type: "tool", line: at.line, label: `Solve(${name})`, ok: !!value, summary: value ? `${value.status}${objective !== undefined ? ` · objective ${show(objective)}` : ""} · seed ${seed} · ${took}` : `failed · ${took}` });
+    if (!value) return this.fail(`solve("${name}"): ${"problem" in read ? read.problem : ""}`, at);
+    // the contract's fields that come only with some statuses: the ones the place's struct has, at their zero
+    const place = this.checked.solves.get(e);
+    if (place?.name === "struct")
+      for (const f of this.checked.structs.get(place.struct!)?.fields ?? []) if (SOMETIMES.includes(f.name) && !(f.name in value)) value[f.name] = zero(f.type, this.checked.structs);
+    return value;
+  }
+
   private async bash(command: string, at: Span): Promise<Value> {
     const started = performance.now();
     const r = await this.ws.command(command, this.o.signal);
@@ -2259,6 +2330,11 @@ export function runbookChecks(config: Config, router: Router, dir: string): { re
   const folders = skillFolders(dir);
   return {
     resolve: (ref) => router.target(ref).ref,
-    options: { skill: (name) => findSkill(name, folders), stack: (name) => void markerStack(config, name), entropy: (name) => void entropySource(config, name) },
+    options: {
+      skill: (name) => findSkill(name, folders),
+      stack: (name) => void markerStack(config, name),
+      entropy: (name) => void entropySource(config, name),
+      solver: (name) => void solverOf(config, name),
+    },
   };
 }

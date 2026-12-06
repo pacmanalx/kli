@@ -121,7 +121,16 @@ Por baixo, há quatro protocolos:
   8787) e o nome sai do host (`entropyName`: `local` para esta máquina, a primeira palavra do host, o IP com `-`).
   Grava mesmo sem resposta e mostra a saúde pelo `physicalHealth` (3 s, `ENTROPY_LOOK_MS`).
 
-## 8. Protocolo novo ou mudança num provedor
+## 8. Solvers (`"solvers"`)
+
+- **Não são fontes de inferência:** servem ao `solve("nome", problema)` dos runbooks (skill `kli-runbooks`). A
+  configuração guarda o nome e a linha de comando (`{ "horario": { "command": "python3 ~/solvers/horario.py" } }`);
+  o runbook só usa o nome. Decisão do Alexandre (06/12/2026): declarado aqui, o solver roda sem pedir, numa cerca.
+- **Validação** (`solverProblems`, `config.ts`): o nome segue o `NAME` dos locais; o `command` é um texto não vazio.
+- **Nesta máquina:** o comando roda pelo `bash -c`, sem SSH nem túnel, e a cerca tira a rede. Não há `/solver` nem
+  descoberta no `kli init`: a pessoa escreve o solver e o declara à mão.
+
+## 9. Protocolo novo ou mudança num provedor
 
 - **Sem SDK:** HTTP direto, com `fetch`; o streaming passa pelo `providers/sse.ts`.
 - **Ferramentas:** são traduzidas no núcleo:

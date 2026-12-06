@@ -102,6 +102,10 @@ export interface Checked {
   looped: Map<Stmt, Design | undefined>;
   /** Each analyze(…): text where the place wants a text (the report, in markdown), the numbers as a value elsewhere. */
   analyses: Map<Expr, "text" | "value">;
+  /** The solvers its solve() calls name (the config's "solvers"); "" for one the run computes. */
+  solvers: Set<string>;
+  /** Each solve(…) and the type of its place, when it has one: the contract's fields the solver leaves out hold their zero there. */
+  solves: Map<Expr, TypeRef | undefined>;
 }
 
 /** Another runbook's file and text, read by its path as written and the file that names it. */
@@ -120,6 +124,8 @@ export interface CheckOptions {
   stack?: (name: string) => void;
   /** Throws when the config's "entropy" has no such source; without it, a pulse() of a name other than "nist" is not checked. */
   entropy?: (name: string) => void;
+  /** Throws when the config's "solvers" has no such solver; without it, solve() is not checked. */
+  solver?: (name: string) => void;
   /** Reads an included runbook (default: from the disk, next to the file). */
   runbook?: RunbookLoader;
   /** The files being checked, from the first one: an include of one of them is a cycle. */
@@ -159,6 +165,9 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   chi2: { min: 1, max: 2, returns: "num" },
   // a design's results, one per run, by factor and by pair of levels (analysis.ts): a report or the numbers
   analyze: { min: 2, max: 2, returns: "any" },
+  // a solver of the config's, by name: the problem as JSON on its input, the solution on its output (solve.ts); it
+  // never asks, and runs fenced
+  solve: { min: 2, max: 3, returns: "any" },
   round: { min: 1, max: 2, returns: "num" },
   // a seed from a source of entropy anyone can check afterwards (entropy.ts): NIST's beacon, its latest pulse or the
   // first one from a time on
@@ -299,6 +308,8 @@ class Checker {
   private readonly designLoops: Design[] = [];
   private readonly looped = new Map<Stmt, Design | undefined>();
   private readonly analyses = new Map<Expr, "text" | "value">();
+  private readonly solvers = new Set<string>();
+  private readonly solves = new Map<Expr, TypeRef | undefined>();
   /** Where a problem of an included runbook goes in the list: at its #include. */
   private readonly order = new Map<RunbookError, number>();
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
@@ -380,6 +391,8 @@ class Checker {
       designs: this.designs,
       looped: this.looped,
       analyses: this.analyses,
+      solvers: this.solvers,
+      solves: this.solves,
     };
   }
 
@@ -799,6 +812,7 @@ class Checker {
       if (e.callee === "sample") return this.sample(e, scope, want);
       if (e.callee === "p" || e.callee === "entropy" || e.callee === "minentropy") return this.spread(e, scope);
       if (e.callee === "analyze") return this.analyze(e, scope, want);
+      if (e.callee === "solve") return this.solve(e, scope, want);
       const drawn = e.callee === "pick" || e.callee === "shuffle";
       const wanted = (i: number): Want | undefined =>
         (e.callee === "grep" && i === 2) || e.callee === "sleep" || (e.callee === "round" && i === 1) ? { type: "int" }
@@ -1210,6 +1224,36 @@ class Checker {
     const text = want?.type === "text";
     this.analyses.set(e, text ? "text" : "value");
     return { type: text ? "text" : "any" };
+  }
+
+  /**
+   * solve("horario", problema) or solve("horario", problema, 30s): a solver the config names, a problem that goes as
+   * JSON (not a model or nothing) and a time limit. The value is the solver's answer, read as the place's type.
+   */
+  private solve(e: Extract<Expr, { kind: "call" }>, scope: Scope, want?: Want): Var {
+    const [name, problem, limit] = e.args;
+    if (name) {
+      const v = this.expr(name, scope, { type: "text" });
+      if (v.type !== "text" && v.type !== "any") this.err(`solve() takes the name of a solver of the config's "solvers" first, and ${this.shown(name)} is ${v.type}`, name.span);
+      const written = this.literal(name);
+      this.solvers.add(written ?? "");
+      if (written !== undefined && this.options.solver)
+        try {
+          this.options.solver(written);
+        } catch (err) {
+          this.err((err as Error).message, name.span);
+        }
+    }
+    if (problem) {
+      const v = this.expr(problem, scope);
+      if (v.type === "void" || v.type === "model") this.err(`solve() sends the problem to the solver as JSON, and ${this.shown(problem)} is ${v.type === "void" ? "nothing" : "a model"}`, problem.span);
+    }
+    if (limit) {
+      const v = this.expr(limit, scope, { type: "int" });
+      if (!numeric(v.type)) this.err(`solve()'s third argument is the solver's time limit, as 30s or 5min, and ${this.shown(limit)} is ${v.type}`, limit.span);
+    }
+    this.solves.set(e, want && "ref" in want ? want.ref : undefined);
+    return { type: "any" };
   }
 
   /** main's arguments an expression reads, which main never changes. */

@@ -28,6 +28,7 @@ import {
   mainArguments,
   parseRunbook,
   projectCheck,
+  solverFence,
   runbookChecks,
   RunbookError,
   RunbookRunner,
@@ -520,6 +521,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  design       L${e.line ?? "?"} ${e.name} · ${e.how}(${e.factors.join(", ")}) · ${e.cases} case${e.cases === 1 ? "" : "s"} of ${e.product}${e.repeat > 1 ? ` × ${e.repeat} repeats = ${e.runs} runs` : ""}`;
     case "analysis":
       return `${time}  analysis     L${e.line ?? "?"} ${e.result}${e.design ? ` over ${e.design.name}` : ""} · ${analysisSummary({ kind: e.kind, runs: e.whole.n, value: e.whole.value, lo: e.whole.lo, hi: e.whole.hi, tests: e.factors.flatMap((f): [string, number][] => (f.test ? [[f.name, f.test.p]] : [])), apart: e.pairs.apart.length, examined: e.pairs.examined }, false)}`;
+    case "solve":
+      return `${time}  solve        L${e.line ?? "?"} ${e.solver} · ${e.status ?? `failed: ${e.error}`}${e.objective !== undefined ? ` · objective ${e.objective}` : ""} · seed ${e.seed}${e.limit !== undefined ? ` · limit ${secs(e.limit)}` : ""} · ${secs(e.ms)} · ${e.fence}`;
   }
 }
 
@@ -840,7 +843,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     }
     // check() runs where kli runs: what it finds there, said before anything runs
     const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;
-    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check, prereg ? undefined : args.seed, args.vars));
+    const solve = checked.calls.has("solve") ? { solvers: core.config.solvers ?? {}, fence: solverFence() } : undefined;
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check, prereg ? undefined : args.seed, args.vars, solve));
     if (prereg) console.log(dim(`pre-registered in ${prereg.file}: the seed comes from NIST's first pulse from ${shownTime(new Date(prereg.p.pulse.from))} on`, useColor(process.stdout)));
     return EXIT.ok;
   }

@@ -1,5 +1,5 @@
 import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
-import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, type Checked, type RunbookResult, type Value } from "../core/index.ts";
+import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
@@ -1141,7 +1141,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     if (dry) {
       const model = checked.models.model ?? current() ?? "(no model)";
-      entries.push({ kind: "info", text: dryRun(checked, shown, { model, decide: checked.models.decide ?? core.config.triage?.model ?? model }, false) });
+      const solve = checked.calls.has("solve") ? { solvers: core.config.solvers ?? {}, fence: solverFence() } : undefined;
+      entries.push({ kind: "info", text: dryRun(checked, shown, { model, decide: checked.models.decide ?? core.config.triage?.model ?? model }, false, undefined, undefined, undefined, undefined, solve) });
       return schedule();
     }
     let values: Map<string, Value>;

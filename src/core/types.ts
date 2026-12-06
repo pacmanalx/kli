@@ -273,6 +273,15 @@ export interface FilesSource {
 }
 export type SourceConfig = FilesSource;
 
+/**
+ * A solver a runbook calls by name (`solve("horario", problema)`): the person's own program, a command line run by
+ * bash in a fence (it writes only in the temporary folders, reaches no network and reads no keys), with the problem as
+ * JSON on its input and the solution as JSON on its output.
+ */
+export interface SolverConfig {
+  command: string;
+}
+
 /** A source of entropy: the address of an rfentropy's API (rfent serve), as http://gpubox:8787. */
 export interface EntropyConfig {
   url: string;
@@ -345,6 +354,11 @@ export interface Config {
    * in as "nist": a physical source, the API of an rfentropy the person runs (on this machine or one it reaches).
    */
   entropy?: Record<string, EntropyConfig>;
+  /**
+   * The solvers a runbook may run by name, without asking and in a fence: the person names them here, and a runbook
+   * never writes the command (`solve("horario", problema)`).
+   */
+  solvers?: Record<string, SolverConfig>;
   /** System instructions for every conversation. */
   instructions?: string;
   temperature?: number;
