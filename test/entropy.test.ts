@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { EntropyError, givenTime, nistPulse, pulseSeed, shownTime, zonedTime } from "../src/core/entropy.ts";
+import { EntropyError, givenTime, nistPulse, physicalHealth, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, zonedTime } from "../src/core/entropy.ts";
 import { AT_2200, fakeBeacon, PULSES } from "./fixtures/fake-beacon.ts";
+import { fakeRfentropy, SEED } from "./fixtures/fake-rfentropy.ts";
 
 const beacon = fakeBeacon();
 afterAll(() => beacon.stop());
@@ -103,3 +104,59 @@ test("a runbook's time has a date and a zone, so it is the same pulse anywhere; 
   expect("why" in givenTime("amanhã", now)).toBe(true);
   expect(shownTime(new Date("2026-12-06T17:00:00Z"))).toMatch(/^2026-12-06 \d\d:00( \(17:00 UTC\)| UTC)$/);
 });
+
+test("a physical source gives a seed only when healthy: its checks first, then 32 bytes in hex, then its tests, all for the trace", async () => {
+  const rf = fakeRfentropy();
+  try {
+    const p = await physicalPulse("lab", rf.url + "/");
+    expect(p).toMatchObject({ source: "lab", url: rf.url, output: SEED });
+    expect(physicalSeed(p)).toBe(SEED);
+    expect(Date.parse(p.time)).toBeGreaterThan(Date.now() - 60_000);
+    expect(p.health.map((c) => c.name)).toEqual(["service", "device", "produce", "entropy", "continuity"]);
+    // the plain numbers among the tests (mean, std) are not tests
+    expect(Object.keys(p.quality!)).toEqual(["shannon", "min_entropy", "chi2", "monobit_p", "runs_p", "corr_lag1", "bias", "compress"]);
+    expect(p.quality!.corr_lag1).toEqual({ value: -0.00708, verdict: "WEAK" });
+    expect(qualityLine(p.quality)).toBe("7 pass, 1 weak");
+    expect(rf.asked).toEqual(["/api/health", "/api/seed?bytes=32&format=hex", "/api/quality?bytes=65536"]);
+  } finally {
+    rf.stop();
+  }
+});
+
+test("a physical source that fails one of its own checks, answers a seed that is not 32 bytes, or does not answer gives no seed, and says why", async () => {
+  const sick = fakeRfentropy({ sick: true });
+  const short = fakeRfentropy({ seed: "abcd" });
+  const noTests = fakeRfentropy({ noQuality: true });
+  try {
+    await expect(physicalPulse("lab", sick.url)).rejects.toThrow(`the source lab (${sick.url}) is not healthy, so it gives no seed: entropy: H=6.120 bias=0.5800`);
+    expect(sick.asked).toEqual(["/api/health"]);
+    await expect(physicalPulse("lab", short.url)).rejects.toThrow(`the source lab (${short.url}) answered something that is not 32 bytes in hex from an rfentropy's /api/seed`);
+    // without its tests, the seed still stands: they are for the trace
+    const p = await physicalPulse("lab", noTests.url);
+    expect(p.output).toBe(SEED);
+    expect(p.quality).toBeUndefined();
+    expect(qualityLine(p.quality)).toBe("no tests");
+    await expect(physicalPulse("lab", "http://127.0.0.1:9")).rejects.toThrow(/^the source lab \(http:\/\/127\.0\.0\.1:9\) did not answer \(http:\/\/127\.0\.0\.1:9\/api\/health\)/);
+    await expect(physicalPulse("lab", sick.url)).rejects.toBeInstanceOf(EntropyError);
+  } finally {
+    sick.stop();
+    short.stop();
+    noTests.stop();
+  }
+});
+
+test("a physical source's health, as /entropy shows it: a sick one says so without throwing; one that is not an rfentropy, or does not answer in time, throws", async () => {
+  const sick = fakeRfentropy({ sick: true });
+  const slow = Bun.serve({ port: 0, fetch: () => new Promise<Response>((r) => setTimeout(() => r(Response.json({ ok: true, checks: [] })), 2000)) });
+  try {
+    const h = await physicalHealth("lab", sick.url);
+    expect(h.ok).toBe(false);
+    expect(h.checks.filter((c) => !c.ok)).toEqual([{ name: "entropy", ok: false, detail: "H=6.120 bias=0.5800" }]);
+    await expect(physicalHealth("lab", `${sick.url}/nothing`)).rejects.toThrow(/answered 404/);
+    await expect(physicalHealth("lab", `http://127.0.0.1:${slow.port}`, { ms: 200 })).rejects.toThrow(/did not answer .*: nothing in 0\.2 s/);
+  } finally {
+    sick.stop();
+    slow.stop(true);
+  }
+});
+

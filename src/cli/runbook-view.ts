@@ -72,13 +72,13 @@ export function dryRun(
   cuts: (model: string) => boolean = () => false,
   check?: { command?: string; why?: string; fence: { none: string } | object },
 ): string {
-  const { main, points, calls, program, skills } = checked;
+  const { main, points, calls, pulses, program, skills } = checked;
   const args = main?.params.map((p) => (p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
   // check() never asks: it runs the project's own check, said here as it will run
   const checks = (c: NonNullable<typeof check>) => (c.command ? `check (runs ${c.command}${"none" in c.fence ? `, without a fence: ${c.fence.none}` : ""})` : "check (finds none here)");
   const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse"]
     .filter((f) => calls.has(f))
-    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? "pulse (NIST's beacon, on the network)" : BUILTINS[f]!.asks ? `${f} (asks)` : f));
+    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? `pulse (${sources(pulses)}, on the network)` : BUILTINS[f]!.asks ? `${f} (asks)` : f));
   const tasks = points.some((p) => p.marker.kind === "task");
   const head = [
     file,
@@ -303,4 +303,15 @@ export function runbookRows(view: RunbookView, cols: number, now: number, color:
   const fit = (l: string) => clip(l, cols);
   const kept = room !== undefined && !r ? body.slice(Math.max(0, body.length - Math.max(1, room - 1 - loops.length))) : body;
   return [head, ...loops, ...kept].map(fit);
+}
+
+/** Where a runbook's pulse() calls take a seed from, for --dry: "NIST's beacon", "the physical source lab". */
+function sources(pulses: Set<string>): string {
+  const named = [...pulses].filter(Boolean).sort((a, b) => (a === "nist" ? -1 : b === "nist" ? 1 : a.localeCompare(b)));
+  const physical = named.filter((n) => n !== "nist");
+  return [
+    ...(named.includes("nist") ? ["NIST's beacon"] : []),
+    ...(physical.length ? [`the physical source${physical.length > 1 ? "s" : ""} ${physical.join(", ")}`] : []),
+    ...(pulses.has("") ? ["a source the run names"] : []),
+  ].join("; ");
 }

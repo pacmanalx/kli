@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.17.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.18.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.17.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.18.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1805,7 +1805,7 @@ Hello, Ana
         <div class="feature-icon">🎲</div>
         <h3>Sorte e incerteza</h3>
         <p>
-          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu. <code>orders</code> separa o lugar de uma opção do que ela é, <code>superpose</code> roda os ramos de uma decisão e um juiz escolhe o que fica, e <code>chi2()</code> diz se um modelo é um dado justo.
+          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu, e <code>pulse("lab")</code>, uma de uma fonte física sua, que o <code>/entropy</code> aponta. <code>orders</code> separa o lugar de uma opção do que ela é, <code>superpose</code> roda os ramos de uma decisão e um juiz escolhe o que fica, e <code>chi2()</code> diz se um modelo é um dado justo.
         </p>
       </div>
     </div>
@@ -2159,14 +2159,10 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       </li>
       <li>
         <h4>Runbooks: o motor, o editor e o runbookbuilder <span class="status done">pronto</span></h4>
-        <p>As quatro primeiras fatias (o núcleo com o <code>kli run</code> e o <code>--dry</code>; as tarefas, as skills e o JSON; a composição com <code>#include</code> e <code>run()</code>; a linha livre), o <code>check()</code>, o <code>kli lsp</code> com a extensão do VS Code, o runbookbuilder, os sorteios com semente (<code>random()</code>, <code>pick()</code>, <code>shuffle()</code>, <code>--seed</code>), a semente de cada pedido a um modelo, a certeza de cada resposta (<code>p()</code>, <code>entropy()</code> e <code>sample()</code>) a semente auditável, do farol do NIST, com a rodada pré-registrada (<code>pulse()</code>, <code>kli prereg</code>), e as várias ordens das opções, a medição conjunta, os mundos de uma decisão e o χ² (<code>orders</code>, <code>(a, b) = ?(…)</code>, <code>superpose</code>/<code>collapse</code>, <code>chi2()</code>).</p>
+        <p>As quatro primeiras fatias (o núcleo com o <code>kli run</code> e o <code>--dry</code>; as tarefas, as skills e o JSON; a composição com <code>#include</code> e <code>run()</code>; a linha livre), o <code>check()</code>, o <code>kli lsp</code> com a extensão do VS Code, o runbookbuilder, os sorteios com semente (<code>random()</code>, <code>pick()</code>, <code>shuffle()</code>, <code>--seed</code>), a semente de cada pedido a um modelo, a certeza de cada resposta (<code>p()</code>, <code>entropy()</code> e <code>sample()</code>) a semente auditável, do farol do NIST, com a rodada pré-registrada (<code>pulse()</code>, <code>kli prereg</code>), as várias ordens das opções, a medição conjunta, os mundos de uma decisão e o χ² (<code>orders</code>, <code>(a, b) = ?(…)</code>, <code>superpose</code>/<code>collapse</code>, <code>chi2()</code>), e a fonte física de entropia, declarada na configuração (<code>pulse("lab")</code>).</p>
       </li>
       <li>
-        <h4>Runbooks: a fonte física de entropia <span class="status next">próxima</span></h4>
-        <p>Uma fonte física ao lado do farol do NIST, e as fontes de entropia declaradas na configuração, para um runbook que se reproduz e se audita.</p>
-      </li>
-      <li>
-        <h4>Runbooks: o motor combinatório <span class="status designed">desenhada</span></h4>
+        <h4>Runbooks: o motor combinatório <span class="status next">próxima</span></h4>
         <p>Desenhos de experimento, a análise e um solver: o modelo transforma o pedido em restrições, e o solver acha a resposta.</p>
       </li>
       <li>

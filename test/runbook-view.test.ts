@@ -38,6 +38,9 @@ test("--dry says the command check() runs where kli runs, and why it stops when 
 test("--dry says a runbook takes a pulse from NIST's beacon: it goes to the network", () => {
   const checked = checkRunbook(parseRunbook(`text main() {\n    env.seed = pulse("nist");\n    return "";\n}`, "s.runbook"));
   expect(dryRun(checked, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main() · tools: pulse (NIST's beacon, on the network)");
+  // a physical source of the config's, and one the run names from a value
+  const both = checkRunbook(parseRunbook(`text main(text s) {\n    env.seed = pulse("lab");\n    return pulse("nist") + pulse(s);\n}`, "s.runbook"));
+  expect(dryRun(both, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main(s) · tools: pulse (NIST's beacon; the physical source lab; a source the run names, on the network)");
 });
 
 test("--dry shows each world's points and collapse's, and says when the worlds work in copies of the folder", () => {

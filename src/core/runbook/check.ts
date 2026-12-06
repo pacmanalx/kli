@@ -73,6 +73,8 @@ export interface Checked {
   skills: Skill[];
   /** The Kli functions it calls (read, write, bash…). */
   calls: Set<string>;
+  /** The sources of entropy its pulse() calls name ("nist", the config's physical ones); "" for one the run computes. */
+  pulses: Set<string>;
   /** It reads the distribution behind an answer (p(), entropy() or minentropy() of a variable): its questions ask for logprobs. */
   spreads: boolean;
   /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
@@ -99,6 +101,8 @@ export interface CheckOptions {
   skill?: (name: string) => SkillFile | undefined;
   /** Throws when the config has no such stack, or one that a marker cannot take; without it, stack() is not checked. */
   stack?: (name: string) => void;
+  /** Throws when the config's "entropy" has no such source; without it, a pulse() of a name other than "nist" is not checked. */
+  entropy?: (name: string) => void;
   /** Reads an included runbook (default: from the disk, next to the file). */
   runbook?: RunbookLoader;
   /** The files being checked, from the first one: an include of one of them is a cycle. */
@@ -220,6 +224,7 @@ class Checker {
   private readonly points: Point[] = [];
   private readonly tokens = new Map<Ask, Token>();
   private readonly calls = new Set<string>();
+  private readonly pulses = new Set<string>();
   private spreads = false;
   private readonly models: Checked["models"] = { vars: {} };
   private readonly functions = new Map<string, Func>();
@@ -298,6 +303,7 @@ class Checker {
       structs: this.structs,
       skills: this.skills,
       calls: this.calls,
+      pulses: this.pulses,
       spreads: this.spreads,
       models: this.models,
       uses: this.uses,
@@ -765,15 +771,23 @@ class Checker {
   }
 
   /**
-   * pulse("nist"), pulse("nist", "2026-12-06 14:00 -03:00"): a source Kli knows, and a time with its zone, so that a
-   * runbook run anywhere takes the same pulse.
+   * pulse("nist"), pulse("nist", "2026-12-06 14:00 -03:00"), pulse("lab"): a source Kli knows (NIST's beacon, or a
+   * physical one of the config's "entropy"), and for NIST a time with its zone, so that a runbook run anywhere takes
+   * the same pulse. A physical source gives its bytes now: it has no pulses of other times.
    */
   private pulse(e: Extract<Expr, { kind: "call" }>): void {
     const [source, time] = e.args;
     const name = source && this.literal(source);
-    if (name !== undefined && !(SOURCES as readonly string[]).includes(name)) this.err(`pulse() takes a source of entropy: ${SOURCES.map((x) => `"${x}"`).join(", ")} (NIST's beacon), not "${name}"`, source!.span);
+    this.pulses.add(name ?? "");
+    if (name !== undefined && !(SOURCES as readonly string[]).includes(name) && this.options.entropy)
+      try {
+        this.options.entropy(name);
+      } catch (err) {
+        this.err((err as Error).message, source!.span);
+      }
     const at = time && this.literal(time);
-    if (at !== undefined && !zonedTime(at)) this.err(`pulse()'s time is ${ZONED_FORMAT}, not "${at}"`, time!.span);
+    if (time && name !== undefined && name !== "nist") this.err(`pulse("${name}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, time.span);
+    else if (at !== undefined && !zonedTime(at)) this.err(`pulse()'s time is ${ZONED_FORMAT}, not "${at}"`, time!.span);
   }
 
   /**

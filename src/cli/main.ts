@@ -40,6 +40,7 @@ import {
   readPrereg,
   PreregError,
   pulseSeed,
+  qualityLine,
   sha256,
   shownTime,
   witness,
@@ -478,7 +479,9 @@ function describeEvent(e: StoredEvent): string {
     case "seed":
       return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: the run's seed was given (kli run --seed or --prereg)" : ""}`;
     case "pulse":
-      return `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}`;
+      return "uri" in e
+        ? `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}`
+        : `${time}  pulse        ${e.source} · healthy · ${qualityLine(e.quality)} · ${e.output} · ${e.url}`;
     case "decide": {
       const value =
         e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))
@@ -619,6 +622,8 @@ async function init(): Promise<number> {
   }
   for (const api of STARTER_APIS)
     lines.push(found.keys.includes(api.env) ? `  ${green("✓", color)} ${api.env}` : dim(`  · ${api.env}: not set`, color));
+  // a physical source of entropy is not something to talk to: said only when it is here
+  if (found.entropy) lines.push(`  ${green("✓", color)} rfentropy on :8787 · a physical source of entropy: pulse("${HERE}")`);
   console.log(bold("On this machine", color));
   console.log(lines.join("\n"));
   const config = starterConfig(found);

@@ -86,8 +86,21 @@ export function validateConfig(raw: unknown, source = "config"): Config {
       problems.push(`triage model "${c.triage.model}": ${(e as Error).message}`);
     }
   problems.push(...sourceProblems(c.sources));
+  problems.push(...entropyProblems(c.entropy));
   if (problems.length) throw new ConfigError(`${source}:\n  - ${problems.join("\n  - ")}`);
   return c;
+}
+
+/** The sources of entropy: a name each, never "nist" (NIST's beacon, built in), and the address of an rfentropy's API. */
+function entropyProblems(entropy: Config["entropy"]): string[] {
+  if (entropy === undefined) return [];
+  if (typeof entropy !== "object" || entropy === null || Array.isArray(entropy)) return ['"entropy" is an object: name → { "url": "http://…:8787" }'];
+  return Object.entries(entropy).flatMap(([name, e]) => {
+    if (!NAME.test(name)) return [`entropy "${name}": use letters, digits, dot, dash or underscore`];
+    if (name === "nist") return ['entropy "nist" is NIST\'s beacon, built in: give the source another name'];
+    if (!e || typeof e !== "object" || typeof e.url !== "string" || !/^https?:\/\/[^\s/]+/.test(e.url)) return [`entropy "${name}": "url" is the address of its rfentropy's API, as "http://gpubox:8787"`];
+    return [];
+  });
 }
 
 /** Points the model and the fallback at a renamed location or provider, and drops the ones that went away. */
@@ -171,6 +184,49 @@ export function removeProvider(config: Config, location: string, name: string): 
   delete (next.locations[location] as typeof l).providers[name];
   const changed = follow(next, `${location}/${name}`);
   return { config: validateConfig(next), changed };
+}
+
+/**
+ * An rfentropy's address as a person types it, made whole: "http://gpubox:8787" stays; without the scheme, http goes
+ * in front ("gpubox:8787"), and a bare host gets rfent serve's port ("gpubox" → "http://gpubox:8787").
+ */
+export function entropyUrl(text: string): string {
+  const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim());
+  const typed = text.trim().replace(/\/+$/, "");
+  const whole = schemed ? typed : `http://${typed}`;
+  let url: URL;
+  try {
+    url = new URL(whole);
+  } catch {
+    throw new ConfigError(`"${text}" is not an address: give the rfentropy's API as http://gpubox:8787`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ConfigError(`"${text}" is not an http address: give the rfentropy's API as http://gpubox:8787`);
+  // the port as typed (":80" is http's own, which the URL drops), not as the URL keeps it
+  const typedPort = /^[^/]*:\d+(\/|$)/.test(typed.replace(/^\[[^\]]*\]/, "x"));
+  if (!schemed && !typedPort) url.port = "8787";
+  return url.href.replace(/\/+$/, "");
+}
+
+/** The name a source of entropy takes from its address: "local" for this machine, else its host's first word ("gpubox"). */
+export function entropyName(url: string): string {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host === "::1" || host === "0.0.0.0" || /^127\./.test(host)) return "local";
+  return /^\d+(\.\d+){3}$/.test(host) || host.includes(":") ? host.replace(/[.:]/g, "-") : host.split(".")[0]!;
+}
+
+/** A copy of the config whose source of entropy `name` points at `url`, an rfentropy's API; no url = taken out. */
+export function setEntropy(config: Config, name: string, url?: string): Config {
+  const next = structuredClone(config);
+  if (url) next.entropy = { ...next.entropy, [name]: { url } };
+  else {
+    if (!next.entropy?.[name]) {
+      const names = Object.keys(next.entropy ?? {});
+      throw new ConfigError(`there is no source of entropy "${name}"${names.length ? ` (there is ${names.join(", ")})` : ""}`);
+    }
+    delete next.entropy[name];
+    if (!Object.keys(next.entropy).length) delete next.entropy;
+  }
+  return validateConfig(next);
 }
 
 /** A copy of the config whose triage model is `ref` (written in full); none = the stacks take every message. */

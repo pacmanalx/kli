@@ -5,7 +5,7 @@ import { claimCopies, Copy, removeLeftovers, repoOf, runIn, Snapshots, type Chan
 import { patchDiff } from "../diff.ts";
 import { Fence } from "../fence.ts";
 import { cascade, coverRunbookMessage, explainFailure, fallbackOf, rescueTrace, type Failure } from "../fallback.ts";
-import { nistPulse, pulseSeed, shownTime, ZONED_FORMAT, zonedTime, type Pulse } from "../entropy.ts";
+import { nistPulse, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, ZONED_FORMAT, zonedTime, type PhysicalPulse, type Pulse } from "../entropy.ts";
 import { cutMiddle } from "../jobs.ts";
 import { projectHere, type ProjectCommands } from "../project.ts";
 import type { Router } from "../router.ts";
@@ -15,7 +15,7 @@ import { StackRunner } from "../stack-run.ts";
 import type { RescueMode, TaggedTrace } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
-import type { Config, StackConfig } from "../types.ts";
+import type { Config, EntropyConfig, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
 import { below, Chance, newSeed, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
 import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
@@ -259,6 +259,18 @@ const MODES = new Set(Object.keys(LOOSENESS));
 const MAX_DEPTH = 500;
 /** The tools that change files: what a task changed, for the trace. */
 const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/** A physical source of entropy the config names in "entropy": pulse("lab"). "nist" is NIST's beacon, built in. */
+export function entropySource(config: Config, name: string): EntropyConfig {
+  const source = config.entropy?.[name];
+  if (source) return source;
+  const names = Object.keys(config.entropy ?? {});
+  throw new RunbookError(
+    names.length
+      ? `pulse() takes a source of entropy: "nist" (NIST's beacon) or one of the config's "entropy" (${names.join(", ")}), not "${name}"`
+      : `pulse() takes a source of entropy: "nist" (NIST's beacon), or a physical one the config names in "entropy", as "${name}": { "url": "http://…:8787" }`,
+  );
+}
 
 /**
  * A stack a marker can take: one the config has, with one answer (a join, a judge or a single last node). A stack
@@ -1680,9 +1692,29 @@ export class RunbookRunner {
         return Math.round(x * k) / k;
       }
       case "pulse": {
-        // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
         const source = text(0, "source");
-        if (source !== "nist") return this.fail(`pulse() takes a source of entropy: "nist" (NIST's beacon), not "${source}"`, e.args[0]!.span);
+        if (source !== "nist") {
+          // a physical source of the config's: its bytes now, with its health and its tests in the trace
+          let url: string;
+          try {
+            url = entropySource(this.o.config, source).url;
+          } catch (err) {
+            return this.fail((err as Error).message, e.args[0]!.span);
+          }
+          if (args[1] !== undefined) return this.fail(`pulse("${source}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, e.args[1]!.span);
+          const label = `Pulse(${source})`;
+          let p: PhysicalPulse;
+          try {
+            p = await physicalPulse(source, url, { signal: this.o.signal });
+          } catch (err) {
+            if (this.o.signal?.aborted) throw err;
+            return this.fail(`pulse(): ${(err as Error).message}`, at);
+          }
+          this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
+          this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `healthy · ${qualityLine(p.quality)} · ${p.output.slice(0, 16)}…` });
+          return physicalSeed(p);
+        }
+        // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
         let from: Date | undefined;
         if (args[1] !== undefined) {
           from = zonedTime(text(1, "time"));
@@ -1913,6 +1945,6 @@ export function runbookChecks(config: Config, router: Router, dir: string): { re
   const folders = skillFolders(dir);
   return {
     resolve: (ref) => router.target(ref).ref,
-    options: { skill: (name) => findSkill(name, folders), stack: (name) => void markerStack(config, name) },
+    options: { skill: (name) => findSkill(name, folders), stack: (name) => void markerStack(config, name), entropy: (name) => void entropySource(config, name) },
   };
 }

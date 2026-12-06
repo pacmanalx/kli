@@ -22,6 +22,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | A incerteza: a distribuição dos `logprobs`, as parcelas de uma lista, a entropia, o χ² | `src/core/runbook/uncertainty.ts` (`spreadOf`, `shares`, `entropy`, `minEntropy`, `chiSquare`); as respostas de cada pergunta em `answersOf` (`ask.ts`) |
 | As ordens, a medição conjunta e os mundos do `superpose` | `run.ts` (`inOrders`, `joint`, `superpose`, `applyWorld`, `worldReport`); as combinações e o que muda a pasta no `check.ts` (`combinations`, `JOINT_MAX`, `touches`, `Checked.copies`); as cópias são as das stacks (`src/core/copies.ts`) |
 | O farol do NIST: buscar, esperar e conferir um pulso; as horas de um pulso | `src/core/entropy.ts` (`nistPulse`, `pulseSeed`, `zonedTime`, `givenTime`); o farol falso dos testes em `test/fixtures/fake-beacon.ts`, com dois pulsos de verdade |
+| A fonte física: a saúde, a semente e os testes de um rfentropy; o nome na configuração | `src/core/entropy.ts` (`physicalPulse`, `physicalSeed`, `qualityLine`); `entropySource` no `run.ts` (o `"entropy"` da configuração), `CheckOptions.entropy` e `Checked.pulses` no `check.ts`; o rfentropy falso em `test/fixtures/fake-rfentropy.ts`, com as formas do de verdade |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -260,6 +261,23 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     pedido ao farol tem 30 s (não é a resposta de um modelo);
   - **`KLI_NIST_BEACON`** troca o endereço nos testes (o farol falso); os certificados ficam em memória pelo id;
   - um pulso é público: nunca chave. Função do runbook chamada `pulse` é recusada, como as outras do Kli.
+- **`pulse("lab")`, a fonte física** (fatia 5, parte 6; Kli 0.18.0; `entropy.ts`): 32 bytes da API de um rfentropy
+  (`rfent serve`) que o `"entropy"` da configuração nomeia (`{ "lab": { "url": "http://gpubox:8787" } }`). O Kli só
+  aponta para a API: o rfentropy é da pessoa, nesta máquina ou numa que ela alcança (decisão do Alexandre, 05/12/2026).
+  Os papéis: o NIST é a fonte auditável (pública, conferida, a do pré-registro); a física, a privada (ninguém confere
+  de onde os bytes vieram, e o rastro guarda a palavra da fonte). Na ordem:
+  - **`/api/health` primeiro:** com `ok` falso ou uma verificação falhando, não há semente, e o runbook para na linha
+    com o nome e o detalhe de cada uma que falhou;
+  - **`/api/seed?bytes=32&format=hex`:** exatamente 64 hex, senão é recusado (a semente mestra tem 32 bytes);
+  - **`/api/quality?bytes=65536`:** os testes (cada um com `value` e `verdict`; os números soltos, como `mean`, ficam
+    de fora), só para o rastro. Se falhar, a semente vale sem eles.
+
+  Cada pedido tem 30 s (`REQUEST_MS`). **Sem hora:** `pulse("lab", "…")` é recusado no `check` com o nome escrito e
+  na execução com o nome de uma variável. O nome `nist` é do farol, e a configuração o recusa. O `check` confere o nome
+  pelo `CheckOptions.entropy` (o `runbookChecks` liga ao `entropySource`); sem ele (um editor sem configuração), não. O
+  `--dry` diz as fontes (`Checked.pulses`; `""` é um nome que vem de uma variável). O `kli init` olha
+  `http://127.0.0.1:8787/api/health` por 1,5 s e grava `"entropy": { "local": … }` (`ENTROPY_URL`, `Found.entropy`);
+  na tela cheia, o `/entropy` aponta, lista com a saúde e tira (skill `kli-fontes`).
 - **O pré-registro** (`prereg.ts`): `kli prereg x.runbook [a=b…] --pulse <hora>` grava o `x.prereg.json` ao lado:
   os arquivos lidos antes de rodar (`runbookFiles`: o runbook, os incluídos e as skills, cada um pelo SHA-256, com o
   caminho a partir da pasta do registro), os argumentos, os modelos de fora do texto (`env.model`, `env.decide`, como
@@ -293,7 +311,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   que os sorteios e as respostas com semente vieram, e quantos foram, `draws` e `seeded`; o `return` no `content`).
 - **`pulse`** por pulso (o do `pulse()`, com a linha; ou o do pré-registro, logo depois do `runbook` do começo, que
   então traz o `prereg` com o arquivo e o SHA-256): o pulso inteiro como foi conferido (fonte, cadeia, número, hora,
-  saída, status, certificado e o `uri` no NIST), para qualquer um conferir de novo.
+  saída, status, certificado e o `uri` no NIST), para qualquer um conferir de novo. O de uma fonte física tem `url` no
+  lugar do `uri` (é assim que os dois se distinguem): o nome, a hora, os 32 bytes (`output`), a `health` (cada
+  verificação, com `ok` e `detail`) e a `quality` (os testes), quando veio.
 - **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` ou o `--prereg` a manteve. Os sorteios
   em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
   `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve
@@ -333,11 +353,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a
 stack como `model`; Kli 0.5.0), a terceira (`#include` de runbooks, `run()`, `from lista`, `/runbook` na tela e as
 medidas por linha; Kli 0.6.0) e a quarta (a linha livre, entre aspas, e o que um erro de digitação faz de um marcador;
-Kli 0.8.0). Da quinta (incerteza e sorte), as partes 1 a 4 estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
+Kli 0.8.0). Da quinta (incerteza e sorte), as seis partes estão feitas: os sorteios, o `env.seed` e o `--seed` (Kli
 0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), o `p()`, a entropia e as amostras (Kli 0.15.0), e o
 pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição conjunta, o `superpose`/`collapse` e o
-`chi2()` (Kli 0.17.0). Falta dela a fonte física (`rfentropy`), que vem com as fontes na configuração
-(`"entropy": { … }`).
+`chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
+0.18.0). Com ela, a quinta fatia está completa.
 Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 

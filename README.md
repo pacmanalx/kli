@@ -250,6 +250,11 @@ arguments, its models and the pulse's time. Commit and push it before then; `kli
 x.prereg.json` waits for the pulse, refuses a run that differs, and runs with its seed: an experiment anyone can
 redo, whose seed no one could pick.
 
+**A physical source.** For a draw that is only yours, `env.seed = pulse("lab");` takes 32 bytes from an rfentropy you
+run (on this machine or one you reach), named in the config's `"entropy"` with its API's address: `/entropy
+http://gpubox:8787` points at it, and `kli init` finds one on this machine. Kli asks its health first and takes no seed
+from a source failing one of its own checks; the trace keeps those checks and the source's tests.
+
 **Orders, joint answers and worlds.** `?("…") from list orders 4` asks in four orders of the options, each option once
 in each place, and keeps the answer most orders gave; `p()` is that share, and the trace says when the place decided.
 `(kind, urgent) = ?("…");` sets two variables with one answer. `superpose (question) { case "a": … case "b": … }
@@ -318,6 +323,7 @@ servers by itself, here or over SSH.
 | `/stack [name]` | a stack answers instead of the model (`/stack off`) |
 | `/triage [name]` | the small model that reads each message before a stack with a purpose |
 | `/fallback [name]` | what answers when the model, a stack or a runbook fails (`/fallback effort on` does the work, `off` explains it; `/fallback off`) |
+| `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
 | `/jobs` | the commands and runbooks running in the background (`/jobs stop b1`, `/jobs stop all`) |

@@ -1,6 +1,6 @@
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setFallback, setModel, setStack, setTriage } from "./config.ts";
+import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage } from "./config.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
 import { createProvider, describeProvider, type ProviderFactory, type ProviderInfo } from "./providers/index.ts";
@@ -141,6 +141,11 @@ export class Core {
     return next.triage?.model;
   }
 
+  /** Points the source of entropy `name` at `url`, an rfentropy's API, in the config file; no url = taken out. */
+  setEntropy(name: string, url?: string): void {
+    this.apply(setEntropy(this.config, name, url));
+  }
+
   /** The config's fallback: its models and whether it covers (does the work that failed) or explains; undefined = none. */
   get fallback(): Fallback | undefined {
     return fallbackOf(this.config);
@@ -257,7 +262,7 @@ function resolveProvider(config: Config, location: string, provider?: string): T
   return { ref: `${location}/${name}`, location, provider: name, model: "", label: `${location}/${name}` };
 }
 
-export { findConfig, KLI_DIR, loadConfig, putLocation, putProvider, putSource, putStack, removeLocation, removeProvider, removeSource, removeStack, saveConfig, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, putLocation, putProvider, putSource, putStack, removeLocation, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
 export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";
 export { HERE, lookAround, starterConfig, STARTER_APIS, type Found } from "./starter.ts";
 export type { Excerpt } from "./sources/index.ts";
@@ -279,7 +284,7 @@ export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
 export { newSeed, SEED_FORMAT, seedOf } from "./runbook/chance.ts";
-export { EntropyError, givenTime, nistPulse, pulseSeed, shownTime, type Pulse } from "./entropy.ts";
+export { EntropyError, givenTime, nistPulse, physicalHealth, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, type PhysicalPulse, type Pulse } from "./entropy.ts";
 export { preregDiffers, preregFile, PreregError, preregister, readPrereg, sha256, witness, type Prereg } from "./runbook/prereg.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";

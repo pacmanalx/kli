@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
+import { entropySource } from "../src/core/runbook/run.ts";
+import type { Config } from "../src/core/types.ts";
 import type { Shape } from "../src/core/runbook/shape.ts";
 
 const check = (source: string, resolve?: (ref: string) => string) => checkRunbook(parseRunbook(source, "t.runbook"), resolve);
@@ -359,13 +361,35 @@ test("slice 5, part 4: pulse() takes a source Kli knows and, to start from a tim
     return a + b + c;
 }`),
   ).toEqual([
-    '4: pulse() takes a source of entropy: "nist" (NIST\'s beacon), not "rf"',
     '4: pulse()\'s time is a date, a time and its zone, so that it is the same pulse anywhere: "2026-12-06 14:00 -03:00" or "2026-12-06 17:00 UTC", not "14:00"',
     '4: pulse()\'s time is a date, a time and its zone, so that it is the same pulse anywhere: "2026-12-06 14:00 -03:00" or "2026-12-06 17:00 UTC", not "2026-12-06 14:00"',
     "5: pulse() takes 1 to 2 arguments, not 0",
   ]);
   // a runbook's own function cannot take the name
   expect(errors(`text pulse() {\n    return "";\n}\ntext main() {\n    return pulse("nist");\n}`)).toEqual(["1: pulse is one of Kli's functions: give yours another name"]);
+});
+
+test("slice 5, part 6: pulse() also takes a physical source the config names in \"entropy\", and with it no time: it gives its bytes now", () => {
+  const source = `text main(text t) {
+    env.seed = pulse("lab");
+    text a = pulse("rf") + pulse("lab", "2026-12-06 14:00 -03:00") + pulse(t);
+    return a + pulse("nist");
+}`;
+  const program = () => parseRunbook(source, "t.runbook");
+  // where Kli runs, the config says which sources there are
+  const config = { entropy: { lab: { url: "http://lab:8787" } } } as unknown as Config;
+  const c = checkRunbook(program(), undefined, { entropy: (name) => void entropySource(config, name) });
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
+    '3: pulse() takes a source of entropy: "nist" (NIST\'s beacon) or one of the config\'s "entropy" (lab), not "rf"',
+    '3: pulse("lab") takes no time: a physical source gives its bytes now, and only NIST\'s beacon has pulses of other times',
+  ]);
+  expect([...c.pulses]).toEqual(["lab", "rf", "", "nist"]);
+  // a config with no "entropy" says how to name one
+  expect(checkRunbook(program(), undefined, { entropy: (name) => void entropySource({} as Config, name) }).errors[0]?.message).toBe(
+    'pulse() takes a source of entropy: "nist" (NIST\'s beacon), or a physical one the config names in "entropy", as "lab": { "url": "http://…:8787" }',
+  );
+  // without a config (an editor with none), only the time is checked
+  expect(errors(source)).toEqual(['3: pulse("lab") takes no time: a physical source gives its bytes now, and only NIST\'s beacon has pulses of other times']);
 });
 
 test("slice 5, part 5: orders on a question with options; (a, b) = ?(\"…\") takes its combinations from the types or from a list", () => {

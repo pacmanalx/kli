@@ -266,7 +266,7 @@ const BUILTIN_DOCS: Record<string, string> = {
   minentropy: "minentropy(x) → num: the min-entropy in bits, -log2 of the likeliest answer's probability: the worst case, how sure of the answer taken",
   chi2: "chi2(list, categories) → num: Pearson's χ² of the answers in a list against equal shares of the categories, its p-value: near 1 as even as luck makes them, below 0.05 rarely by luck; chi2(r, [1, 2, 3, 4, 5, 6]), or chi2(r) with the answers seen (yes and no for a list<bool>)",
   round: "round(x, digits) → num: x rounded to that many digits after the point (0 if not given)",
-  pulse: 'pulse("nist") → text: a seed from NIST\'s beacon that anyone can check: its latest pulse, or the first from a time on, pulse("nist", "2026-12-06 14:00 -03:00") (waited for); checked (certificate, signature, output) and kept whole in the trace; env.seed = pulse("nist");',
+  pulse: 'pulse("nist") → text: a seed from NIST\'s beacon that anyone can check: its latest pulse, or the first from a time on, pulse("nist", "2026-12-06 14:00 -03:00") (waited for); checked (certificate, signature, output) and kept whole in the trace. pulse("lab"): 32 bytes from a physical source the config names in "entropy" (an rfentropy\'s API), private and taken now, with the source\'s health and tests in the trace; env.seed = pulse("nist");',
   stack: 'stack("name") → model: a stack of the config, as a model (one answer)',
   run: "run(path, args…): runs another runbook, checked first, with the folder's permission",
   runbooks: "runbooks(pattern) → list<text>: the runbooks that run by name (runbooks/, ~/.kli/runbooks)",

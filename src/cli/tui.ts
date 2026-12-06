@@ -1,4 +1,4 @@
-import { duration, envFile, heardNote, MODES, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, listRunbooks, mainArguments, parseRunbook, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, type Checked, type RunbookResult, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -41,12 +41,16 @@ function stackAnswer(r: StackResult): string {
   return ok.map((o) => `[${o.node}]\n${o.text}`).join("\n\n") || "(no answer came)";
 }
 
+/** How long /entropy waits for a source's health: a look, not a seed. */
+const ENTROPY_LOOK_MS = 3000;
+
 const SESSION_HELP = [
   "/model [name]    location → provider → model: choose one, or add, edit and delete them (/model mac/ollama/lfm3 switches)",
   "/stack [name]    a stack answers instead of the model: several models at once, joined or side by side (/stack off: the model again)",
   "/stack again     the last message the triage gave to the model alone runs on the whole stack",
   "/triage [name]   the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)",
   "/fallback [name] what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)",
+  "/entropy [url]   where a runbook's pulse() takes a seed: NIST's beacon, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)",
   "/stackbuilder    a page in the browser to draw the stacks as graphs, test them with a prompt and save them",
   "/runbookbuilder  a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side",
   "/stats           outcomes, latency and tokens of this session (kli stats for all of them)",
@@ -1439,6 +1443,76 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     });
   }
 
+  /** The sources of entropy, for /status: NIST's beacon, built in, and the config's physical ones. */
+  function entropyLine(): string {
+    const sources = Object.entries(core.config.entropy ?? {});
+    return ["nist (NIST's beacon, built in)", ...sources.map(([name, e]) => `${name} ${e.url}`)].join(" · ") + (sources.length ? "" : " · /entropy points at an rfentropy's API");
+  }
+
+  /** A physical source now, in a few words: healthy, not healthy and why, or not answering. */
+  async function entropyHealth(name: string, url: string): Promise<string> {
+    try {
+      const h = await physicalHealth(name, url, { ms: ENTROPY_LOOK_MS });
+      const failed = h.checks.filter((c) => !c.ok);
+      if (h.ok && !failed.length) return `healthy (${h.checks.map((c) => c.name).join(", ")})`;
+      return `not healthy, so it gives no seed: ${failed.map((c) => `${c.name}: ${c.detail}`).join("; ") || "it says it is not ok"}`;
+    } catch (e) {
+      return (e as Error).message.replace(`the source ${name} (${url}) `, "");
+    }
+  }
+
+  /** /entropy and /entropy <name>: the sources and how the physical ones are now. */
+  function showEntropy(only?: string): void {
+    const sources = Object.entries(core.config.entropy ?? {}).filter(([name]) => !only || name === only);
+    const width = Math.max(4, ...sources.map(([name]) => name.length));
+    const nist = !only || only === "nist" ? [`${"nist".padEnd(width)}  NIST's beacon, built in: public, checked by anyone, the pre-registrations' seed`] : [];
+    const hint = only ? [] : [sources.length ? "/entropy <name> <url> points one at another address · /entropy <name> off takes it out" : "no physical source · /entropy http://gpubox:8787 points at an rfentropy's API (rfent serve)"];
+    if (!sources.length) return void entries.push({ kind: "info", text: [...nist, ...hint].join("\n") });
+    void Promise.all(sources.map(([name, e]) => entropyHealth(name, e.url))).then((health) => {
+      entries.push({ kind: "info", text: [...nist, ...sources.map(([name, e], i) => `${name.padEnd(width)}  ${e.url} · ${health[i]}`), ...hint].join("\n") });
+      schedule();
+    });
+  }
+
+  /**
+   * /entropy: the sources of entropy and their health. /entropy <url> (the name from its host) or /entropy <name>
+   * <url> points a physical one at an rfentropy's API, saved in the config like /fallback does; /entropy <name> off
+   * takes it out.
+   */
+  function entropyCommand(words: string[]): void {
+    const names = Object.keys(core.config.entropy ?? {});
+    const [first, second] = words;
+    const fail = (text: string) => void entries.push({ kind: "error", text: `entropy: ${text}` });
+    if (!first) return showEntropy();
+    if (words.length > 2) return fail("/entropy, /entropy <url>, /entropy <name> <url> or /entropy <name> off");
+    if (first === "off" || second === "off") {
+      const name = first === "off" ? (second ?? (names.length === 1 ? names[0] : undefined)) : first;
+      if (!name) return fail(names.length ? `which one? ${names.map((n) => `/entropy ${n} off`).join(" or ")}` : "there is no physical source to take out");
+      try {
+        core.setEntropy(name);
+        entries.push({ kind: "info", text: `entropy: ${name} taken out · saved in the config` });
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      return;
+    }
+    if (!second && (first === "nist" || names.includes(first))) return showEntropy(first);
+    let name: string;
+    let url: string;
+    try {
+      url = entropyUrl(second ?? first);
+      name = second ? first : entropyName(url);
+      core.setEntropy(name, url);
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+    entries.push({ kind: "info", text: `entropy: ${name} → ${url} · saved in the config · in a runbook: env.seed = pulse("${name}");` });
+    void entropyHealth(name, url).then((health) => {
+      entries.push({ kind: "info", text: `${name}  ${health}` });
+      schedule();
+    });
+  }
+
   /** Makes `ref` the triage model (none = off), saved in the config like /model does. */
   function chooseTriage(ref?: string): void {
     try {
@@ -1490,6 +1564,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       else openStacks();
     } else if (name === "/fallback") {
       fallbackCommand(line.split(/\s+/).slice(1).filter(Boolean));
+    } else if (name === "/entropy") {
+      entropyCommand(line.split(/\s+/).slice(1).filter(Boolean));
     } else if (name === "/triage") {
       const wanted = line.split(/\s+/)[1];
       if (wanted === "off" || wanted === "none") chooseTriage(undefined);
@@ -1531,6 +1607,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           `triage        ${triageLine()}`,
           `model         ${current() ?? "none yet"}`,
           `fallback      ${fallbackLine()}`,
+          `entropy       ${entropyLine()}`,
           `folder        ${workspace.root.replace(homedir(), "~")} · tools ${workspace.mode === "plan" ? "read only (plan mode)" : workspace.mode === "acceptEdits" ? "edit without asking" : "ask before writing or running"}`,
           `instructions  ${workspace.loaded.map((f) => f.shown).join(" · ") || "none · Kli reads AGENTS.md and CLAUDE.md here, in the folders above and in ~/.kli"}`,
           `user          ${core.user}`,

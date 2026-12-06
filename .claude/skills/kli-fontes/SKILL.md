@@ -106,7 +106,22 @@ Por baixo, há quatro protocolos:
 - **Não entram:** a triagem (`fallback: []`), os nós de uma stack, as perguntas lado a lado do runbookbuilder e os
   testes das páginas, que mostram a falha como ela é.
 
-## 7. Protocolo novo ou mudança num provedor
+## 7. Fontes de entropia (`"entropy"`)
+
+- **Não são fontes de inferência:** servem ao `pulse("nome")` dos runbooks (skill `kli-runbooks`), uma semente física
+  de um rfentropy (`rfent serve`). A configuração guarda o nome e o endereço da API (`{ "lab": { "url":
+  "http://gpubox:8787" } }`); o Kli só aponta para ela, nunca a instala nem a mexe (decisão do Alexandre, 05/12/2026).
+- **Validação** (`entropyProblems`, `config.ts`): o nome segue o `NAME` dos locais; `nist` é do farol embutido e é
+  recusado; o `url` começa com `http://` ou `https://`.
+- **Sem túnel nem SSH:** a API é alcançada como está (esta máquina, a rede local, uma VPN). Cada pedido tem 30 s,
+  porque não é a resposta de um modelo.
+- **No `kli init`:** `http://127.0.0.1:8787/api/health` por 1,5 s (`ENTROPY_URL`); achando, entra como `local`.
+- **`/entropy`** (tela cheia, `entropyCommand` no `tui.ts`) grava pelo `Core.setEntropy` (`setEntropy` no `config.ts`),
+  como o `/fallback`. O endereço digitado passa pelo `entropyUrl` (o `http://` na frente; um host sem porta ganha a
+  8787) e o nome sai do host (`entropyName`: `local` para esta máquina, a primeira palavra do host, o IP com `-`).
+  Grava mesmo sem resposta e mostra a saúde pelo `physicalHealth` (3 s, `ENTROPY_LOOK_MS`).
+
+## 8. Protocolo novo ou mudança num provedor
 
 - **Sem SDK:** HTTP direto, com `fetch`; o streaming passa pelo `providers/sse.ts`.
 - **Ferramentas:** são traduzidas no núcleo:

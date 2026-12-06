@@ -1,16 +1,20 @@
 import { createHash, verify, X509Certificate } from "node:crypto";
 
 /**
- * Where a runbook's master seed comes from when it is not the system's generator: a source of entropy that anyone can
- * check afterwards. Today NIST's Randomness Beacon (version 2.0): a pulse a minute, each with 512 random bits (its
- * output), signed with NIST's certificate and chained to the one before. Kli checks a pulse before it uses it: the
- * certificate it names, the signature over what it says, and its output, the hash of both. A pulse is public on
- * purpose (the trace shows it, and so does NIST): it makes a draw auditable, and is never a key.
+ * Where a runbook's master seed comes from when it is not the system's generator. Two kinds of source:
+ *
+ * - NIST's Randomness Beacon (version 2.0), built in as "nist": a pulse a minute, each with 512 random bits (its
+ *   output), signed with NIST's certificate and chained to the one before. Kli checks a pulse before it uses it: the
+ *   certificate it names, the signature over what it says, and its output, the hash of both. A pulse is public on
+ *   purpose (the trace shows it, and so does NIST): it makes a draw auditable by anyone, and is never a key.
+ * - A physical source the person runs, named in the config's "entropy": the API of an rfentropy (rfent serve), on
+ *   this machine or one it reaches. Its bytes are private and unpredictable, but no one else can check where they came
+ *   from: the trace keeps the source's health and its tests at that moment.
  */
 
 export const NIST_BEACON = "https://beacon.nist.gov/beacon/2.0";
 
-/** The sources a runbook can take a seed from: pulse("nist"). */
+/** The sources built in: pulse("nist"). The config's "entropy" adds physical ones, by their names. */
 export const SOURCES = ["nist"] as const;
 export type Source = (typeof SOURCES)[number];
 
@@ -40,7 +44,7 @@ export function pulseSeed(p: Pulse): string {
   return p.output.slice(0, 64);
 }
 
-/** How long one request to the beacon may take (a pulse, a certificate): not a model's answer, so it has a limit. */
+/** How long one request to a source may take (a pulse, a certificate, a seed): not a model's answer, so it has a limit. */
 const REQUEST_MS = 30_000;
 /** How often Kli asks again for a pulse NIST has not published yet. */
 const POLL_MS = 5_000;
@@ -289,4 +293,104 @@ export function shownTime(d: Date): string {
   const local = `${dateText(d)} ${p(d.getHours())}:${p(d.getMinutes())}`;
   const utc = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`;
   return d.getTimezoneOffset() === 0 ? `${local} UTC` : `${local} (${utc})`;
+}
+
+// ------------------------------------------------------------------ a physical source: an rfentropy's API
+
+/** A seed from a physical source, as Kli took it and the trace keeps it. */
+export interface PhysicalPulse {
+  /** The source's name in the config's "entropy". */
+  source: string;
+  /** Its API, as the config gives it. */
+  url: string;
+  /** When Kli took the seed (ISO, UTC). */
+  time: string;
+  /** The 32 bytes the source gave, 64 hex digits in lower case: the seed. */
+  output: string;
+  /** The source's own checks just before (/api/health): all of them passed, or Kli would not have taken the seed. */
+  health: { name: string; ok: boolean; detail: string }[];
+  /** The source's tests on 64 KB just after (/api/quality): each one's value and verdict (PASS, WEAK, FAIL). */
+  quality?: Record<string, { value: number; verdict: string }>;
+}
+
+/**
+ * A seed from a physical source, the API of an rfentropy (rfent serve): its health first (a source that fails one of
+ * its own checks gives no seed), then 32 bytes, then its tests on 64 KB, for the trace. No one else can check where
+ * the bytes came from, as anyone checks NIST's pulse: the trace keeps the source's word for it.
+ */
+export async function physicalPulse(source: string, url: string, o: { signal?: AbortSignal } = {}): Promise<PhysicalPulse> {
+  const base = url.replace(/\/+$/, "");
+  const said = `the source ${source} (${base})`;
+  const health = await physicalHealth(source, base, o);
+  const failed = health.checks.filter((c) => !c.ok);
+  if (!health.ok || failed.length) throw new EntropyError(`${said} is not healthy, so it gives no seed: ${failed.map((c) => `${c.name}: ${c.detail}`).join("; ") || "it says it is not ok"}`);
+  const time = new Date().toISOString();
+  const seed = (await sourceGet(`${base}/api/seed?bytes=32&format=hex`, said, o.signal)) as { seed?: unknown } | null;
+  const output = typeof seed?.seed === "string" ? seed.seed.toLowerCase() : "";
+  if (!/^[0-9a-f]{64}$/.test(output)) throw new EntropyError(`${said} answered something that is not 32 bytes in hex from an rfentropy's /api/seed`);
+  let quality: PhysicalPulse["quality"];
+  try {
+    quality = qualityOf(await sourceGet(`${base}/api/quality?bytes=65536`, said, o.signal));
+  } catch (e) {
+    // the tests are for the trace: without them the seed still stands
+    if (o.signal?.aborted) throw e;
+  }
+  return { source, url: base, time, output, health: health.checks, ...(quality && { quality }) };
+}
+
+/** The seed a physical source gave: its 32 bytes. */
+export const physicalSeed = (p: PhysicalPulse) => p.output;
+
+/**
+ * A physical source's own checks now (/api/health): whether it would give a seed. Throws when it does not answer, or
+ * answers something that is not an rfentropy's. `ms`: how long to wait (default REQUEST_MS; /entropy waits less).
+ */
+export async function physicalHealth(source: string, url: string, o: { signal?: AbortSignal; ms?: number } = {}): Promise<{ ok: boolean; checks: PhysicalPulse["health"] }> {
+  const base = url.replace(/\/+$/, "");
+  const said = `the source ${source} (${base})`;
+  const health = healthOf(await sourceGet(`${base}/api/health`, said, o.signal, o.ms));
+  if (!health) throw new EntropyError(`${said} answered something that is not an rfentropy's /api/health`);
+  return health;
+}
+
+async function sourceGet(url: string, said: string, signal?: AbortSignal, ms = REQUEST_MS): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms), headers: { accept: "application/json" } });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new EntropyError(`${said} did not answer (${url}): ${(e as Error).name === "TimeoutError" ? `nothing in ${ms / 1000} s` : (e as Error).message}`);
+  }
+  if (!res.ok) throw new EntropyError(`${said} answered ${res.status} (${url}): ${(await res.text()).slice(0, 200).trim()}`);
+  try {
+    return await res.json();
+  } catch {
+    throw new EntropyError(`${said} answered something that is not JSON (${url})`);
+  }
+}
+
+function healthOf(raw: unknown): { ok: boolean; checks: PhysicalPulse["health"] } | undefined {
+  const h = raw as { ok?: unknown; checks?: unknown } | null;
+  if (!h || typeof h.ok !== "boolean" || !Array.isArray(h.checks)) return undefined;
+  const checks = h.checks.map((c: { name?: unknown; ok?: unknown; detail?: unknown }) => ({ name: String(c?.name ?? "?"), ok: c?.ok === true, detail: String(c?.detail ?? "") }));
+  return { ok: h.ok, checks };
+}
+
+function qualityOf(raw: unknown): PhysicalPulse["quality"] {
+  const tests = (raw as { tests?: unknown } | null)?.tests;
+  if (!tests || typeof tests !== "object") return undefined;
+  const out: NonNullable<PhysicalPulse["quality"]> = {};
+  for (const [name, t] of Object.entries(tests as Record<string, unknown>)) {
+    const x = t as { value?: unknown; verdict?: unknown } | null;
+    if (x && typeof x.value === "number" && typeof x.verdict === "string") out[name] = { value: x.value, verdict: x.verdict };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A physical source's tests in a few words: "7 pass, 1 weak". */
+export function qualityLine(q: PhysicalPulse["quality"]): string {
+  if (!q) return "no tests";
+  const n = new Map<string, number>();
+  for (const t of Object.values(q)) n.set(t.verdict.toLowerCase(), (n.get(t.verdict.toLowerCase()) ?? 0) + 1);
+  return [...n].map(([v, k]) => `${k} ${v}`).join(", ");
 }

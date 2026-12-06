@@ -112,6 +112,10 @@ grava o `~/.kli/config.json`:
   - `agents`, com dois CLIs: cada um muda o código numa cópia da pasta, um juiz compara e a pessoa aplica a que
     escolher.
 
+Se a pessoa roda um rfentropy nesta máquina (`rfent serve`, na porta 8787), o `kli init` também o grava como fonte
+física de entropia dos runbooks (`"entropy": { "local": … }`, para o `pulse("local")`). Um rfentropy em outra máquina
+entra depois, pelo `/entropy http://gpubox:8787` na tela cheia do `kli`, com o endereço que esta alcança.
+
 Se o arquivo já existir, o `kli init` não mexe nele. Se não achar nada, ele diz o que instalar.
 
 **Chaves de API:** para uma API, ponha a chave em `~/.kli/.env` antes do `kli init` (ou depois, pelo `/model`):

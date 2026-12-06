@@ -12,7 +12,12 @@ export interface Found {
   clis: string[];
   /** The API keys set in the environment or in ~/.kli/.env, by the variable's name. */
   keys: string[];
+  /** An rfentropy's API on this machine (rfent serve, on its port), healthy: a physical source of entropy for pulse(). */
+  entropy?: boolean;
 }
+
+/** Where `kli init` looks for an rfentropy's API on this machine: rfent serve's port. */
+export const ENTROPY_URL = "http://127.0.0.1:8787";
 
 /** The APIs `kli init` adds when their key is set. Only Anthropic gets a default model: the others are chosen in /model. */
 export const STARTER_APIS: { env: string; name: string; location: LocationConfig }[] = [
@@ -45,7 +50,18 @@ export async function lookAround(): Promise<Found> {
   );
   const clis = Object.keys(CLI_PRESETS).filter((c) => providers[c]?.type === "cli");
   const keys = STARTER_APIS.map((a) => a.env).filter((env) => !!secret(env));
-  return { servers, clis, keys };
+  return { servers, clis, keys, ...((await rfentropyHere()) && { entropy: true }) };
+}
+
+/** Whether an rfentropy answers its health here: a short look, as discovery's (it is not a model's answer). */
+async function rfentropyHere(): Promise<boolean> {
+  try {
+    const res = await fetch(`${ENTROPY_URL}/api/health`, { signal: AbortSignal.timeout(1500) });
+    const h = (await res.json()) as { ok?: unknown; checks?: unknown };
+    return res.ok && typeof h.ok === "boolean" && Array.isArray(h.checks);
+  } catch {
+    return false;
+  }
 }
 
 /** A model the stacks can use, strongest first: the CLIs, then an API, then the local servers. */
@@ -158,5 +174,6 @@ export function starterConfig(found: Found): Config {
     instructions: INSTRUCTIONS,
     locations,
     ...(Object.keys(stacks).length && { stacks }),
+    ...(found.entropy && { entropy: { [HERE]: { url: ENTROPY_URL } } }),
   };
 }
