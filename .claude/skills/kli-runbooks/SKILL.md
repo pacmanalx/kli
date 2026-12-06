@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores e desenhos (design.ts), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -23,6 +23,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | As ordens, a medição conjunta e os mundos do `superpose` | `run.ts` (`inOrders`, `joint`, `superpose`, `applyWorld`, `worldReport`); as combinações e o que muda a pasta no `check.ts` (`combinations`, `JOINT_MAX`, `touches`, `Checked.copies`); as cópias são as das stacks (`src/core/copies.ts`) |
 | O farol do NIST: buscar, esperar e conferir um pulso; as horas de um pulso | `src/core/entropy.ts` (`nistPulse`, `pulseSeed`, `zonedTime`, `givenTime`); o farol falso dos testes em `test/fixtures/fake-beacon.ts`, com dois pulsos de verdade |
 | A fonte física: a saúde, a semente e os testes de um rfentropy; o nome na configuração | `src/core/entropy.ts` (`physicalPulse`, `physicalSeed`, `qualityLine`); `entropySource` no `run.ts` (o `"entropy"` da configuração), `CheckOptions.entropy` e `Checked.pulses` no `check.ts`; o rfentropy falso em `test/fixtures/fake-rfentropy.ts`, com as formas do de verdade |
+| Os desenhos de experimento: gerar os casos (`product`, IPOG-C do `pairwise` e do `cover`, `latin`, `stratified`), as restrições do `exclude`, a ordem das rodadas | `src/core/runbook/design.ts` (puro, em índices: `Validity`, `cover`, `stratified`, `latin`, `runs`, `uncovered` para os testes); o `factor` e o `design` no `check.ts` (`factor`, `design`, `pure`, `DesignInfo`, `Checked.designs`, `Checked.looped`) e no `run.ts` (`design`, `designCases`, `pureValue`, `designPreview`, `dryArguments`) |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -80,6 +81,12 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`?("…") … orders N`** (depois do `from`, antes do `??`), **`(a, b) = ?("…");`** e **`superpose (…) { case "x": … }
   collapse ?("…");`** (fatia 5, parte 5; Kli 0.17.0): a sintaxe é a do desenho, com o `orders N` escolhido para as
   várias ordens. O `superpose` só dentro de uma função; o `collapse` fora dele é erro com a dica.
+- **`factor x = [níveis];` e `design d = como(fatores) exclude (…) repeat k;`** (fatia 6, parte 1; Kli 0.20.0):
+  `factor` e `design` são tipos (`TYPES`), e o parser lê o `design` à parte (`Design`): o jeito, o tamanho primeiro no
+  `cover(t, …)` e no `stratified(n, …)`, os fatores só pelo nome, quantos `exclude (…)` vierem e um `repeat`. Os
+  níveis são textos, números ou sim e não, sem repetir (`factorLevels`, na hora; o `check` confere o tipo da lista).
+  Um fator chamado `repeat`, um fator dentro de um `struct`, um gerador chamado como função e a troca de um campo de
+  um caso são recusados com a dica.
 
 ## 3. O marcador `?("…")`
 
@@ -288,6 +295,30 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   hora, num commit que nenhuma branch remota tem): quem prova a data é o push. Um `run()` lido na hora não entra.
 - **`env.mode` volta no fim:** o `run()` devolve ao `Workspace` o modo da pessoa. Sem isso, na tela cheia, um runbook
   com `env.mode = "plan"` deixaria a tela em plan.
+- **Os desenhos** (fatia 6, parte 1; Kli 0.20.0; `design.ts`): os casos são índices de nível, e o `exclude` vira,
+  antes de gerar, os conjuntos de níveis proibidos dos fatores que ele cita (`Constraint`), avaliado pelo `pureValue`
+  (a parte da linguagem que só calcula: o `check` só deixa entrar operadores, valores e `len`, `split`, `join`,
+  `round`). Cada `exclude` cita um fator, e as combinações dos que ele cita vão até `PRODUCT_MAX` (100 mil).
+  - **`Validity`:** um caso parcial vale se algum completo que as restrições aceitam o completa (busca em profundidade
+    por grupo de restrições ligadas, guardada). O `cover` é o IPOG com ela (IPOG-C): os fatores do que tem mais níveis
+    para o que tem menos; o crescimento horizontal fica com o nível que cobre mais tuplas abertas, e o vertical põe
+    as que sobram em casos novos ou nos lugares abertos de um que as aceite; os lugares abertos no fim recebem um
+    nível permitido, sorteado. Não troque por um gerador que ignora as restrições e filtra depois: ele deixaria pares
+    permitidos sem cobrir. O teste de propriedade (`uncovered`) confere 120 configurações sorteadas.
+  - **Tudo o que o gerador escolhe entre iguais vem do sorteio** do lugar do `design` (`k = 1`); a ordem das rodadas
+    (`runs`: casos × `repeat`, embaralhados) vem do segundo (`k = 2`). A mesma mensagem dos outros sorteios: não
+    troque, ou o `--seed` das rodadas antigas deixa de refazer os casos.
+  - **O `stratified`** é um hipercubo latino (contagens que diferem em 1, as que ganham um a mais sorteadas) com
+    reparo por troca de nível entre casos, que mantém as contagens; sem troca que salve, ele diz. O **`latin`** são as
+    rotações de uma primeira ordem sorteada, como o `orders n`.
+  - **O caso** é um `struct` com um campo por fator, `case` e `repeat` (`Var.fields` no `check`, que segue pelo
+    `foreach`, `pick`, `shuffle` e índice). As perguntas dentro de um laço sobre um desenho levam `Point.design`, e o
+    `--dry` multiplica pelas rodadas.
+  - **O `--dry` conta pela mesma função da rodada** (`designPreview` chama o `designCases` com o primeiro sorteio do
+    lugar): sem `--seed`, com a semente zero e um `~` no `pairwise` e no `cover`; com ele, a conta exata. Os argumentos
+    do `main` entram (`dryArguments`: os da linha de comando ou os padrões que só calculam) quando o `main` nunca os
+    muda (`changedNames`, `Var.arg`); o resto, e os níveis que precisam de mais que calcular, ficam para a hora, com
+    o motivo.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -320,6 +351,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   sorteio ou resposta com semente (`seedLine`), para o `--seed`.
 - **`orders`** por pergunta em várias ordens (as respostas, os lugares, o valor, a parcela, `tie` e `default`), depois
   dos `decide` de cada ordem; a tela diz `the 4 orders agreed` ou `3 of 4 orders · the place decided some`.
+- **`design`** por desenho gerado (o nome, o jeito, os fatores, `cases`, `product`, `repeat`, `runs`, os níveis de
+  cada caso em `levels` e a ordem das rodadas em `order`, pares `[caso, repetição]`): os casos se auditam sem refazer
+  os sorteios. A tela: `L7 design d → 12 cases · pairwise of …, 48 combinations · × 5 = 60 runs · in the order the
+  seed drew`.
 - **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
   apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
@@ -357,8 +392,9 @@ Kli 0.8.0). Da quinta (incerteza e sorte), as seis partes estão feitas: os sort
 0.13.0), a semente de cada pedido a um modelo (Kli 0.14.0), o `p()`, a entropia e as amostras (Kli 0.15.0), e o
 pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição conjunta, o `superpose`/`collapse` e o
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
-0.18.0). Com ela, a quinta fatia está completa.
-Depois: o motor combinatório; o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
+0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
+(Kli 0.20.0); faltam a análise por nível e por par e o solver.
+Depois: o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e

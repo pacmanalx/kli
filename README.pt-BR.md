@@ -266,6 +266,14 @@ quando ele muda arquivos, e um modelo escolhe o que fica: só os arquivos dele c
 O `chi2(respostas, categorias)` é o p-valor do χ² de Pearson contra parcelas iguais; o `examples/dado.runbook` separa
 o dado do Kli do de um modelo.
 
+**Desenhos de experimento.** O `factor tom = ["seco", "educado", "irritado"];` declara um fator, e o `design d =
+pairwise(intencao, tom, tamanho) exclude (…) repeat 5;` gera os casos: todas as combinações (`product`), cada par de
+níveis em algum caso (`pairwise`, ou `cover(t, …)` para cada combinação de `t` fatores), as ordens de um quadrado
+latino (`latin`) ou `n` casos parelhos (`stratified`). O `exclude` tira em código as combinações que não fazem
+sentido, e o gerador cobre o resto. As rodadas vão numa ordem sorteada, e os empates do gerador também vêm da semente:
+ninguém escolhe os casos à mão, e a mesma semente os refaz. O `foreach (caso in d)` percorre os casos (`caso.tom`,
+`caso.case`, `caso.repeat`), e o `--dry` conta os casos, as rodadas e as inferências antes de gastar.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.

@@ -1,5 +1,5 @@
-import type { Checked, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
-import { approxTokens, askedIn, BUILTINS, shortModel, STACK, tokenLabel } from "../core/index.ts";
+import type { Checked, DesignInfo, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
+import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, shortModel, STACK, tokenLabel } from "../core/index.ts";
 import { clip, dim, green, red, yellow } from "./output.ts";
 
 export { shortModel, tokenLabel };
@@ -71,9 +71,13 @@ export function dryRun(
   /** Whether a model's server cuts a long prompt without saying (Ollama, at the model's num_ctx). */
   cuts: (model: string) => boolean = () => false,
   check?: { command?: string; why?: string; fence: { none: string } | object },
+  /** The seed of --seed: the cases of a design counted as that run would draw them. */
+  seed?: string,
+  /** main's arguments from the command line (name=value), as the run would get them. */
+  given: Record<string, string> = {},
 ): string {
   const { main, points, calls, pulses, program, skills } = checked;
-  const args = main?.params.map((p) => (p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
+  const args = main?.params.map((p) => (given[p.name] !== undefined ? `${p.name} = ${given[p.name]}` : p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
   // check() never asks: it runs the project's own check, said here as it will run
   const checks = (c: NonNullable<typeof check>) => (c.command ? `check (runs ${c.command}${"none" in c.fence ? `, without a fence: ${c.fence.none}` : ""})` : "check (finds none here)");
   const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse"]
@@ -96,6 +100,20 @@ export function dryRun(
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
   // a superpose whose worlds change the folder: each works in a copy, and only the chosen one comes to the folder
   const copies = [...checked.copies].map((s) => dim(`  L${s.span.line} superpose: each world works in a copy of the folder; only the one collapse chooses comes to it, as an edit (it asks; kli run, with --permission-mode acceptEdits)`, color));
+  // a design's cases and runs, counted before anything runs, and the points asked in a loop over it
+  const runbook = file.split("/").pop()!.replace(/\.runbook$/, "");
+  const known = dryArguments(main, given);
+  const counted = new Map(checked.designs.map((d) => [d.stmt, designPreview(d, runbook, seed ?? "0".repeat(64), known)] as const));
+  const designs = checked.designs.map((d) => designRow(d, counted.get(d.stmt)!, askedIn(points.filter((p) => p.design === d.stmt)), !!seed, color));
+  // a superpose in a loop makes its worlds each round
+  const looped = [...checked.looped].map(([s, d]) => {
+    const worlds = s.kind === "superpose" ? s.cases.length : 0;
+    const known = d && counted.get(d);
+    const rounds = known && "runs" in known ? ` · ${known.runs} runs of ${d.name}: ${worlds * known.runs} worlds` : "";
+    const copied = checked.copies.has(s);
+    const line = `  L${s.span.line} superpose in a loop: ${worlds} worlds each round${copied ? ", each in a copy of the folder" : ""}${rounds}`;
+    return copied ? yellow(line, color) : dim(line, color);
+  });
   const warnings = points.flatMap((p) => {
     const tokens = pointSkills(p, skills).reduce((n, s) => n + approxTokens(s.text), 0);
     const model = who(p);
@@ -111,7 +129,25 @@ export function dryRun(
   const through = inCalls ? `, ${inCalls} of them in the runbooks it calls` : "";
   const count = asked ? `${asked} point${asked === 1 ? "" : "s"} where a model is asked${through}${alone}; nothing was asked now` : "no point where a model is asked";
   if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
-  return [head, ...lines, ...copies, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
+  return [head, ...lines, ...copies, ...designs, ...looped, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
+}
+
+/**
+ * A design in --dry: how it covers which factors, the cases of how many combinations (about, for a cover without
+ * --seed: the seed breaks the generator's ties), the repeats and the runs, and how many inferences the points in a
+ * loop over it make at most.
+ */
+function designRow(d: DesignInfo, counted: ReturnType<typeof designPreview>, points: number, seeded: boolean, color: boolean): string {
+  const s = d.stmt;
+  // cover's strength and stratified's number of cases, as written: a number or a name
+  const size = !s.size ? [] : [s.size.kind === "literal" ? String(s.size.value) : s.size.kind === "name" ? s.size.name : "…"];
+  const head = `  L${s.span.line} design ${s.name}: ${s.how}(${[...size, ...d.factors.map((f) => f.name)].join(", ")})`;
+  if ("unknown" in counted) return dim(`${head} · its cases are counted as it runs (${counted.unknown})`, color);
+  const about = !seeded && (s.how === "pairwise" || s.how === "cover") ? "~" : "";
+  const of = s.how === "latin" ? "orders" : `case${counted.cases === 1 ? "" : "s"} of ${counted.product} combinations`;
+  const runs = counted.repeat > 1 ? ` × ${counted.repeat} repeats = ${about}${counted.runs} runs` : "";
+  const asks = points ? ` · ${points} point${points === 1 ? "" : "s"} per run: up to ${about}${points * counted.runs} inferences` : "";
+  return `${head} · ${about}${counted.cases} ${of}${runs}${asks}${about ? dim(" (the seed breaks the generator's ties: --seed counts that run's)", color) : ""}`;
 }
 
 /** A value on one line, for the screen: yes and no, a text in quotes and cut. */
@@ -180,6 +216,8 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
     }
     case "collapse":
       return `  ${at(e.line)} collapse → ${e.chosen}${dim(`${e.alone ? " · the only world that ended" : ""}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`, color)}`;
+    case "design":
+      return `  ${at(e.line)} design ${e.name} → ${e.cases} case${e.cases === 1 ? "" : "s"}${dim(` · ${e.how} of ${e.factors.join(", ")}${e.how === "latin" ? "" : `, ${e.product} combinations`}${e.repeat > 1 ? ` · × ${e.repeat} = ${e.runs} runs` : ""} · in the order the seed drew`, color)}`;
   }
 }
 

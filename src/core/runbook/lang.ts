@@ -166,6 +166,9 @@ function declarations(p: Program): Declared[] {
       case "switch":
         for (const c of s.cases) for (const x of c.body) walk(x, [s.span.start, s.span.end], func);
         return;
+      case "design":
+        out.push({ name: s.name, kind: "variable", type: s.type, at: nameAt(s.name, s.type.span.end, s.span.end), seen: [s.span.start, seen[1]], func });
+        return;
     }
   };
   for (const f of p.functions) {
@@ -174,6 +177,11 @@ function declarations(p: Program): Declared[] {
     walk(f.body, [f.span.start, f.span.end], f.name);
   }
   return out;
+}
+
+/** Whether an offset is in a design's statement (design d = … ;), where exclude and repeat are words of the language. */
+function inDesign(a: Analysis, offset: number): boolean {
+  return (a.checked?.designs ?? []).some((d) => d.stmt.span.start <= offset && offset < d.stmt.span.end);
 }
 
 /** The declaration a name at `offset` points to: the closest one seen there, else a function or a struct. */
@@ -272,6 +280,17 @@ const BUILTIN_DOCS: Record<string, string> = {
   runbooks: "runbooks(pattern) → list<text>: the runbooks that run by name (runbooks/, ~/.kli/runbooks)",
 };
 
+/** The words of a design (design d = pairwise(a, b) exclude (…) repeat k;), for the hover and the completion. */
+const DESIGN_WORDS: Record<string, string> = {
+  product: "product(a, b, …): every combination of the factors' levels",
+  pairwise: "pairwise(a, b, …): every pair of levels at least once, in few cases (IPOG)",
+  cover: "cover(t, a, b, …): every t-tuple of levels at least once (pairwise is cover(2, …))",
+  latin: "latin(a): the orders of a factor's levels, a Latin square: each level once in each place",
+  stratified: "stratified(n, a, b, …): n cases, each factor's levels as even as they can be, combined at random",
+  exclude: 'exclude (tom == "seco" and tamanho == "longo"): takes out the combinations where it is true; code, without a model',
+  repeat: "repeat k: each case runs k times; the runs come in an order drawn from the run's seed",
+};
+
 /** The words after a question's ), as the completion explains them. */
 const MARKER_WORDS: Record<string, string> = {
   think: "after a question: reasoning first",
@@ -327,6 +346,7 @@ export function hover(a: Analysis, offset: number, last?: LastRun): Hover | unde
   if (token.text === "env") return { ...span, text: `\`env\`: where the runbook runs: ${Object.keys(ENV).map((f) => `env.${f}`).join(", ")}` };
   if (after?.text === "(" && BUILTIN_DOCS[token.text] && !a.names.some((d) => d.name === token.text && d.kind === "function")) return { ...span, text: `\`${BUILTIN_DOCS[token.text]}\`` };
   if (KEYWORDS.has(token.text)) return undefined;
+  if (DESIGN_WORDS[token.text] && inDesign(a, token.start)) return { ...span, text: `\`${DESIGN_WORDS[token.text]}\`` };
   const imported = a.checked?.imported.get(token.text);
   if (after?.text === "(" && imported && !a.names.some((d) => d.name === token.text && d.kind === "function")) {
     const child = a.checked!.uses.get(imported)!;
@@ -428,6 +448,7 @@ export function complete(a: Analysis, offset: number, ctx: LangContext = {}): { 
   const items: Completion[] = [
     ...[...KEYWORDS].filter((k) => !TYPES.has(k)).map((k) => ({ label: k, kind: "keyword" as const })),
     ...Object.entries(MARKER_WORDS).map(([k, detail]) => ({ label: k, kind: "keyword" as const, detail })),
+    ...Object.entries(DESIGN_WORDS).map(([k, detail]) => ({ label: k, kind: "keyword" as const, detail: `in a design: ${detail}` })),
     ...[...TYPES].map((t) => ({ label: t, kind: "type" as const })),
     ...(a.checked ? [...a.checked.structs.keys()].map((s) => ({ label: s, kind: "type" as const, detail: "struct" })) : []),
     ...Object.keys(BUILTINS).map((f) => ({ label: f, kind: "function" as const, detail: BUILTIN_DOCS[f], insert: `${f}(` })),
@@ -741,6 +762,7 @@ export function highlights(a: Analysis): { start: number; end: number; kind: Hig
           if (KEYWORDS.has(t.text)) return "keyword";
           if ((t.text === "think" || t.text === "from") && before?.text === ")") return "keyword";
           if (t.text === "orders" && code[i + 1]?.kind === "number") return "keyword";
+          if ((t.text === "exclude" || t.text === "repeat") && inDesign(a, t.start)) return "keyword";
           if (code[i + 1]?.text === "(") return "function";
           return "variable";
         }

@@ -847,7 +847,8 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
 
 **A primeira fatia** (30/11/2026, Kli 0.4.0; o desenho inteiro tem sete, e as próximas estão em "Próximas fatias"):
 
-- **A linguagem:** `main` com argumentos; `bool`, `int`, `num`, `text`, `list` e `model`, com faixa (`int(0..10)`);
+- **A linguagem:** `main` com argumentos; `bool`, `int`, `num`, `text`, `list` e `model`, com faixa (`int(0..10)`), e
+  `factor` e `design` para os desenhos de experimento (a sexta fatia);
   `if`/`else`, `while`, `do`, `for`, `foreach (x in lista)`, `switch` com `case` e `default` (sem `break`, segue para
   o próximo, como no C); `break`, `continue`, `return`; `and`, `or` e `not` (o `!` fica para as tarefas); funções
   próprias; textos com `$nome`, `$nome.campo` e `${expressão}`; durações (`10s`, `5min`, `2h`). O `;` é obrigatório,
@@ -1461,6 +1462,95 @@ text main() {
   - as cinco verificações de saúde passaram;
   - os testes passaram 8 de 8 numa rodada. Em outra, a correlação entre bytes vizinhos deu `WEAK` (−0,007).
 
+**A sexta fatia, parte 1** (06/12/2026, Kli 0.20.0): o motor combinatório, com os fatores e os desenhos de
+experimento. Um runbook passa a dizer quais casos testar, e o Kli os gera, os ordena e os conta antes de rodar.
+
+```c
+factor intencao = ["pedir código", "agradecer", "perguntar sobre o projeto", "pedir um push"];
+factor tom      = ["seco", "educado", "irritado"];
+factor tamanho  = ["curto", "longo"];
+factor juiz     = ["laptop/ollama/qwen3:4b", "gpubox/llama/gpt-oss-20b"];
+
+text main(int vezes = 5) {
+    design d = pairwise(intencao, tom, tamanho, juiz)
+               exclude (intencao == "agradecer" and tamanho == "longo")
+               repeat vezes;
+    int certos = 0;
+    foreach (caso in d) {
+        text msg = ?("Escreva uma mensagem $caso.tamanho, num tom $caso.tom, de quem quer $caso.intencao.");
+        env.decide = caso.juiz;
+        bool codigo = ?("A mensagem \"$msg\" pede código?");
+        if (codigo == (caso.intencao == "pedir código"))
+            certos++;
+    }
+    return "$certos certos em ${len(d)}";
+}
+```
+
+- **`factor nome = [níveis];`** declara um fator: uma lista de textos, números ou sim e não, sem nível repetido. Vale
+  no topo do arquivo ou dentro de uma função, e os níveis podem vir de um valor (`factor tom = tons;`), conferidos
+  quando a linha roda.
+- **`design d = como(fatores) exclude (condição) repeat k;`** gera os casos. Cada caso tem um nível de cada fator, e os
+  fatores vão pelo nome. São cinco jeitos de gerar:
+  - **`product(a, b, …)`:** todas as combinações, até 100 mil;
+  - **`pairwise(a, b, …)`:** cada par de níveis de dois fatores aparece em algum caso. As 48 combinações do exemplo
+    cabem em 12 casos, o mínimo possível (4 intenções × 3 tons);
+  - **`cover(t, a, b, …)`:** o mesmo para cada combinação de `t` fatores (`cover(2, …)` é o `pairwise`). Dez fatores
+    de 5 níveis somam quase 10 milhões de combinações. O `pairwise` os cobre em 46 a 50 casos, conforme a semente, e
+    o `cover(3, …)`, em 309;
+  - **`latin(x)`:** as ordens dos níveis de um fator, como um quadrado latino: `n` ordens, e cada nível passa uma vez
+    por cada lugar. O campo `x` de cada caso é a ordem, uma lista;
+  - **`stratified(n, a, b, …)`:** `n` casos em que os níveis de cada fator aparecem o mais parelho possível (as
+    contagens diferem em 1 no máximo), combinados ao acaso, como um hipercubo latino.
+- **Como o `pairwise` e o `cover` são gerados:** é o algoritmo IPOG, escrito à mão, com as restrições mantidas
+  enquanto os casos crescem (IPOG-C). Um caso parcial só fica se algum caso completo que o `exclude` aceita o
+  completa. Por isso, cada combinação de `t` níveis que aparece num caso permitido é coberta, e nenhum caso fere uma
+  restrição. Os testes conferem isso em 120 configurações sorteadas, com `t` de 1 a 3 e com restrições.
+- **`exclude (condição)`** tira os casos em que a condição é verdadeira. Pode haver vários, e cada um precisa citar
+  algum fator do desenho. Dentro dele, o nome de um fator é o nível do caso.
+  - **Ele decide em código:** operadores, valores que já existem e as funções que só calculam (`len`, `split`, `join`,
+    `round`). Pergunta, tarefa, `read()` e sorteio não entram: o `check` os recusa.
+  - **Um caso tirado nunca roda.** O `stratified` troca o nível de um caso com o de outro (as contagens ficam) até
+    nenhum ferir o `exclude`, e diz quando não há troca que salve.
+  - **Um `exclude` que tira todos os casos** para o runbook na linha.
+- **`repeat k`** roda cada caso `k` vezes (um número inteiro a partir de 1).
+- **As rodadas vão numa ordem sorteada:** os casos vezes as repetições, embaralhados pela semente. Na ordem em que
+  foram gerados, o aquecimento, o cache e as vagas do servidor entrariam no resultado como se fossem o efeito de um
+  fator.
+- **Os empates do gerador também vêm da semente,** de modo que ninguém escolhe os casos à mão. O lugar do `design`
+  sorteia duas vezes: `k = 1` dá os casos e `k = 2` dá a ordem, com a mesma mensagem dos outros sorteios
+  (`draw:<runbook>:<linha>:<coluna>:<k>:<i>`). A mesma semente dá os mesmos casos na mesma ordem.
+- **O desenho é uma lista de casos,** que o `foreach (caso in d)` percorre. Cada caso tem:
+  - um campo por fator (`caso.tom`);
+  - o `case`, o número do caso na ordem em que foi gerado, a partir de 1;
+  - o `repeat`, qual repetição ele é, a partir de 1.
+
+  O `len(d)` é o número de rodadas. Os campos se leem como vieram: para mudar um, copie-o para uma variável sua
+  (`t = caso.tom;`).
+- **O `--dry` conta antes de rodar,** por exemplo:
+
+  ```
+  L7 design d: pairwise(intencao, tom, tamanho, juiz) · ~12 cases of 48 combinations × 5 repeats = ~60 runs · 2 points per run: up to ~120 inferences
+  ```
+
+  - **Ele conta os casos e as rodadas.** As perguntas dentro do laço vêm marcadas `per caso of d` e somam as
+    inferências. Um `superpose` num laço diz quantos mundos dá.
+  - **O `~` é porque a semente desempata o gerador:** outra semente pode dar um caso a mais ou a menos. Com
+    `--seed`, a conta é a daquela rodada.
+  - **Os argumentos do `main` contam.** Valem os da linha de comando (`kli run --dry x.runbook vezes=3`) ou os padrões,
+    desde que o `main` nunca os mude.
+  - **Os níveis que só existem quando a linha roda** (um `read()`, um sorteio) ficam para a hora, e o `--dry` diz o
+    porquê.
+- **Rastro:** o evento `design` traz:
+  - o nome, o jeito, os fatores, os casos, as combinações, as repetições e as rodadas;
+  - os níveis de cada caso (`levels`);
+  - a ordem das rodadas como pares `[caso, repetição]` (`order`).
+
+  Com isso, os casos se auditam sem refazer os sorteios. O `kli run` mostra
+  `L7 design d → 12 cases · pairwise of intencao, tom, tamanho, juiz, 48 combinations · × 5 = 60 runs · in the order
+  the seed drew`.
+- **Fica para depois:** a análise dos resultados por nível e por par (a parte 2) e um solver de restrições (a parte 3).
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1470,8 +1560,8 @@ text main() {
 - **A versão compacta de uma skill.**
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
-`skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²) e `prereg.ts` (o
-pré-registro); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+`skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²), `prereg.ts` (o
+pré-registro) e `design.ts` (os casos de um desenho); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1692,7 +1782,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
-   0.18.0). Faltam o motor combinatório e o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   0.18.0). Do motor combinatório, os fatores e os desenhos estão feitos (Kli 0.20.0); faltam a análise e o solver, e
+   depois o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

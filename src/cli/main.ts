@@ -516,6 +516,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  world        L${e.line ?? "?"} ${short(e.case)} · ${secs(e.ms)} · ${e.ok ? [e.vars?.length ? `changed ${e.vars.join(", ")}` : "changed no variable", e.changed?.length ? `files ${e.changed.join(", ")}${e.patch ? ` (${e.patch})` : ""}` : ""].filter(Boolean).join(" · ") : `failed: ${e.error}`}`;
     case "collapse":
       return `${time}  collapse     L${e.line ?? "?"} → ${short(e.chosen)} ${e.by === "alone" ? "(the only world that ended)" : `of ${e.worlds.join(", ")}`}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`;
+    case "design":
+      return `${time}  design       L${e.line ?? "?"} ${e.name} · ${e.how}(${e.factors.join(", ")}) · ${e.cases} case${e.cases === 1 ? "" : "s"} of ${e.product}${e.repeat > 1 ? ` × ${e.repeat} repeats = ${e.runs} runs` : ""}`;
   }
 }
 
@@ -836,7 +838,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     }
     // check() runs where kli runs: what it finds there, said before anything runs
     const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;
-    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check));
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check, prereg ? undefined : args.seed, args.vars));
     if (prereg) console.log(dim(`pre-registered in ${prereg.file}: the seed comes from NIST's first pulse from ${shownTime(new Date(prereg.p.pulse.from))} on`, useColor(process.stdout)));
     return EXIT.ok;
   }
