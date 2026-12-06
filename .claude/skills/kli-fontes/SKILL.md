@@ -21,7 +21,7 @@ description: As regras das fontes de inferência do Kli, em três níveis (local
 
 | Tipo | Campos | Provedores |
 |---|---|---|
-| `machine` | sem `host`/`ssh` é esta máquina; `ssh` ou `host`, `jump` (`ssh -J`), `sshOptions` | `server` {`port`, `tunnel?`, `model?`, `extra?`} ou `cli` {`command`, `args?`, `model?`} |
+| `machine` | sem `host`/`ssh` é esta máquina; `ssh` ou `host`, `jump` (`ssh -J`), `sshOptions` | `server` {`port`, `tunnel?`, `model?`, `extra?`} ou `cli` {`command`, `args?`, `agentArgs?`, `model?`} |
 | `google` | `project`, `region?` (`global` por padrão), `apiKeyEnv?` (sem chave, vale o login do `gcloud`) | quem fez o modelo (`google`, `deepseek-ai`...) |
 | `anthropic` | `apiKeyEnv?` | `anthropic` |
 | `api` | `url`, `apiKeyEnv?` (qualquer serviço compatível com OpenAI) | quem fez o modelo |

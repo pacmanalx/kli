@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { entropyName, entropyUrl, setEntropy, validateConfig } from "../src/core/config.ts";
+import { connectionNow, resolveRef } from "../src/core/locations.ts";
+import { CLI_PRESETS } from "../src/core/presets.ts";
 import { ConfigError } from "../src/core/types.ts";
 
 const base = () => ({
@@ -64,6 +66,24 @@ test("/entropy: an address as typed is made whole, the source takes its name fro
   expect(setEntropy(one, "lab").entropy).toBeUndefined();
   expect(() => setEntropy(one, "rf")).toThrow('there is no source of entropy "rf" (there is lab)');
   expect(() => setEntropy(one, "nist", "http://lab:8787")).toThrow(/NIST's beacon, built in/);
+});
+
+test("agentArgs: a CLI Kli knows gets them as an agent, never in plan mode nor isolated; the config says where they cannot go", () => {
+  const withChrome = (p: Record<string, unknown>, where: Record<string, unknown> = {}) => ({
+    ...base(),
+    locations: { ...base().locations, laptop: { type: "machine", ...where, providers: { claude: { type: "cli", command: "claude", model: "opus", ...p } } } },
+  });
+  const c = validateConfig(withChrome({ agentArgs: ["--chrome"] }));
+  const modes = (connectionNow(c, resolveRef(c, "laptop/claude/opus")) as { modes?: Record<string, string[]> }).modes!;
+  expect(modes.agent).toEqual([...CLI_PRESETS.claude!.modes.agent, "--chrome"]);
+  expect(modes.plan).toEqual(CLI_PRESETS.claude!.modes.plan);
+  expect(modes.isolated).toEqual(CLI_PRESETS.claude!.modes.isolated);
+  // the preset itself is not changed for the other CLIs
+  expect(CLI_PRESETS.claude!.modes.agent).not.toContain("--chrome");
+  expect(() => validateConfig(withChrome({ agentArgs: "--chrome" }))).toThrow(/"agentArgs" is a list of arguments, as \["--chrome"\]/);
+  expect(() => validateConfig(withChrome({ agentArgs: ["--chrome"], args: ["-p", "{prompt}"] }))).toThrow(/a CLI with "args" of its own runs as they say/);
+  expect(() => validateConfig(withChrome({ agentArgs: ["--chrome"], command: "my-cli" }))).toThrow(/"agentArgs" is for a CLI Kli knows \(claude, agy, opencode, kimi\)/);
+  expect(() => validateConfig(withChrome({ agentArgs: ["--chrome"] }, { ssh: "admin@192.168.10.230" }))).toThrow(/a CLI on another machine runs isolated/);
 });
 
 test("a config from before locations says so", () => {

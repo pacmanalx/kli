@@ -148,6 +148,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Sem tempo-limite** (03/11/2026): um CLI roda até terminar ou até o Esc. Os presets não têm `timeoutMs`, e um
   `timeoutMs` que tenha ficado na configuração é ignorado.
 - **Args próprios:** um CLI com `args` na configuração roda como eles dizem, sem modos.
+- **Argumentos só do agente** (`agentArgs`, 06/12/2026, decisão do Alexandre): num CLI que o Kli conhece, a lista entra
+  no fim do modo agente (`locations.ts`), nunca no plan nem no isolado. Serve ao que o CLI só liga por flag no `-p`:
+  o Claude in Chrome do Claude Code (`--chrome`; sem ele, nenhuma ferramenta `mcp__claude-in-chrome__*`). A
+  validação recusa o campo com `args` próprios, num CLI fora de `CLI_PRESETS` e num CLI de outra máquina (`host` ou
+  `ssh`, que roda isolado). Não use o campo para afrouxar o plan nem o isolado.
 - **CLI que falha** (`cliWhy`, 30/11/2026): o motivo vem do stderr, mas não da última linha cega. As linhas de uma
   caixa (rich, boxen) viram uma, com o título; vale a última linha que diz o que deu errado (fora de caminho de
   arquivo e de linha de pilha), ou a última. O Kimi 1.49 mostrava só `╰───╯`, e o 2.8.1, `See log: …`. O Kimi

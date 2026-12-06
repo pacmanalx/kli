@@ -340,6 +340,15 @@ Sem pasta (o `kli check`) ou noutra máquina (onde a pasta não existe), o CLI r
 comandos, MCP nem URL. Um CLI com argumentos próprios na configuração roda como eles dizem (o `claude-agent` do exemplo continua
 só lendo).
 
+**Argumentos só do agente (`agentArgs`).** Um CLI que o Kli conhece aceita, na configuração, argumentos que entram só
+quando ele trabalha como agente na pasta: `"claude": { "type": "cli", "command": "claude", "model": "sonnet",
+"agentArgs": ["--chrome"] }`. No plan e no isolado, nunca: o plan só lê, e o isolado roda sem ferramentas. O caso que
+trouxe o campo (06/12/2026): o Claude Code liga o Claude in Chrome sozinho na tela dele, mas no `-p`, que é como o Kli
+o roda, só com `--chrome`. Com o campo, as ferramentas `mcp__claude-in-chrome__*` aparecem para o Claude Code como
+agente (20, medido nesse dia), e no plan nenhuma. A configuração recusa o campo num CLI com `args` próprios (eles já
+dizem tudo), num CLI que o Kli não conhece e num CLI de outra máquina, que roda isolado. No formulário do provedor
+(`/model`), o campo é o "As an agent".
+
 **Claude Code isolado com o prompt de sistema do Kli.** Isolado, o Claude Code só responde, e o prompt de sistema
 dele (o de um agente de código, ~3,8 mil tokens) só atrapalha. Por isso o Kli passa o seu sistema em
 `--system-prompt` (vazio, se não houver), e a mensagem vai sem o bloco `<instructions>`. Em 29/11/2026, em 88
@@ -1660,6 +1669,9 @@ e configurações prontas em `examples/`). Um local de cada tipo:
   "openrouter": { "type": "api", "url": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY" }
 }
 ```
+
+Um CLI que o Kli conhece pode levar `"agentArgs"`, argumentos que só entram quando ele trabalha como agente
+(`["--chrome"]` liga o Claude in Chrome no Claude Code; ver Ferramentas).
 
 As fontes de entropia física dos runbooks ficam em `"entropy"`: um nome e o endereço da API de um rfentropy
 (`"lab": { "url": "http://gpubox:8787" }`), para o `pulse("lab")`; o `/entropy` as aponta sem editar o arquivo. O
