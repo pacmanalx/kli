@@ -1270,3 +1270,73 @@ test("slice 5, part 5: worlds that change the folder work in copies of it; only 
   expect(asked).toBe("yes");
   expect(yes.r).toMatchObject({ ok: true, value: "linha\n" });
 });
+
+test("slice 6: a design's cases run in the order the seed draws, each with its factors' levels, case and repeat; the trace keeps them, and the same seed makes them again", async () => {
+  const source = `factor intencao = ["pedir código", "agradecer", "perguntar"];
+factor tom = ["seco", "educado"];
+factor tamanho = ["curto", "longo"];
+text main() {
+    design d = pairwise(intencao, tom, tamanho) exclude (intencao == "agradecer" and tamanho == "longo") repeat 2;
+    text out = "";
+    foreach (caso in d) {
+        bool certo = ?("a mensagem de quem quer $caso.intencao, $caso.tom, pede código?");
+        out += "\${caso.case}.\${caso.repeat}:\${caso.intencao}/\${caso.tom}/\${caso.tamanho}=\${certo};";
+    }
+    return out;
+}`;
+  const seed = seedOf("9f2c")!;
+  const yes: Answerer = (_, last) => (last.includes("pedir código") ? "yes" : "no");
+  const a = await run(source, yes, { seed });
+  const b = await run(source, yes, { seed });
+  expect(a.r.ok).toBe(true);
+  expect(b.r.value).toBe(a.r.value);
+  const rows = (a.r.value as string).split(";").filter(Boolean);
+  const design = a.trace.find((e) => e.type === "design")!;
+  expect(design).toMatchObject({ type: "design", name: "d", how: "pairwise", factors: ["intencao", "tom", "tamanho"], product: 12, repeat: 2, line: 5, runbook: "t" });
+  const cases = design.type === "design" ? design.cases : 0;
+  expect(rows.length).toBe(cases * 2);
+  expect(a.r.inferences).toBe(cases * 2);
+  // every case twice, none that exclude takes out, and every pair of levels that some allowed case has
+  const seen = rows.map((r) => r.split(":")[1]!.split("=")[0]!);
+  expect(seen.some((s) => s.startsWith("agradecer/") && s.endsWith("/longo"))).toBe(false);
+  const pairs: [string, string][] = [["pedir código", "longo"], ["perguntar", "longo"], ["agradecer", "curto"], ["seco", "longo"], ["educado", "curto"]];
+  for (const [x, y] of pairs) expect(seen.some((s) => s.split("/").includes(x) && s.split("/").includes(y))).toBe(true);
+  expect(rows.map((r) => r.split(":")[0]).sort()).toEqual(Array.from({ length: cases }, (_, i) => [`${i + 1}.1`, `${i + 1}.2`]).flat().sort());
+  expect(rows.every((r) => r.endsWith(r.includes(":pedir código/") ? "=true" : "=false"))).toBe(true);
+  // the trace has each case's levels and the runs' order: the audit without the seed
+  if (design.type === "design") {
+    expect(design.levels.length).toBe(cases);
+    expect(design.order.length).toBe(cases * 2);
+    expect(design.order.map(([c, r]) => `${c}.${r}`)).toEqual(rows.map((r) => r.split(":")[0]!));
+  }
+  expect(a.events.find((e) => e.type === "design")).toMatchObject({ type: "design", line: 5, name: "d", cases, runs: cases * 2 });
+  // another seed draws another order
+  const other = await run(source, yes, { seed: seedOf("1")! });
+  expect(other.r.value).not.toBe(a.r.value);
+});
+
+test("slice 6: latin gives the orders of a factor's levels; stratified n cases; a factor's levels are checked as it runs", async () => {
+  const source = `factor opcoes = ["a", "b", "c"];
+factor tom = ["seco", "educado"];
+text main(list<text> niveis = ["x", "y"]) {
+    design q = latin(opcoes);
+    design s = stratified(4, opcoes, tom);
+    text out = "";
+    foreach (o in q) out += join(o.opcoes, "") + " ";
+    foreach (c in s) out += "$c.opcoes$c.tom ";
+    factor dinamico = niveis;
+    design p = product(dinamico, tom);
+    return out + len(p);
+}`;
+  const { r } = await run(source, () => "");
+  expect(r.ok).toBe(true);
+  const [orders, rest] = [(r.value as string).split(" ").slice(0, 3), (r.value as string).split(" ").slice(3)];
+  for (let place = 0; place < 3; place++) expect(new Set(orders.map((o) => o[place])).size).toBe(3);
+  expect(rest.slice(0, 4).every((c) => /^[abc](seco|educado)$/.test(c))).toBe(true);
+  expect(rest.at(-1)).toBe("4");
+  const twice = await run(`text main() { factor a = ["x", "x"]; design d = product(a); return "z"; }`, () => "");
+  expect(twice.r.ok).toBe(false);
+  expect(twice.r.error?.message).toBe("the level x is in the factor twice");
+  const none = await run(`text main() { factor a = ["x", "y"]; design d = product(a) exclude (a == "x" or a == "y"); return "z"; }`, () => "");
+  expect(none.r.error?.message).toBe("exclude takes out every case of d");
+});

@@ -27,7 +27,7 @@ export class RunbookError extends Error {
 
 // ------------------------------------------------------------------ the tree
 
-export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct";
+export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct" | "factor" | "design";
 
 export interface TypeRef {
   name: BaseType;
@@ -153,8 +153,28 @@ export type Stmt =
    * each did and chooses the one that stays.
    */
   | { kind: "superpose"; subject: Ask; cases: Case[]; judge: Ask; span: Span }
+  | Design
   | { kind: "break" | "continue"; span: Span }
   | { kind: "return"; value?: Expr; span: Span };
+
+/**
+ * `design d = pairwise(intencao, tom) exclude (intencao == "agradecer" and tom == "irritado") repeat 5;`: the cases
+ * that cover the factors as `how` says, without the combinations an exclude takes out, each run `repeat` times, in an
+ * order the seed draws. Each case is a record with a field per factor (its level), `case` and `repeat`.
+ */
+export interface Design {
+  kind: "design";
+  name: string;
+  /** product, pairwise, cover, latin or stratified, as written (the check says when it is none of them). */
+  how: string;
+  /** cover's strength t, stratified's number of cases: the first argument. */
+  size?: Expr;
+  factors: { name: string; span: Span }[];
+  excludes: Expr[];
+  repeat?: Expr;
+  type: TypeRef;
+  span: Span;
+}
 
 /** `case "a": case "b":` share a body; a body without `break` goes on into the next, as in C. */
 export interface Case {
@@ -330,7 +350,7 @@ function isMarker(source: string, at: number): boolean {
 // ------------------------------------------------------------------ the parser
 
 /** The language's types and words: a name is never one of them (the editor colors and completes them too). */
-export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void"]);
+export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void", "factor", "design"]);
 export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not", "superpose", "collapse"]);
 /** Parts of the language that come in later slices: said by name, not as a syntax error. */
 const LATER: Record<string, string> = {
@@ -545,8 +565,51 @@ class Parser {
   }
 
   declaration(type: TypeRef, name: string): Stmt {
+    if (type.name === "design") return this.design(type, name);
     const init = this.eat("=") ? this.expr() : undefined;
     return { kind: "var", type, name, ...(init && { init }), span: this.spanFrom(type.span.start) };
+  }
+
+  /**
+   * `design d = how(…) exclude (…) repeat k` (after its type and name): the generator, then any excludes and the
+   * repeat, in any order. The generator's arguments are factors by name; cover and stratified take a number first.
+   */
+  private design(type: TypeRef, name: string): Design {
+    const t = this.peek();
+    if (!this.eat("=")) this.fail(`a design says how it covers its factors: design ${name} = pairwise(a, b);`, t);
+    const g = this.peek();
+    const how = this.name("how the design covers its factors: product, pairwise, cover, latin or stratified");
+    this.expect("(", `after ${how}: ${how}(the factors)`);
+    const sized = how === "cover" || how === "stratified";
+    let size: Expr | undefined;
+    if (sized) {
+      size = this.expr();
+      if (!this.eat(",")) this.fail(how === "cover" ? "cover takes the strength and the factors: cover(3, a, b, c)" : "stratified takes how many cases and the factors: stratified(20, a, b)", this.peek());
+    }
+    const factors: Design["factors"] = [];
+    while (!this.at(")")) {
+      const f = this.peek();
+      if (f.kind !== "name" || KEYWORDS.has(f.text) || this.peek(1).text === "(" || this.peek(1).text === "[" || this.peek(1).text === ".")
+        this.fail(`${how} takes factors by name: declare them with factor x = [ … ]; and write ${how}(${sized ? "n, " : ""}x, y)`, f);
+      factors.push({ name: this.name("a factor"), span: this.spanFrom(f.start) });
+      if (!this.eat(",")) break;
+    }
+    this.expect(")", `to close ${how}(…)`);
+    if (!factors.length) this.fail(`${how}() takes the factors it covers`, g);
+    const excludes: Expr[] = [];
+    let repeat: Expr | undefined;
+    for (;;) {
+      const w = this.peek();
+      if (this.eat("exclude")) {
+        this.expect("(", 'after exclude: exclude (tom == "seco" and tamanho == "longo")');
+        excludes.push(this.expr());
+        this.expect(")", "to close exclude (…)");
+      } else if (this.eat("repeat")) {
+        if (repeat) this.fail("a design repeats once: repeat k, with k the times each case runs", w);
+        repeat = this.expr();
+      } else break;
+    }
+    return { kind: "design", name, how, ...(size && { size }), factors, excludes, ...(repeat && { repeat }), type, span: this.spanFrom(type.span.start) };
   }
 
   statement(): Stmt {

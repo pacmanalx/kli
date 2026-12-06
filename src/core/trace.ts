@@ -183,6 +183,11 @@ export type TraceEvent =
   | { type: "world"; case: string; ok: boolean; ms: number; vars?: string[]; changed?: string[]; added?: number; removed?: number; patch?: string; error?: string }
   /** A superpose collapsed: the worlds that ended, the one chosen (by collapse's question, or the only one), and the files it brought to the folder. */
   | { type: "collapse"; worlds: string[]; chosen: string; by: "judge" | "alone"; applied?: string[] }
+  /**
+   * A runbook's design made its cases (with the line): how, the factors, how many cases of how many combinations,
+   * each case's levels in the order generated, the repeats, and the runs' order as [case, repeat].
+   */
+  | { type: "design"; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number; levels: Record<string, unknown>[]; order: [number, number][] }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";

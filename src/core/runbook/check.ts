@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
-import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { HOWS } from "./design.ts";
 import { SEED_FORMAT, seedOf } from "./chance.ts";
 import { SOURCES, ZONED_FORMAT, zonedTime } from "../entropy.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
@@ -51,6 +52,16 @@ export interface Point {
   who: string;
   /** How often it runs: "once", "per idioma · if L7 is yes". */
   where: string;
+  /** The design whose cases the loop it is in goes over (the innermost): --dry multiplies by its runs. */
+  design?: Design;
+}
+
+/** A design, with what --dry needs to count its cases: each factor's levels, as written in its declaration. */
+export interface DesignInfo {
+  stmt: Design;
+  factors: { name: string; levels?: Expr }[];
+  /** main's arguments it reads (in its factors' levels, size, excludes or repeat) that main never changes: --dry knows them. */
+  args: string[];
 }
 
 /** A skill the runbook forces: whole, or one section; with the decisions of env.decide or not. */
@@ -85,6 +96,10 @@ export interface Checked {
   copies: Set<Stmt>;
   /** The functions that come from an included runbook: their name → the include's (its main's function). */
   imported: Map<string, string>;
+  /** The designs it declares, in the order written. */
+  designs: DesignInfo[];
+  /** The superposes inside a loop, each with the design the loop goes over, if it is one: their worlds come each round. */
+  looped: Map<Stmt, Design | undefined>;
 }
 
 /** Another runbook's file and text, read by its path as written and the file that names it. */
@@ -190,6 +205,18 @@ interface Var {
   ref?: TypeRef;
   /** Measured together with others ((a, b) = ?("…")): p() reads the share of the orders it was asked in, whatever its type. */
   joint?: boolean;
+  /** Declared with factor: a design can cover it. */
+  factor?: boolean;
+  /** A factor's levels, as its declaration writes them. */
+  levels?: Expr;
+  /** A design's case (or a list of them): its fields, one per factor, case and repeat. */
+  fields?: Record<string, Var>;
+  /** The design a variable holds. */
+  design?: Design;
+  /** One of main's arguments that main never changes: its value is the command line's or the default, already in --dry. */
+  arg?: boolean;
+  /** A factor's: main's arguments its levels read. */
+  args?: string[];
 }
 
 class Scope {
@@ -206,8 +233,36 @@ class Scope {
   }
 }
 
-const typeOf = (t: TypeRef): Var => ({ type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ref: t });
-const wantOf = (t: TypeRef): Want => ({ type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ...(t.min !== undefined && { min: t.min, max: t.max }), ref: t });
+// a factor is a list of levels, and a design a list of cases (records)
+/** The variables a body changes: what an assignment, a ++, a -- or a joint measurement writes (a field or an item, its variable). */
+function changedNames(body: Stmt): Set<string> {
+  const out = new Set<string>();
+  const base = (e: Expr): string | undefined => (e.kind === "name" ? e.name : e.kind === "member" || e.kind === "index" ? base(e.object) : undefined);
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const n = node as { kind?: string; target?: Expr; targets?: { name: string }[] };
+    if ((n.kind === "assign" || n.kind === "step") && n.target) {
+      const b = base(n.target);
+      if (b) out.add(b);
+    }
+    if (n.kind === "joint") for (const t of n.targets ?? []) out.add(t.name);
+    for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+  };
+  walk(body);
+  return out;
+}
+
+const typeOf = (t: TypeRef): Var =>
+  t.name === "factor" ? { type: "list", factor: true }
+  : t.name === "design" ? { type: "list", of: "struct" }
+  : { type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ref: t };
+const wantOf = (t: TypeRef): Want =>
+  t.name === "factor" || t.name === "design" ? { type: "list" } : { type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ...(t.min !== undefined && { min: t.min, max: t.max }), ref: t };
+/** The functions an exclude may call: they only compute. */
+const PURE = new Set(["len", "split", "join", "round"]);
+/** The types a factor's levels can have. */
+const LEVELS = new Set<SType>(["text", "int", "num", "bool", "any"]);
 const numeric = (t: SType) => t === "int" || t === "num" || t === "any";
 
 /**
@@ -233,6 +288,10 @@ class Checker {
   private readonly uses = new Map<string, Checked>();
   private readonly imported = new Map<string, string>();
   private readonly copies = new Set<Stmt>();
+  private readonly designs: DesignInfo[] = [];
+  /** The designs whose cases the loops being walked go over, the innermost last. */
+  private readonly designLoops: Design[] = [];
+  private readonly looped = new Map<Stmt, Design | undefined>();
   /** Where a problem of an included runbook goes in the list: at its #include. */
   private readonly order = new Map<RunbookError, number>();
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
@@ -263,7 +322,7 @@ class Checker {
     for (const s of this.structs.values())
       for (const f of s.fields) {
         if (!this.known(f.type)) continue;
-        if (f.type.name === "void" || f.type.name === "model") this.err(`a struct's field is a value: ${f.type.name} cannot be one`, f.type.span);
+        if (["void", "model", "factor", "design"].includes(f.type.name)) this.err(`a struct's field is a value: ${f.type.name} cannot be one`, f.type.span);
         else if (!shapeOf(f.type, this.structs, new Set([s.name]))) this.err(`struct ${s.name} contains itself (through ${f.name}): a JSON value has an end`, f.span);
       }
     for (const f of this.program.functions) {
@@ -309,6 +368,8 @@ class Checker {
       uses: this.uses,
       imported: this.imported,
       copies: this.copies,
+      designs: this.designs,
+      looped: this.looped,
     };
   }
 
@@ -437,12 +498,13 @@ class Checker {
   private function(f: Func, globals: Scope): void {
     this.func = f;
     const scope = new Scope(globals);
+    const changed = f.name === "main" ? changedNames(f.body) : undefined;
     this.known(f.returns);
     for (const p of f.params) {
       this.known(p.type);
       if (scope.has(p.name)) this.err(`${p.name} is a parameter twice`, p.span);
       if (p.default) this.expr(p.default, scope, wantOf(p.type));
-      scope.set(p.name, typeOf(p.type));
+      scope.set(p.name, { ...typeOf(p.type), ...(changed && !changed.has(p.name) && { arg: true }) });
     }
     if (f.name !== "main") this.context.push(`in ${f.name}()`);
     this.stmt(f.body, scope);
@@ -462,6 +524,7 @@ class Checker {
   private stmt(s: Stmt, scope: Scope): void {
     switch (s.kind) {
       case "var": {
+        if (s.type.name === "factor") return this.factor(s, scope);
         if (s.type.name === "void") this.err("a variable cannot be void", s.type.span);
         // two words and a ; read as a declaration (R r;): with no such type, they were a task in words
         if (!s.init && s.type.name === "struct" && !this.structs.has(s.type.struct!))
@@ -521,8 +584,11 @@ class Checker {
         if (list.type !== "list" && list.type !== "any") this.err(`foreach goes over a list: ${this.shown(s.list)} is ${list.type}`, s.list.span);
         const inner = new Scope(scope);
         if (s.type) this.known(s.type);
-        inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) });
-        this.loop(`per ${s.name}`, () => this.stmt(s.body, inner));
+        inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }), ...(list.fields && { fields: list.fields }) });
+        // the points in a loop over a design's cases run once per run of it: --dry multiplies
+        if (list.design) this.designLoops.push(list.design);
+        this.loop(`per ${s.name}${list.design ? ` of ${list.design.name}` : ""}`, () => this.stmt(s.body, inner));
+        if (list.design) this.designLoops.pop();
         return;
       }
       case "switch": {
@@ -547,6 +613,8 @@ class Checker {
         return this.joint(s, scope);
       case "superpose":
         return this.superpose(s, scope);
+      case "design":
+        return this.design(s, scope);
       case "break":
         if (!this.loops && !this.switches) this.err("break goes inside a loop or a switch", s.span);
         return;
@@ -582,6 +650,7 @@ class Checker {
     }
     if (t.kind === "member" && !(t.object.kind === "name" && t.object.name === "env")) {
       const o = this.expr(t.object, scope);
+      if (o.fields) return this.err(`a design's case is read as it came: copy what you change to a variable of yours (${t.field} = ${this.shown(t)};)`, t.span);
       if (o.type !== "struct" && o.type !== "any") return this.err(`only env's fields and a struct's take a value: ${this.shown(t.object)} is ${o.type}`, t.span);
       if (o.type === "any") {
         this.expr(s.value, scope);
@@ -666,6 +735,12 @@ class Checker {
           this.err(`${e.object.kind === "call" ? `${e.object.callee}()` : this.shown(e.object)} gives code and out, not ${e.field}`, e.span);
           return { type: "any" };
         }
+        if (o.fields) {
+          const f = o.fields[e.field];
+          if (f) return f;
+          this.err(`${this.shown(e.object)} is a case of a design: it has ${Object.keys(o.fields).join(", ")}, not ${e.field}`, e.span);
+          return { type: "any" };
+        }
         if (o.type === "struct" && o.ref?.struct) {
           const s = this.structs.get(o.ref.struct);
           const f = s?.fields.find((x) => x.name === e.field);
@@ -680,7 +755,7 @@ class Checker {
         const o = this.expr(e.object, scope);
         this.expr(e.index, scope, { type: "int" });
         if (o.type !== "list" && o.type !== "text" && o.type !== "any") this.err(`${this.shown(e.object)} is ${o.type}: only a list or a text takes [ ]`, e.span);
-        return { type: o.type === "text" ? "text" : (o.of ?? "any"), ...(o.type === "list" && o.ref?.of && { ref: o.ref.of }) };
+        return { type: o.type === "text" ? "text" : (o.of ?? "any"), ...(o.type === "list" && o.ref?.of && { ref: o.ref.of }), ...(o.type === "list" && o.fields && { fields: o.fields }) };
       }
       case "call":
         return this.call(e, scope, want);
@@ -720,7 +795,7 @@ class Checker {
       if (drawn && given[0]) {
         const l = given[0];
         if (l.type !== "list" && l.type !== "any") this.err(`${e.callee}() takes a list, and ${this.shown(e.args[0]!)} is ${l.type}`, e.args[0]!.span);
-        else if (l.type === "list") return e.callee === "shuffle" ? l : { type: l.of ?? "any", ...(l.ref?.of && { ref: l.ref.of }) };
+        else if (l.type === "list") return e.callee === "shuffle" ? { ...l, design: undefined } : { type: l.of ?? "any", ...(l.ref?.of && { ref: l.ref.of }), ...(l.fields && { fields: l.fields }) };
       }
       if (e.callee === "pulse") this.pulse(e);
       if (e.callee === "stack" && e.args[0] && this.options.stack) {
@@ -735,6 +810,11 @@ class Checker {
       return { type: b.returns, ...(b.of && { of: b.of }) };
     }
     const f = this.functions.get(e.callee);
+    if (!f && (HOWS as readonly string[]).includes(e.callee)) {
+      this.err(`${e.callee}() makes a design: design d = ${e.callee}(${e.callee === "cover" ? "2, " : e.callee === "stratified" ? "20, " : ""}a, b);, and foreach (c in d) goes over its cases`, e.span);
+      e.args.forEach((a) => this.expr(a, scope));
+      return { type: "any" };
+    }
     if (!f) {
       this.err(`${e.callee}() is not one of Kli's functions nor declared in the runbook`, e.span);
       e.args.forEach((a) => this.expr(a, scope));
@@ -747,7 +827,7 @@ class Checker {
     // a call to an included runbook is a line of --dry, with the points where it asks a model (the ones of the
     // runbooks it calls too): the call itself asks no one
     const child = this.uses.get(e.callee);
-    if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: askedIn(child.points) } });
+    if (child) this.points.push({ marker: e, who: "runbook", where: this.context.join(" · ") || "once", runbook: { file: child.program.file, points: askedIn(child.points) }, ...this.inDesign() });
     return typeOf(f.returns);
   }
 
@@ -856,7 +936,7 @@ class Checker {
     this.orders(e, token);
     if (e.orElse) this.expr(e.orElse, scope, want && want.type !== "option" ? want : { type: "text" });
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e) });
+    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
     if (token.kind === "json") return want && "ref" in want && want.ref ? typeOf(want.ref) : { type: "list", of: "text" };
     return { type: token.kind === "option" || token.kind === "text" ? "text" : token.kind };
   }
@@ -873,7 +953,7 @@ class Checker {
     this.orders(e, token);
     if (e.orElse) this.expr(e.orElse, scope);
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e) });
+    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
     return { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) };
   }
 
@@ -938,7 +1018,7 @@ class Checker {
     this.orders(e, token);
     if (e.orElse) this.expr(e.orElse, scope, { type: "list" });
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e) });
+    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
   }
 
   /**
@@ -948,6 +1028,7 @@ class Checker {
    */
   private superpose(s: Extract<Stmt, { kind: "superpose" }>, scope: Scope): void {
     if (this.worlds) this.err("a superpose inside a world: the worlds do not split again", s.span);
+    if (this.loops) this.looped.set(s, this.designLoops.at(-1));
     const q = s.subject;
     for (const p of q.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
     if (q.model || q.think || q.from || q.orders || q.orElse || q.examples.length)
@@ -996,6 +1077,122 @@ class Checker {
     return Object.entries(node).some(([k, v]) => k !== "span" && this.touches(v, seen));
   }
 
+  /** The design whose cases the walk is in, for a point. */
+  private inDesign(): { design?: Design } {
+    const d = this.designLoops.at(-1);
+    return d ? { design: d } : {};
+  }
+
+  /** `factor tom = ["seco", "educado"];`: a list of levels (texts, numbers or yes and no) that a design can cover. */
+  private factor(s: Extract<Stmt, { kind: "var" }>, scope: Scope): void {
+    if (scope.has(s.name)) this.err(`${s.name} is already declared here`, s.span);
+    if (!s.init) {
+      this.err(`a factor has its levels: factor ${s.name} = ["a", "b"];`, s.span);
+      scope.set(s.name, { type: "list", factor: true });
+      return;
+    }
+    const v = this.expr(s.init, scope, { type: "list" });
+    if (v.type !== "list" && v.type !== "any") this.err(`a factor's levels come in a list: factor ${s.name} = ["a", "b"];, and this is ${v.type}`, s.init.span);
+    else if (v.of && !LEVELS.has(v.of)) this.err(`a factor's levels are texts, numbers or yes and no, and these are ${v.of}`, s.init.span);
+    if (s.name === "repeat") this.err("a factor named repeat would hide which repeat a case is: give it another name", s.span);
+    scope.set(s.name, { type: "list", ...(v.of && v.of !== "any" && { of: v.of }), factor: true, levels: s.init, args: this.argsIn(s.init, scope) });
+  }
+
+  /**
+   * `design d = pairwise(a, b) exclude (…) repeat k;`: the factors it covers, by name; what exclude may use (the
+   * factors' levels, values in scope, operators and the functions that only compute: no model); and the fields of its
+   * cases, one per factor, case and repeat.
+   */
+  private design(s: Design, scope: Scope): void {
+    if (scope.has(s.name)) this.err(`${s.name} is already declared here`, s.span);
+    const n = s.factors.length;
+    const how = s.how;
+    if (!(HOWS as readonly string[]).includes(how)) this.err(`${how}() is not a design: product, pairwise, cover(t, …), latin or stratified(n, …)`, s.span);
+    else if (how === "pairwise" && n < 2) this.err("pairwise covers the pairs of two or more factors: with one, it is product(x)", s.span);
+    else if (how === "latin" && n !== 1) this.err("latin orders the levels of one factor: latin(x), each order a case", s.span);
+    else if (how === "latin" && s.excludes.length) this.err("latin gives orders of all the levels: there is nothing for exclude to take out", s.excludes[0]!.span);
+    if (s.size) {
+      this.expr(s.size, scope, { type: "int" });
+      const k = s.size.kind === "literal" ? s.size.value : undefined;
+      if (typeof k === "number" && (!Number.isInteger(k) || k < 1)) this.err(`${how}'s ${how === "cover" ? "strength" : "number of cases"} is a whole number, 1 or more`, s.size.span);
+      else if (how === "cover" && typeof k === "number" && k > n) this.err(`cover(${k}, …) covers ${k}-tuples, and it has ${n} factor${n === 1 ? "" : "s"}`, s.size.span);
+    }
+    const fields: Record<string, Var> = {};
+    const levels = new Scope(scope);
+    const seen = new Set<string>();
+    const factors: DesignInfo["factors"] = [];
+    const args = new Set<string>();
+    for (const f of s.factors) {
+      if (seen.has(f.name)) this.err(`${f.name} is in ${how}() twice`, f.span);
+      seen.add(f.name);
+      const v = scope.find(f.name);
+      if (!v) this.err(`${f.name} is not declared: factor ${f.name} = ["a", "b"];`, f.span);
+      else if (!v.factor) this.err(`${f.name} is not a factor: a design covers the ones declared as factor ${f.name} = [ … ];`, f.span);
+      const level: Var = { type: v?.of ?? "any" };
+      fields[f.name] = how === "latin" ? { type: "list", ...(v?.of && { of: v.of }) } : level;
+      levels.set(f.name, level);
+      factors.push({ name: f.name, ...(v?.levels && { levels: v.levels }) });
+      for (const a of v?.args ?? []) args.add(a);
+    }
+    fields.case = { type: "int" };
+    fields.repeat = { type: "int" };
+    for (const x of s.excludes) {
+      if (!this.pure(x)) continue;
+      // the factors' names there are the levels of the case it looks at
+      if (!this.names(x).some((name) => seen.has(name))) this.err(`this exclude names none of ${s.name}'s factors: it would take out every case or none`, x.span);
+      this.expr(x, levels, { type: "bool" });
+    }
+    if (s.repeat) {
+      this.expr(s.repeat, scope, { type: "int" });
+      const k = s.repeat.kind === "literal" ? s.repeat.value : undefined;
+      if (typeof k === "number" && (!Number.isInteger(k) || k < 1)) this.err("repeat is how many times each case runs, a whole number from 1", s.repeat.span);
+    }
+    for (const x of [s.size, s.repeat, ...s.excludes]) if (x) for (const a of this.argsIn(x, scope)) args.add(a);
+    scope.set(s.name, { type: "list", of: "struct", fields, design: s });
+    this.designs.push({ stmt: s, factors, args: [...args] });
+  }
+
+  /** Whether an exclude only computes: no question, no task, no function that reads, writes, draws or asks. */
+  private pure(e: Expr): boolean {
+    let ok = true;
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as Expr;
+      if (n.kind === "ask" || n.kind === "task") {
+        this.err("exclude decides in code, from the levels: a question or a task has no place in it", n.span);
+        ok = false;
+        return;
+      }
+      if (n.kind === "call" && !PURE.has(n.callee)) {
+        this.err(`exclude decides in code, from the levels: ${n.callee}() has no place in it (${[...PURE].join(", ")} do)`, n.span);
+        ok = false;
+      }
+      for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+    };
+    walk(e);
+    return ok;
+  }
+
+  /** The variable names an expression reads. */
+  /** main's arguments an expression reads, which main never changes. */
+  private argsIn(e: Expr, scope: Scope): string[] {
+    return [...new Set(this.names(e).filter((n) => scope.find(n)?.arg))];
+  }
+
+  private names(e: Expr): string[] {
+    const out: string[] = [];
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as Expr;
+      if (n.kind === "name") out.push(n.name);
+      for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+    };
+    walk(e);
+    return out;
+  }
+
   /** A task: the values it cites, who does it; it gives the model's last message, a text. */
   private task(e: Task, scope: Scope, want?: Want): Var {
     // !("…") where a yes or no, a case, a number or JSON goes: a ? typed as !, or C's ! for not
@@ -1008,7 +1205,7 @@ class Checker {
     if (asked) this.err(`a task gives a text, not ${asked}: a question is ?("…")${want!.type === "bool" ? ", and not is written not" : ""}`, e.span);
     for (const p of e.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
     const who = (e.model && this.named("!", e.model, scope, e.span)) || "env.model";
-    this.points.push({ marker: e, who, where: this.context.join(" · ") || "once" });
+    this.points.push({ marker: e, who, where: this.context.join(" · ") || "once", ...this.inDesign() });
     return { type: "text" };
   }
 

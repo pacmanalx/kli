@@ -17,12 +17,13 @@ import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, EntropyConfig, StackConfig } from "../types.ts";
 import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
-import { below, Chance, newSeed, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
-import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type Token } from "./check.ts";
+import { below, Chance, newSeed, numbers, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
+import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type DesignInfo, type Token } from "./check.ts";
+import { combos, cover, latin, levelKey, product, PRODUCT_MAX, productSize, runs, stratified, Validity, type Constraint } from "./design.ts";
 import { shapeLabel } from "./shape.ts";
 import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { findSkill, skillFolders } from "./skills.ts";
-import { parseRunbook, RunbookError, type Ask, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
  * Runs a checked runbook. Kli is the interpreter: it walks the tree, keeps the variables, counts and loops; a model is
@@ -86,6 +87,8 @@ export type RunbookEvent = (
   | { type: "print"; line: number; text: string }
   /** A loop's round: foreach x in a list of total (index from 1), and the item. */
   | { type: "loop"; line: number; name: string; index: number; total: number; item: string }
+  /** A design made its cases: how, how many (and of how many combinations), the repeats and the runs. */
+  | { type: "design"; line: number; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number }
   /** Another runbook (included, or by run()) starts or ends. */
   | { type: "call"; phase: "start" | "end"; line: number; name: string; ms?: number; error?: string }
 ) & {
@@ -300,6 +303,24 @@ export function mainArguments(main: Func, raw: Record<string, string>): Map<stri
       continue;
     }
     out.set(p.name, fromCommandLine(p, v));
+  }
+  return out;
+}
+
+/**
+ * main's arguments as --dry knows them, before anything runs: the command line's, or the default when it only
+ * computes. One that is missing or does not read is left out (the run says why).
+ */
+export function dryArguments(main: Func | undefined, raw: Record<string, string>): Map<string, Value> {
+  const out = new Map<string, Value>();
+  const unknown = (name: string, at: Span): never => {
+    throw new RunbookError(`${name} has its value only as it runs`, at);
+  };
+  for (const p of main?.params ?? []) {
+    try {
+      if (raw[p.name] !== undefined) out.set(p.name, fromCommandLine(p, raw[p.name]!));
+      else if (p.default) out.set(p.name, pureValue(p.default, unknown));
+    } catch {}
   }
   return out;
 }
@@ -696,6 +717,9 @@ export class RunbookRunner {
       case "joint":
         await this.joint(s, frame);
         return;
+      case "design":
+        await this.design(s, frame);
+        return;
       case "superpose":
         await this.superpose(s, frame);
         return;
@@ -705,6 +729,43 @@ export class RunbookRunner {
       case "return":
         return { kind: "return", value: s.value ? await this.eval(s.value, frame) : null };
     }
+  }
+
+  /**
+   * design d = how(…) exclude (…) repeat k: the cases, from the factors' levels and the run's draws (the generator's
+   * ties and the order of the runs), as records with a field per factor, case (its number, in the order generated) and
+   * repeat. The trace keeps how many and each case's levels; the seed makes them again.
+   */
+  private async design(s: Design, frame: Frame): Promise<void> {
+    const at = s.span;
+    const factors = s.factors.map((f) => this.fit((frame.find(f.name) ?? this.globals.find(f.name) ?? this.fail(`${f.name} is not declared`, f.span)).value, { name: "factor", span: f.span }, f.span) as Value[]);
+    const size = s.size ? await this.eval(s.size, frame) : undefined;
+    const repeat = s.repeat ? await this.eval(s.repeat, frame) : 1;
+    if (typeof repeat !== "number" || !Number.isInteger(repeat) || repeat < 1) this.fail(`repeat is how many times each case runs, a whole number from 1, and this is ${show(repeat)}`, s.repeat!.span);
+    const read = (name: string, span: Span): Value => (frame.find(name) ?? this.globals.find(name) ?? this.fail(`${name} is not declared`, span)).value;
+    let cases: number[][];
+    try {
+      cases = designCases(s, factors, size, read, this.chance.draw(this.name, at));
+    } catch (e) {
+      if (e instanceof RunbookError) throw e;
+      return this.fail((e as Error).message, at);
+    }
+    const order = runs(cases.length, repeat as number, this.chance.draw(this.name, at));
+    const records: Value[] = order.map((r) => {
+      const c = cases[r.case - 1]!;
+      const record: { [field: string]: Value } = {};
+      s.factors.forEach((f, i) => (record[f.name] = s.how === "latin" ? c.map((j) => factors[0]![j]!) : factors[i]![c[i]!]!));
+      record.case = r.case;
+      record.repeat = r.repeat;
+      return record;
+    });
+    frame.define(s.name, { value: records, type: s.type });
+    const names = s.factors.map((f) => f.name);
+    const all = s.how === "latin" ? cases.length : productSize(factors.map((f) => f.length));
+    // each case's levels, in the order generated, and the runs' order by case and repeat: the audit without the seed
+    const levels = cases.map((c) => (s.how === "latin" ? { [names[0]!]: c.map((j) => factors[0]![j]!) } : Object.fromEntries(names.map((n, i) => [n, factors[i]![c[i]!]!]))));
+    this.sink(s.span.line).record({ type: "design", name: s.name, how: s.how, factors: names, cases: cases.length, product: all, repeat: repeat as number, runs: records.length, levels, order: order.map((r) => [r.case, r.repeat]) });
+    this.o.onEvent?.({ type: "design", line: s.span.line, name: s.name, how: s.how, factors: names, cases: cases.length, product: all, repeat: repeat as number, runs: records.length });
   }
 
   /**
@@ -946,6 +1007,11 @@ export class RunbookRunner {
       case "list":
         if (!Array.isArray(v)) this.fail(`expected a list, and this is ${kindOf(v)}`, at);
         return type.of ? (v as Value[]).map((x) => this.fit(x, type.of!, at)) : v;
+      case "factor":
+        return factorLevels(v, at);
+      case "design":
+        if (!Array.isArray(v)) this.fail(`expected a design's cases, and this is ${kindOf(v)}`, at);
+        return v;
       case "struct": {
         const s = this.checked.structs.get(type.struct!)!;
         if (!v || typeof v !== "object" || Array.isArray(v)) return this.fail(`expected a ${s.name}, and this is ${kindOf(v)}`, at);
@@ -1880,6 +1946,8 @@ function zero(t: TypeRef, structs: Map<string, StructDecl>): Value {
     case "text":
       return "";
     case "list":
+    case "factor":
+    case "design":
       return [];
     case "struct": {
       const s = structs.get(t.struct!);
@@ -1893,6 +1961,197 @@ function zero(t: TypeRef, structs: Map<string, StructDecl>): Value {
 /** A JSON token's type, as written: list<Divergencia>. */
 function shapeName(t: Extract<Token, { kind: "json" }>): string {
   return shapeLabel(t.shape);
+}
+
+/** A factor's levels: a list with something in it, of texts, numbers or yes and no, none twice. */
+function factorLevels(v: Value, at: Span): Value[] {
+  if (!Array.isArray(v) || !v.length) throw new RunbookError(`a factor's levels are a list with something in it, and this is ${Array.isArray(v) ? "an empty list" : kindOf(v)}`, at);
+  for (const [i, x] of v.entries()) {
+    if (typeof x !== "string" && typeof x !== "number" && typeof x !== "boolean") throw new RunbookError(`a factor's levels are texts, numbers or yes and no, and level ${i + 1} is ${kindOf(x)}`, at);
+    if (v.findIndex((y) => equal(x, y)) < i) throw new RunbookError(`the level ${show(x)} is in the factor twice`, at);
+  }
+  return v;
+}
+
+/**
+ * A design's cases, as each factor's level index (for latin, the orders of its one factor's levels): the excludes
+ * worked out into the level tuples they take out, then the generator, with the draws of `next`. The run and --dry
+ * (which counts them before anything runs) both come here. `read` gives a value an exclude reads that is not one of
+ * the factors.
+ */
+export function designCases(s: Design, factors: Value[][], size: Value | undefined, read: (name: string, at: Span) => Value, next: () => number): number[][] {
+  const levels = factors.map((f) => f.length);
+  const whole = (v: Value | undefined, what: string): number => {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new RunbookError(`${what} is a whole number from 1, and this is ${show(v ?? null)}`, s.size?.span ?? s.span);
+    return v;
+  };
+  if (s.how === "latin") return latin(levels[0]!, next);
+  const names = s.factors.map((f) => f.name);
+  const constraints: Constraint[] = s.excludes.map((x) => {
+    // the factors it names: each combination of their levels, worked out once
+    const named = [...new Set(names.filter((n) => mentions(x, n)))].map((n) => names.indexOf(n)).sort((a, b) => a - b);
+    const size = productSize(named.map((f) => levels[f]!));
+    if (size > PRODUCT_MAX) throw new RunbookError(`this exclude names factors with ${size} combinations of levels, more than ${PRODUCT_MAX}: split it in several excludes`, x.span);
+    const forbidden = new Set<string>();
+    for (const c of combos(named.map((f) => levels[f]!))) {
+      const bound = new Map(named.map((f, j) => [names[f]!, factors[f]![c[j]!]!]));
+      if (truthy(pureValue(x, (name, at) => (bound.has(name) ? bound.get(name)! : read(name, at))))) forbidden.add(levelKey(c));
+    }
+    return { factors: named, forbidden };
+  });
+  const validity = new Validity(levels, constraints);
+  let cases: number[][];
+  switch (s.how) {
+    case "product":
+      cases = product(levels, validity);
+      break;
+    case "pairwise":
+      cases = cover(2, levels, validity, next);
+      break;
+    case "cover": {
+      const t = whole(size, "cover's strength");
+      if (t > levels.length) throw new RunbookError(`cover(${t}, …) covers ${t}-tuples, and it has ${levels.length} factors`, s.size!.span);
+      cases = cover(t, levels, validity, next);
+      break;
+    }
+    case "stratified":
+      cases = stratified(whole(size, "stratified's number of cases"), levels, validity, next);
+      break;
+    default:
+      throw new RunbookError(`${s.how}() is not a design: product, pairwise, cover(t, …), latin or stratified(n, …)`, s.span);
+  }
+  if (!cases.length) throw new RunbookError(`exclude takes out every case of ${s.name}`, s.span);
+  return cases;
+}
+
+/** Whether an expression reads a name. */
+function mentions(e: unknown, name: string): boolean {
+  if (!e || typeof e !== "object") return false;
+  if (Array.isArray(e)) return e.some((x) => mentions(x, name));
+  const n = e as Expr;
+  if (n.kind === "name" && n.name === name) return true;
+  return Object.entries(n).some(([k, v]) => k !== "span" && mentions(v, name));
+}
+
+/**
+ * An exclude's expression, worked out with the levels of a case: the part of the language that only computes (the
+ * check lets nothing else in), as eval does it, without waiting for anything.
+ */
+export function pureValue(e: Expr, read: (name: string, at: Span) => Value): Value {
+  const fail = (message: string, at: Span): never => {
+    throw new RunbookError(message, at);
+  };
+  switch (e.kind) {
+    case "literal":
+      return e.value;
+    case "text":
+      return e.parts.map((p) => (typeof p === "string" ? p : show(pureValue(p, read)))).join("");
+    case "list":
+      return e.items.map((x) => pureValue(x, read));
+    case "name":
+      return read(e.name, e.span);
+    case "member": {
+      const o = pureValue(e.object, read);
+      if (o && typeof o === "object" && !Array.isArray(o) && e.field in o) return o[e.field]!;
+      return fail(`${kindOf(o)} has no field ${e.field}`, e.span);
+    }
+    case "index": {
+      const o = pureValue(e.object, read);
+      const i = pureValue(e.index, read);
+      if (typeof i !== "number" || !Number.isInteger(i)) return fail(`an index is a whole number, and this is ${kindOf(i)}`, e.index.span);
+      if (Array.isArray(o) || typeof o === "string") {
+        if (i < 0 || i >= o.length) return fail(`there is no item ${i}: ${Array.isArray(o) ? "the list" : "the text"} has ${o.length}`, e.index.span);
+        return o[i]!;
+      }
+      return fail(`only a list or a text takes [ ], and this is ${kindOf(o)}`, e.span);
+    }
+    case "unary": {
+      const v = pureValue(e.operand, read);
+      if (e.op === "not") return !truthy(v);
+      if (typeof v !== "number") return fail(`- goes before a number, and this is ${kindOf(v)}`, e.span);
+      return -v;
+    }
+    case "binary": {
+      if (e.op === "and") return truthy(pureValue(e.left, read)) && truthy(pureValue(e.right, read));
+      if (e.op === "or") return truthy(pureValue(e.left, read)) || truthy(pureValue(e.right, read));
+      const a = pureValue(e.left, read);
+      const b = pureValue(e.right, read);
+      if (e.op === "==") return equal(a, b);
+      if (e.op === "!=") return !equal(a, b);
+      if (e.op === "<" || e.op === "<=" || e.op === ">" || e.op === ">=") {
+        if (!((typeof a === "number" && typeof b === "number") || (typeof a === "string" && typeof b === "string"))) return fail(`${e.op} compares two numbers or two texts, not ${kindOf(a)} and ${kindOf(b)}`, e.span);
+        const x = a as number | string;
+        const y = b as number | string;
+        return e.op === "<" ? x < y : e.op === "<=" ? x <= y : e.op === ">" ? x > y : x >= y;
+      }
+      return arithmetic(e.op, a, b, e.span);
+    }
+    case "call": {
+      const args = e.args.map((x) => pureValue(x, read));
+      const text = (i: number, what: string): string => (typeof args[i] === "string" ? (args[i] as string) : fail(`${e.callee}()'s ${what} is a text, and this is ${kindOf(args[i] ?? null)}`, e.args[i]?.span ?? e.span));
+      switch (e.callee) {
+        case "len": {
+          const v = args[0];
+          return Array.isArray(v) || typeof v === "string" ? v.length : fail(`len() measures a list or a text, and this is ${kindOf(v ?? null)}`, e.span);
+        }
+        case "split":
+          return text(0, "text").split(text(1, "separator"));
+        case "join": {
+          const list = args[0];
+          return Array.isArray(list) ? list.map(show).join(text(1, "separator")) : fail(`join()'s first argument is a list, and this is ${kindOf(list ?? null)}`, e.span);
+        }
+        case "round": {
+          const [x, digits = 0] = args;
+          if (typeof x !== "number") return fail(`round() takes a number, and this is ${kindOf(x ?? null)}`, e.span);
+          if (typeof digits !== "number" || !Number.isInteger(digits) || digits < 0 || digits > 15) return fail("round()'s second argument is how many digits after the point, 0 to 15", e.span);
+          const k = 10 ** digits;
+          return Math.round(x * k) / k;
+        }
+      }
+      return fail(`exclude decides in code, from the levels: ${e.callee}() has no place in it`, e.span);
+    }
+    default:
+      return fail("exclude decides in code, from the levels: a question or a task has no place in it", e.span);
+  }
+}
+
+/**
+ * What --dry says of a design before anything runs: its cases, counted with `seed` (the draws break the generator's
+ * ties, so another seed may give a few more or fewer), the combinations they come from and the runs. `args` are
+ * main's, as --dry knows them (dryArguments). Unknown, with why, when the levels, an exclude or the repeat come only
+ * as it runs.
+ */
+export function designPreview(d: DesignInfo, runbook: string, seed: string, args?: ReadonlyMap<string, Value>): { cases: number; product: number; repeat: number; runs: number } | { unknown: string } {
+  const s = d.stmt;
+  // main's arguments that main never changes have the value --dry was given (or the default); the rest come as it runs
+  const unknown = (name: string, at: Span): Value => {
+    if (d.args.includes(name) && args?.has(name)) return args.get(name)!;
+    throw new RunbookError(`${name} has its value only as it runs`, at);
+  };
+  // a value that needs more than computing (a draw, a file, a model) comes as it runs, too
+  const value = (e: Expr, later: string): Value => {
+    try {
+      return pureValue(e, unknown);
+    } catch (x) {
+      if (x instanceof RunbookError && x.message.endsWith("only as it runs")) throw x;
+      throw new RunbookError(later, e.span);
+    }
+  };
+  try {
+    const factors = d.factors.map((f) => {
+      if (!f.levels) throw new RunbookError(`the levels of ${f.name} come only as it runs`, s.span);
+      return factorLevels(value(f.levels, `the levels of ${f.name} come only as it runs`), f.levels.span);
+    });
+    const size = s.size ? value(s.size, `${s.how}'s ${s.how === "cover" ? "strength" : "number of cases"} comes only as it runs`) : undefined;
+    const repeat = s.repeat ? value(s.repeat, "the repeat comes only as it runs") : 1;
+    if (typeof repeat !== "number" || !Number.isInteger(repeat) || repeat < 1) return { unknown: "its repeat is not a whole number from 1" };
+    // the same draw the run makes first at the design's place
+    const cases = designCases(s, factors, size, unknown, numbers(seed, `draw:${runbook}:${s.span.line}:${s.span.col}:1`));
+    const all = s.how === "latin" ? cases.length : productSize(factors.map((f) => f.length));
+    return { cases: cases.length, product: all, repeat, runs: cases.length * repeat };
+  } catch (e) {
+    return { unknown: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /** As in C: zero, an empty text and an empty list are false. */

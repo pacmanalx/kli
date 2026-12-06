@@ -262,6 +262,14 @@ collapse ?("…");` runs each case as a world from the same variables, in a copy
 a model chooses the one that stays: only its files come to the folder, asked as an edit. `chi2(answers, categories)` is
 Pearson's χ² p-value against equal shares; `examples/dado.runbook` tells Kli's die from a model's.
 
+**Experiment designs.** `factor tone = ["dry", "polite", "angry"];` declares a factor, and `design d =
+pairwise(intent, tone, length) exclude (…) repeat 5;` makes the cases: every combination (`product`), every pair of
+levels in some case (`pairwise`, or `cover(t, …)` for every combination of `t` factors), a Latin square's orders
+(`latin`) or `n` even cases (`stratified`). `exclude` takes out in code the combinations that make no sense, and the
+generator covers the rest. The runs go in a drawn order, and the generator's ties come from the seed too: no one picks
+the cases by hand, and the same seed makes them again. `foreach (c in d)` goes over the cases (`c.tone`, `c.case`,
+`c.repeat`), and `--dry` counts the cases, the runs and the inferences before spending.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.
