@@ -235,6 +235,8 @@ export interface Decision {
   seeds?: number[];
   /** The distribution behind the answer, when asked for (a runbook's p()), or why it could not be read. */
   spread?: Spread | Unread;
+  /** The answer came back from the trace of the run a replay follows: no model was asked. */
+  replayed?: boolean;
 }
 
 export interface AskOptions {

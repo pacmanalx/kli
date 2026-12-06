@@ -29,11 +29,19 @@ export interface Args {
   pulse?: string;
   /** `kli run <file> --prereg <file>`: the pre-registration the run follows; its pulse gives the seed. */
   prereg?: string;
+  /**
+   * `kli run <file> --replay [session]`, `kli run --replay <session>`: follow a run from its trace (the file's last run,
+   * or its run in that session), giving its steps back up to the first one that is not its.
+   */
+  replay?: { session?: string };
 }
 
 export class ArgsError extends Error {
   override name = "ArgsError";
 }
+
+/** A session's id, or the start of one, as kli sessions lists them: 20261206-143512-a1b2. */
+const SESSION = /^\d{8}-\d/;
 
 /** How many words each subcommand takes after it. */
 const SUBCOMMANDS: Partial<Record<Command, number>> = { init: 0, locations: 0, models: 1, check: 1, sessions: 1, stats: 0, stackbuilder: 0, runbookbuilder: 1, golem: 0 };
@@ -53,6 +61,7 @@ export function parseArgs(argv: string[]): Args {
   let seed: string | undefined;
   let pulse: string | undefined;
   let prereg: string | undefined;
+  let replay: Args["replay"];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--") {
@@ -74,6 +83,11 @@ export function parseArgs(argv: string[]): Args {
     } else if (a === "--prereg" || a.startsWith("--prereg=")) {
       prereg = a === "--prereg" ? argv[++i] : a.slice("--prereg=".length);
       if (!prereg) throw new ArgsError("--prereg needs the pre-registration's file: kli run x.runbook --prereg x.prereg.json");
+    }
+    else if (a === "--replay" || a.startsWith("--replay=")) {
+      // the session is optional: a word after --replay is one only when it looks like a session's id (20261206-143512…)
+      const value = a === "--replay" ? (SESSION.test(argv[i + 1] ?? "") ? argv[++i] : undefined) : a.slice("--replay=".length);
+      replay = value ? { session: value } : {};
     }
     else if (a === "-p" || a === "--print") print = true;
     else if (a === "-m" || a === "--model") {
@@ -100,11 +114,18 @@ export function parseArgs(argv: string[]): Args {
   if (model && stack) throw new ArgsError("--model and --stack: choose one (a stack has its own models)");
   const [first, ...rest] = positional;
   // kli run takes a .runbook file; "kli run the tests" stays a prompt; kli prereg writes what a run will be
-  if ((first === "run" && (rest[0]?.endsWith(".runbook") || dry)) || first === "prereg") {
+  if ((first === "run" && (rest[0]?.endsWith(".runbook") || dry || replay)) || first === "prereg") {
     const verb = first;
     if (stack) throw new ArgsError(`--stack does not go with kli ${verb}: the runbook says which models it asks (env.model, env.decide)`);
-    const [file, ...pairs] = rest;
-    if (!file) throw new ArgsError(`kli ${verb} needs a runbook: kli ${verb} hello.runbook${verb === "prereg" ? " --pulse 14:00" : ""}`);
+    // kli run --replay <session> takes the runbook from the run it replays
+    const named = !replay || rest[0]?.endsWith(".runbook");
+    const file = named ? rest[0] : undefined;
+    const pairs = named ? rest.slice(1) : rest;
+    if (replay && verb === "run") {
+      if (!file && !replay.session) throw new ArgsError("--replay needs the runbook or the session of the run: kli run x.runbook --replay (its last run), or kli run --replay 20261206-143512-a1b2");
+      if (dry || seed || prereg) throw new ArgsError(`${dry ? "--dry" : seed ? "--seed" : "--prereg"} does not go with --replay: a replay runs from the seed of the run it follows`);
+    }
+    if (!file && !replay) throw new ArgsError(`kli ${verb} needs a runbook: kli ${verb} hello.runbook${verb === "prereg" ? " --pulse 14:00" : ""}`);
     const vars: Record<string, string> = {};
     for (const pair of pairs) {
       const m = /^([\p{L}_][\p{L}\p{N}_]*)=(.*)$/su.exec(pair);
@@ -112,14 +133,15 @@ export function parseArgs(argv: string[]): Args {
       vars[m[1]!] = m[2]!;
     }
     if (verb === "prereg") {
-      if (!file.endsWith(".runbook")) throw new ArgsError(`kli prereg takes a file that ends in .runbook, not ${file}`);
+      if (replay) throw new ArgsError("--replay goes with kli run: kli run x.runbook --replay");
+      if (!file?.endsWith(".runbook")) throw new ArgsError(`kli prereg takes a file that ends in .runbook, not ${file}`);
       if (!pulse) throw new ArgsError("kli prereg needs the time of the pulse the seed will come from: kli prereg x.runbook --pulse 14:00 (NIST's first pulse from then on)");
       if (seed || prereg || dry) throw new ArgsError(`${seed ? "--seed" : prereg ? "--prereg" : "--dry"} does not go with kli prereg: the seed is the pulse's`);
       return { command: "prereg", id: file, vars, model, pulse, print, json };
     }
     if (pulse) throw new ArgsError("--pulse goes with kli prereg; a run takes its pulse from the pre-registration: kli run x.runbook --prereg x.prereg.json");
     if (seed && prereg) throw new ArgsError("--seed and --prereg: the pre-registration's pulse gives the seed; choose one");
-    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }), ...(prereg && { prereg }) };
+    return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }), ...(prereg && { prereg }), ...(replay && { replay }) };
   }
   // a runbook's name with something stuck after it is a typo or two command lines joined, not a prompt: in the VS Code
   // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026)
@@ -128,6 +150,7 @@ export function parseArgs(argv: string[]): Args {
   if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
   if (seed) throw new ArgsError("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
   if (prereg) throw new ArgsError("--prereg goes with kli run: kli run x.runbook --prereg x.prereg.json");
+  if (replay) throw new ArgsError("--replay goes with kli run: kli run x.runbook --replay");
   if (pulse) throw new ArgsError("--pulse goes with kli prereg: kli prereg x.runbook --pulse 14:00");
   const takes = first ? SUBCOMMANDS[first as Command] : undefined;
   if (!print && takes !== undefined && rest.length <= takes) return { command: first as Command, id: rest[0], model, days, print, json, ...(stack && { stack }), ...(permissionMode && { permissionMode }) };
@@ -170,6 +193,8 @@ Options:
       --permission-mode <m>  default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)
       --seed <hex>        kli run with an earlier run's seed: the same draws, and the same answers where a server takes a seed
       --prereg <file>     kli run as pre-registered: the seed from its pulse (waited for), refused if the run differs
+      --replay [session]  kli run following a run from its trace (the runbook's last, or the one in that session): its
+                          answers and what it changed come back, up to the first step that differs; from there on it runs
       --json              machine-readable output
   -h, --help              show this help
   -v, --version           show the version

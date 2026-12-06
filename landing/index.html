@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.22.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.23.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.22.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.23.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1805,7 +1805,7 @@ Hello, Ana
         <div class="feature-icon">🎲</div>
         <h3>Sorte e incerteza</h3>
         <p>
-          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu, e <code>pulse("lab")</code>, uma de uma fonte física sua, que o <code>/entropy</code> aponta. <code>orders</code> separa o lugar de uma opção do que ela é, e <code>superpose</code> roda os ramos de uma decisão para um juiz escolher o que fica. <code>chi2()</code> diz se um modelo é um dado justo, e <code>factor</code> e <code>design</code> geram os casos de um experimento (<code>pairwise</code>, <code>cover</code>, <code>latin</code>, <code>stratified</code>), numa ordem que a semente sorteia, <code>analyze()</code> diz quais níveis e pares pesam no resultado, e <code>solve()</code> passa as restrições a um solver seu, com a semente para os empates.
+          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu, e <code>pulse("lab")</code>, uma de uma fonte física sua, que o <code>/entropy</code> aponta. <code>orders</code> separa o lugar de uma opção do que ela é, e <code>superpose</code> roda os ramos de uma decisão para um juiz escolher o que fica. <code>chi2()</code> diz se um modelo é um dado justo, e <code>factor</code> e <code>design</code> geram os casos de um experimento (<code>pairwise</code>, <code>cover</code>, <code>latin</code>, <code>stratified</code>), numa ordem que a semente sorteia, <code>analyze()</code> diz quais níveis e pares pesam no resultado, <code>solve()</code> passa as restrições a um solver seu, com a semente para os empates, e o <code>--replay</code> segue o rastro de uma rodada, sem perguntar de novo, até o primeiro passo diferente.
         </p>
       </div>
     </div>
@@ -2166,8 +2166,12 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
         <p>Fatores, <code>pairwise</code>, <code>cover</code>, <code>latin</code> e <code>stratified</code>, com <code>exclude</code>, <code>repeat</code> e a ordem sorteada; o <code>analyze()</code> por nível e por par, com o intervalo de 95% e um teste por fator; e o <code>solve()</code>: o modelo transforma o pedido em restrições, um solver da configuração acha a resposta numa cerca, e o modelo a explica.</p>
       </li>
       <li>
-        <h4>Runbooks: replay, <code>parallel foreach</code> e voto <span class="status designed">desenhada</span></h4>
-        <p>Refazer uma rodada pelo rastro, sem perguntar de novo; os itens de uma lista ao mesmo tempo; e várias respostas para uma decisão.</p>
+        <h4>Runbooks: o replay <span class="status done">pronto</span></h4>
+        <p>O <code>kli run --replay</code> segue o rastro de uma rodada e devolve o que ela recebeu, sem perguntar de novo e sem refazer o que mudou a pasta, até o primeiro passo diferente; dali em diante roda de verdade, e a tela marca a linha.</p>
+      </li>
+      <li>
+        <h4>Runbooks: o voto e o <code>parallel foreach</code> <span class="status next">em andamento</span></h4>
+        <p>Vários modelos respondendo a mesma decisão (<code>?[a, b, c]("…")</code>), com o <code>??</code> quando não há maioria; e os itens de uma lista ao mesmo tempo, até as vagas de cada servidor.</p>
       </li>
       <li>
         <h4>Runbooks no editor: o runbookbuilder no VS Code, o depurador e o chat <span class="status designed">desenhada</span></h4>

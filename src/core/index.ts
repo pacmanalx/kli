@@ -287,6 +287,7 @@ export { newSeed, SEED_FORMAT, seedOf } from "./runbook/chance.ts";
 export { readSolution, solverFence, STATUSES, type SolveInput } from "./runbook/solve.ts";
 export { EntropyError, givenTime, nistPulse, physicalHealth, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, type PhysicalPulse, type Pulse } from "./entropy.ts";
 export { preregDiffers, preregFile, PreregError, preregister, readPrereg, sha256, witness, type Prereg } from "./runbook/prereg.ts";
+export { readTape, Replay, TAPE, type Step, type Tape } from "./runbook/replay.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export {

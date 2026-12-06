@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { KLI_DIR } from "../config.ts";
@@ -12,7 +13,7 @@ import type { Router } from "../router.ts";
 import { Session, type ToolEvent } from "../session.ts";
 import { stackOutputs } from "../stack.ts";
 import { StackRunner } from "../stack-run.ts";
-import type { RescueMode, TaggedTrace } from "../trace.ts";
+import type { ReplayEffect, RescueMode, StoredEvent, TaggedTrace, TraceEvent } from "../trace.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, EntropyConfig, SolverConfig, StackConfig } from "../types.ts";
@@ -24,7 +25,8 @@ import { shapeLabel } from "./shape.ts";
 import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { analyse, report, type Row } from "./analysis.ts";
 import { findSkill, skillFolders } from "./skills.ts";
-import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput } from "./solve.ts";
+import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput, type SolverRun } from "./solve.ts";
+import { Replay, TAPE, type Tape } from "./replay.ts";
 import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
@@ -51,6 +53,12 @@ export interface RunbookOptions {
   onEvent?: (e: RunbookEvent) => void;
   /** How a runbook that run() reads is checked: its skills, stacks and models (as kli run checks the first one). */
   check?: { resolve?: (ref: string) => string; options?: CheckOptions };
+  /**
+   * kli run --replay: the run to follow, from its trace. Its steps come back without asking a model or doing them again
+   * (a question, a task, a function that changes the folder, a solver, a pulse), from its seed, up to the first step
+   * that is not its; from there on the run runs. What only reads runs again.
+   */
+  replay?: Tape;
 }
 
 /** What a surface shows while a runbook runs. */
@@ -74,6 +82,8 @@ export type RunbookEvent = (
       sample?: [number, number];
       /** Asked in several orders: which order, of how many. */
       order?: [number, number];
+      /** The answer came back from the run a replay follows: no model was asked. */
+      replayed?: boolean;
       error?: string;
     }
   /** A question asked in several orders, after them: each order's answer, the one kept and its share; a tie was drawn. */
@@ -83,9 +93,11 @@ export type RunbookEvent = (
   /** A superpose collapsed into one of its worlds: by collapse's question, or the only one that ended; the files it brought. */
   | { type: "collapse"; line: number; chosen: string; alone?: boolean; applied?: string[] }
   /** A task starts (before its tools show) and ends. */
-  | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; fallbackOf?: string; ms?: number; steps?: number; changed?: string[]; error?: string }
-  /** A Kli function (read, write, bash…), or a tool a task used (inTask). */
-  | { type: "tool"; line: number; label: string; ok: boolean; summary: string; inTask?: boolean }
+  | { type: "task"; phase: "start" | "end"; line: number; text: string; model: string; fallbackOf?: string; ms?: number; steps?: number; changed?: string[]; replayed?: boolean; error?: string }
+  /** A Kli function (read, write, bash…), or a tool a task used (inTask); replayed: given back by a replay, not done again. */
+  | { type: "tool"; line: number; label: string; ok: boolean; summary: string; inTask?: boolean; replayed?: boolean }
+  /** A replay stopped following the run it replays here: how many steps it gave back, and why; from here on it runs. */
+  | { type: "replay"; line: number; replayed: number; why: string }
   | { type: "print"; line: number; text: string }
   /** A loop's round: foreach x in a list of total (index from 1), and the item. */
   | { type: "loop"; line: number; name: string; index: number; total: number; item: string }
@@ -141,6 +153,11 @@ export interface RunbookResult {
   fallbacks: number;
   /** Each line that asked a model, ran a task or called a runbook, in the order they first ran. */
   lines: LineMeasure[];
+  /**
+   * A replay: the session of the run it followed, how many steps it gave back from its trace, and where it stopped
+   * following it and why (none: it followed it to the end).
+   */
+  replayed?: { session: string; steps: number; ended?: { runbook?: string; line: number; why: string } };
 }
 
 /** What the config's fallback did with a run that stopped on an error. */
@@ -390,6 +407,8 @@ export class RunbookRunner {
   private given: PermissionMode;
   /** The run's master seed and its draws, shared with the runbooks it calls. */
   private chance = new Chance();
+  /** The run a replay follows, shared with the runbooks it calls. */
+  private replay?: Replay;
   /** The included runbooks and the ones run() read, each a runner of its own, made on first use. */
   private readonly children = new Map<string, RunbookRunner>();
   /** The cases of each design made in this run (the list itself), with what analyze shows of it: its levels in order. */
@@ -438,6 +457,7 @@ export class RunbookRunner {
     const c: RunbookRunner = new RunbookRunner(checked, { ...this.o, onEvent: this.o.onEvent && ((e) => this.o.onEvent!({ ...e, runbook: e.runbook ?? c.name })) });
     c.home = this.home;
     c.chance = this.chance;
+    c.replay = this.replay;
     c.totals = this.totals;
     c.measures = this.measures;
     c.reasoners = this.reasoners;
@@ -476,14 +496,26 @@ export class RunbookRunner {
 
   async run(args: Map<string, Value>, raw: Record<string, string> = {}): Promise<RunbookResult> {
     const started = performance.now();
-    // the seed comes from kli run --seed, else from the system's generator; env.seed may set it before the first draw
-    this.chance = new Chance(this.o.seed ?? newSeed(), this.o.seed !== undefined);
+    // the seed comes from kli run --seed, else from the system's generator; env.seed may set it before the first draw;
+    // a replay starts from the seed of the run it follows, as that run did (given, or for env.seed to change)
+    const tape = this.o.replay;
+    this.chance = tape ? new Chance(tape.seed, tape.given) : new Chance(this.o.seed ?? newSeed(), this.o.seed !== undefined);
     const seed = this.chance.seed;
+    let ended: { runbook?: string; line: number; why: string } | undefined;
+    this.replay = tape && new Replay(tape, (why, runbook, line) => {
+      const replayed = this.replay!.replayed;
+      ended = { ...(runbook !== this.name && { runbook }), line, why };
+      this.o.trace.record({ type: "replay", of: tape.session, replayed, why }, { runbook, line });
+      this.o.onEvent?.({ type: "replay", line, replayed, why, ...(runbook !== this.name && { runbook }) });
+    });
     this.raw = raw;
     this.done = [];
     this.dropped = 0;
     const file = relative(this.home, resolve(this.checked.program.file)) || this.checked.program.file;
-    this.o.trace.record({ type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }), ...(this.o.prereg && { prereg: this.o.prereg }) }, { runbook: this.name });
+    this.o.trace.record(
+      { type: "runbook", name: this.name, phase: "start", file, args: raw, seed, ...(this.chance.given && { given: true }), ...(this.o.prereg && { prereg: this.o.prereg }), tape: TAPE, ...(this.o.model && { model: this.o.model }), ...(tape && { replays: tape.session }) },
+      { runbook: this.name },
+    );
     // the seed came from a pulse (a pre-registration's): the pulse goes with it, whole, for anyone to check at NIST
     if (this.o.pulse) this.o.trace.record({ type: "pulse", ...this.o.pulse }, { runbook: this.name });
     const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, seeded: 0, ...this.totals, lines: [] };
@@ -503,6 +535,7 @@ export class RunbookRunner {
       this.o.workspace.mode = this.given;
     }
     Object.assign(result, this.totals, { ms: Math.round(performance.now() - started), seed: this.chance.seed, draws: this.chance.draws, seeded: this.chance.seeded, lines: [...this.measures.values()] });
+    if (tape) result.replayed = { session: tape.session, steps: this.replay!.replayed, ...(ended && { ended }) };
     const returned = result.value !== undefined && result.value !== null ? (typeof result.value === "string" ? result.value : JSON.stringify(result.value)) : undefined;
     const where = result.error?.where ? `${basename(result.error.where.file)} ` : "";
     this.o.trace.record(
@@ -519,6 +552,7 @@ export class RunbookRunner {
         ...(result.interrupted && { interrupted: true }),
         ...(result.error && { error: `${where}${result.error.at ? `line ${result.error.at.line}: ` : ""}${result.error.message}` }),
         ...(result.lines.length && { lines: result.lines }),
+        ...(result.replayed && { replayed: result.replayed.steps }),
         ...(returned !== undefined && { content: returned }),
       },
       { runbook: this.name },
@@ -838,6 +872,8 @@ export class RunbookRunner {
       });
       this.env = { ...w.env };
     };
+    // worlds that change the folder work in copies the trace does not keep: they run again, from here on
+    if (this.checked.copies.has(s)) this.replay?.end("a superpose whose worlds change the folder runs them again: the trace does not keep their copies", this.name, line);
     const home = this.ws;
     const n = ++this.superposed;
     let store: { dir: string; snapshots: Snapshots; repo?: Repo } | undefined;
@@ -1399,6 +1435,8 @@ export class RunbookRunner {
     const cut = token.kind !== "text" && token.kind !== "json";
     const think = this.reasoners.has(a.model) && (a.e.think || cut) ? "own" : a.e.think ? "cot" : undefined;
     const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.skills && { skills: a.skills }), ...(think && { think }) };
+    const replayed = this.replay && this.replayedAnswer(a, request);
+    if (replayed) return replayed;
     const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(a.model);
     this.totals.inferences++;
@@ -1409,12 +1447,48 @@ export class RunbookRunner {
     return d;
   }
 
+  /**
+   * The answer the run a replay follows got here, when it asked the same model the same message: given back, with no
+   * request. The place's seeds go on counting as if it had asked, so the draws and seeds after it are the run's.
+   */
+  private replayedAnswer(a: Asking, request: AskRequest): Decision | undefined {
+    const stack = a.model.startsWith(STACK);
+    const asked = stack ? stackPrompt(request) : askMessages(request).at(-1)!.content;
+    const step = this.replay!.take("decide", this.name, a.line, `${a.model}\n${asked}`);
+    if (step?.event.type !== "decide") return undefined;
+    const e = step.event;
+    const r = e.replay!;
+    if (a.temperature > 0 && !stack) this.chance.seeds(this.name, a.e.span);
+    this.chance.seeded += e.seeds?.length ?? 0;
+    if (r.reasoned) this.reasoners.add(a.model);
+    return {
+      ...(r.value !== undefined && { value: r.value }),
+      asked,
+      raw: "",
+      model: e.model,
+      ...(e.fallbackOf && { fallbackOf: e.fallbackOf }),
+      ms: 0,
+      retried: e.retried,
+      ...(e.thought && { thought: true }),
+      ...(request.think && { think: request.think }),
+      inputTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      costUsd: 0,
+      ...(e.seeds && { seeds: e.seeds }),
+      ...(r.spread && { spread: r.spread }),
+      ...(r.value === undefined && e.error && { error: e.error }),
+      replayed: true,
+    };
+  }
+
   /** A decision, where it is kept: the line's measures, the trace (with the exact message the model got) and the screen. */
   private decided(a: Asking, token: Token, d: Decision, value: Value | undefined, x: { fallback?: boolean; p?: number; spread?: Spread; unread?: string; order?: [number, number]; position?: number } = {}): void {
     const { line, question } = a;
     // a joint measurement's answer as the model chose it: tipo: bug; urgente: yes
     const said = token.kind === "choice" && token.joint && typeof d.value === "string" && value !== undefined && !x.fallback ? d.value : undefined;
-    this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
+    // an answer a replay gave back is not a new one: the line's measures keep only what models answered
+    if (!d.replayed) this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
       ms: d.ms,
       inputTokens: d.inputTokens,
       outputTokens: d.outputTokens,
@@ -1446,6 +1520,9 @@ export class RunbookRunner {
       ...(x.position !== undefined && { position: x.position }),
       ...(x.p !== undefined && x.spread && { p: rounded(x.p), spread: Object.fromEntries(Object.entries(x.spread.probs).map(([k, p]) => [k, rounded(p)])), mass: rounded(x.spread.mass) }),
       ...(x.unread && { unread: x.unread }),
+      // what a replay gives back in the place of asking: what was read from the answer, before a choice's item
+      replay: { model: a.model, ...(d.value !== undefined && { value: d.value }), ...(d.spread && { spread: d.spread }), ...(this.reasoners.has(a.model) && { reasoned: true }) },
+      ...(d.replayed && { replayed: true }),
       ...(why && { error: why }),
       content: d.asked,
     });
@@ -1465,6 +1542,7 @@ export class RunbookRunner {
       ...(x.p !== undefined && { p: x.p }),
       ...(a.sample && { sample: a.sample }),
       ...(x.order && { order: x.order }),
+      ...(d.replayed && { replayed: true }),
       ...(why && { error: why }),
     });
   }
@@ -1543,9 +1621,7 @@ export class RunbookRunner {
    * is not in the format.
    */
   private async askStack(name: string, r: AskRequest, line: number): Promise<Decision> {
-    const messages = askMessages(r);
-    const examples = r.examples.map(([q, a]) => `<example>\n<question>${q}</question>\n<answer>${a}</answer>\n</example>`);
-    const prompt = [messages[0]!.content, ...examples, messages.at(-1)!.content].join("\n\n");
+    const prompt = stackPrompt(r);
     const runner = new StackRunner(this.o.router, this.sink(line), name, markerStack(this.o.config, name), { instructions: this.o.config.instructions, root: this.ws.root, sources: this.o.config.sources });
     const d: Decision = { asked: prompt, raw: "", model: `stack ${name}`, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
     const read = r.think === "cot" ? readReasoned : readAnswer;
@@ -1588,6 +1664,18 @@ export class RunbookRunner {
     const model = e.model ? this.named(e.model, frame, e.span) : this.model(e.span);
     if (model.startsWith(STACK)) this.fail(`a task goes to one model, and ${model.slice(STACK.length)} is a stack: a stack answers questions, ?("…")`, e.span);
     const message = [...vars.map(([k, v]) => `<var name="${k}">${cutMiddle(v, VALUE_MAX)}</var>`), text].join("\n");
+    // the run a replay follows gave the same model the same task here: its last message comes back, and what it
+    // changed is in the folder already (the replay does not do it again)
+    const step = this.replay?.take("task", this.name, line, `${model}\n${message}`);
+    if (step?.event.type === "task" && step.event.replay) {
+      const t = step.event;
+      const back = t.replay!;
+      const files = t.changed ?? [];
+      this.sink(line).record({ type: "task", model: t.model, ms: 0, steps: t.steps, ...(files.length && { changed: files }), chars: back.text.length, ...(t.fallbackOf && { fallbackOf: t.fallbackOf }), replay: back, replayed: true, content: message });
+      this.world?.said.push(`Line ${line}, the task !("${text}") ended saying:\n${cutMiddle(back.text, WORLD_SAID)}`);
+      this.o.onEvent?.({ type: "task", phase: "end", line, text, model: t.model, ...(t.fallbackOf && { fallbackOf: t.fallbackOf }), ms: 0, steps: t.steps, changed: files, replayed: true });
+      return back.text;
+    }
     const instructions = [this.o.config.instructions, this.skillsFor()].filter(Boolean).join("\n\n");
     const session = new Session(this.o.router, this.sink(line), instructions || undefined, this.ws);
     session.model = model;
@@ -1625,7 +1713,7 @@ export class RunbookRunner {
     // the fallback answered the task's last step: the model asked is said with it
     const fallbackOf = r.fallback && (r.fallback.failed[0]?.provider ?? r.fallback.from);
     if (fallbackOf) this.totals.fallbacks++;
-    this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(fallbackOf && { fallbackOf }), ...(r.notice && { error: r.notice }), content: message });
+    this.sink(line).record({ type: "task", model: r.ref, ms, steps: r.steps, ...(files.length && { changed: files }), chars: r.text.length, ...(fallbackOf && { fallbackOf }), replay: { model, text: r.text }, ...(r.notice && { error: r.notice }), content: message });
     this.world?.said.push(`Line ${line}, the task !("${text}") ended saying:\n${cutMiddle(r.text, WORLD_SAID)}`);
     this.o.onEvent?.({ type: "task", phase: "end", line, text, model: r.ref, ...(fallbackOf && { fallbackOf }), ms, steps: r.steps, changed: files, ...(r.notice && { error: r.notice }) });
     return r.text;
@@ -1640,10 +1728,34 @@ export class RunbookRunner {
 
   // ---------------------------------------------------------------- Kli's functions
 
-  private tool(name: string, label: string, result: ToolResult, ms: number, at: Span): void {
-    this.sink(at.line).record({ type: "tool", name, detail: label, ok: result.ok, ms, summary: result.summary });
+  /** A Kli function's call, in the trace and on screen; `replay`: what a replay gives back of one that changes the folder. */
+  private tool(name: string, label: string, result: ToolResult, ms: number, at: Span, replay?: ReplayEffect): void {
+    this.sink(at.line).record({ type: "tool", name, detail: label, ok: result.ok, ms, summary: result.summary, ...(replay && { replay }) });
     this.o.onEvent?.({ type: "tool", line: at.line, label, ok: result.ok, summary: result.summary });
     if (!result.ok) this.fail(`${label}: ${result.output}`, at);
+  }
+
+  /**
+   * A function that changes the folder (write, append, bash, check) at the step where the run a replay follows called
+   * it with the same (`key`): what it gave back, without doing it again; undefined to do it now.
+   */
+  private replayedEffect(name: string, label: string, key: string, at: Span): ReplayEffect | undefined {
+    const step = this.replay?.take("tool", this.name, at.line, `${name}\n${key}`);
+    if (step?.event.type !== "tool" || !step.event.replay) return undefined;
+    const t = step.event;
+    this.sink(at.line).record({ type: "tool", name, detail: label, ok: true, ms: 0, summary: t.summary, replay: t.replay!, replayed: true });
+    this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: t.summary, replayed: true });
+    return t.replay!;
+  }
+
+  /** The pulse the run a replay follows took here, of the same source and time: given back, without fetching it again. */
+  private replayedPulse(source: string, asked: string | undefined, at: Span): Extract<StoredEvent, { type: "pulse" }> | undefined {
+    const step = this.replay?.take("pulse", this.name, at.line, `${source}\n${asked ?? ""}`);
+    if (step?.event.type !== "pulse") return undefined;
+    const { ts: _ts, session: _session, stack: _stack, node: _node, runbook: _runbook, line: _line, rescue: _rescue, ...pulse } = step.event;
+    this.sink(at.line).record({ ...(pulse as TraceEvent), ms: 0, replayed: true } as TraceEvent);
+    this.o.onEvent?.({ type: "tool", line: at.line, label: `Pulse(${source})`, ok: true, summary: `${"url" in step.event ? "from the physical source" : `pulse ${step.event.index}`} · ${step.event.output.slice(0, 16)}…`, replayed: true });
+    return step.event;
   }
 
   private async builtin(e: Extract<Expr, { kind: "call" }>, frame: Frame): Promise<Value> {
@@ -1675,8 +1787,13 @@ export class RunbookRunner {
       case "write":
       case "append": {
         const path = text(0, "path");
-        const r = await this.ws.writeText(path, show(args[1] ?? null), e.callee === "append");
-        this.tool("Write", `${e.callee === "append" ? "Append" : "Write"}(${path})`, r, ms(), at);
+        const content = show(args[1] ?? null);
+        const label = `${e.callee === "append" ? "Append" : "Write"}(${path})`;
+        // what was written goes into what it is called with by its SHA-256: a replay gives back only the same
+        const key = `${label}\n${createHash("sha256").update(content).digest("hex")}`;
+        if (this.replayedEffect("Write", label, key, at)) return null;
+        const r = await this.ws.writeText(path, content, e.callee === "append");
+        this.tool("Write", label, r, ms(), at, { key });
         return null;
       }
       case "glob": {
@@ -1729,6 +1846,8 @@ export class RunbookRunner {
       case "sleep": {
         const wait = args[0];
         if (typeof wait !== "number" || wait < 0) return this.fail("sleep() takes a duration: sleep(10s), sleep(5min)", at);
+        // the run a replay follows waited here and went on: the wait happened already
+        if (this.replay?.following) return null;
         const signal = this.o.signal;
         await new Promise<void>((done, stop) => {
           const abort = () => {
@@ -1790,6 +1909,8 @@ export class RunbookRunner {
             return this.fail((err as Error).message, e.args[0]!.span);
           }
           if (args[1] !== undefined) return this.fail(`pulse("${source}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, e.args[1]!.span);
+          const back = this.replayedPulse(source, undefined, at);
+          if (back && "url" in back) return physicalSeed(back);
           const label = `Pulse(${source})`;
           let p: PhysicalPulse;
           try {
@@ -1808,6 +1929,9 @@ export class RunbookRunner {
           from = zonedTime(text(1, "time"));
           if (!from) return this.fail(`pulse()'s time is ${ZONED_FORMAT}, not "${args[1]}"`, e.args[1]!.span);
         }
+        const asked = args[1] === undefined ? undefined : (args[1] as string);
+        const back = this.replayedPulse("nist", asked, at);
+        if (back && "uri" in back) return pulseSeed(back as unknown as Pulse);
         const label = "Pulse(nist)";
         let p: Pulse;
         try {
@@ -1816,7 +1940,7 @@ export class RunbookRunner {
           if (this.o.signal?.aborted) throw err;
           return this.fail(`pulse(): ${(err as Error).message}`, at);
         }
-        this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
+        this.sink(at.line).record({ type: "pulse", ...p, ms: ms(), ...(asked !== undefined && { asked }) });
         this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `pulse ${p.index} of ${shownTime(new Date(p.time))} · checked · ${p.output.slice(0, 16)}…` });
         return pulseSeed(p);
       }
@@ -1985,10 +2109,13 @@ export class RunbookRunner {
       return this.fail(`check(): ${(e as Error).message}`, at);
     }
     if (!found.command) return this.fail(`check(): ${found.why}`, at);
+    const label = `Check(${found.command.length > 80 ? found.command.slice(0, 79) + "…" : found.command})`;
+    const back = this.replayedEffect("Check", label, found.command, at);
+    if (back) return { code: back.code ?? null, out: back.out ?? "" };
     const r = await runIn(found.root, found.command, this.o.signal, found.fence instanceof Fence ? found.fence : undefined);
     const n = r.output ? r.output.split("\n").length : 0;
     const summary = `${r.code === null ? "stopped" : `exit ${r.code}`} · ${n} line${n === 1 ? "" : "s"}`;
-    this.tool("Check", `Check(${r.command.length > 80 ? r.command.slice(0, 79) + "…" : r.command})`, { ok: true, output: "", summary }, r.ms, at);
+    this.tool("Check", label, { ok: true, output: "", summary }, r.ms, at, { key: found.command, code: r.code, out: r.output });
     return { code: r.code, out: r.output };
   }
 
@@ -2017,7 +2144,10 @@ export class RunbookRunner {
     this.chance.seeded++;
     const input: SolveInput = { problem: args[1] ?? null, seed, ...(limit !== undefined && { limit: Math.round(limit) }) };
     const sent = JSON.stringify(input);
-    const r = await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.o.signal);
+    // the run a replay follows sent the same to the same solver here: what it answered comes back
+    const step = this.replay?.take("solve", this.name, at.line, `${name}\n${sent}`);
+    const back = step?.event.type === "solve" ? step.event : undefined;
+    const r: SolverRun = back ? { code: back.code, out: back.output, err: back.errors ?? "", ms: 0 } : await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.o.signal);
     if (this.o.signal?.aborted) throw new Error("interrupted");
     const read = r.code === 0 ? readSolution(r.out) : { problem: `${name} ${solverFailed(r)}` };
     const value = "value" in read ? read.value : undefined;
@@ -2037,6 +2167,7 @@ export class RunbookRunner {
       input: sent,
       output: r.out,
       ...(r.err.trim() && { errors: cutMiddle(r.err.trim(), 4000) }),
+      ...(back && { replayed: true }),
     });
     const took = `${(r.ms / 1000).toFixed(1)}s`;
     this.o.onEvent?.({ type: "tool", line: at.line, label: `Solve(${name})`, ok: !!value, summary: value ? `${value.status}${objective !== undefined ? ` · objective ${show(objective)}` : ""} · seed ${seed} · ${took}` : `failed · ${took}` });
@@ -2049,11 +2180,24 @@ export class RunbookRunner {
   }
 
   private async bash(command: string, at: Span): Promise<Value> {
+    const label = `Bash(${command.length > 80 ? command.slice(0, 79) + "…" : command})`;
+    const back = this.replayedEffect("Bash", label, command, at);
+    if (back) return { code: back.code ?? null, out: back.out ?? "" };
     const started = performance.now();
     const r = await this.ws.command(command, this.o.signal);
-    this.tool("Bash", `Bash(${command.length > 80 ? command.slice(0, 79) + "…" : command})`, r.result, Math.round(performance.now() - started), at);
+    this.tool("Bash", label, r.result, Math.round(performance.now() - started), at, { key: command, code: r.code, out: r.out });
     return { code: r.code, out: r.out };
   }
+}
+
+/**
+ * A question as a stack gets it: one message, with the system line and the skills on top and the ex: lines as
+ * examples in it (a stack takes a message, not turns). What it got, and what a replay compares.
+ */
+function stackPrompt(r: AskRequest): string {
+  const messages = askMessages(r);
+  const examples = r.examples.map(([q, a]) => `<example>\n<question>${q}</question>\n<answer>${a}</answer>\n</example>`);
+  return [messages[0]!.content, ...examples, messages.at(-1)!.content].join("\n\n");
 }
 
 /** What a declared variable holds before a value: as C's zero, a struct with each field's. */

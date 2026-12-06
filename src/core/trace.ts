@@ -1,4 +1,6 @@
 import type { Analysis } from "./runbook/analysis.ts";
+import type { Value } from "./runbook/ask.ts";
+import type { Spread, Unread } from "./runbook/uncertainty.ts";
 import type { LineMeasure } from "./runbook/run.ts";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +34,19 @@ export type TraceEvent =
    */
   | { type: "rescue"; of: RescueOf; mode: RescueMode; to: string; where: string; reason: string }
   /** A tool the model used: `content` is its input (left out when the config keeps no content). */
-  | { type: "tool"; name: string; detail: string; ok: boolean; ms: number; summary: string; content?: string }
+  | {
+      type: "tool";
+      name: string;
+      detail: string;
+      ok: boolean;
+      ms: number;
+      summary: string;
+      /** A runbook's function that changes the folder (write, append, bash, check): what a replay gives back in its place. */
+      replay?: ReplayEffect;
+      /** A runbook's step a replay gave back from the trace of the run it follows, without doing it again. */
+      replayed?: boolean;
+      content?: string;
+    }
   /** A command the person ran with ! (`content` is what it printed). */
   | { type: "shell"; command: string; code: number | null; ms: number; content?: string }
   /** A CLI that stayed after its answer took a turn of its own (work it left running ended, a schedule fired). */
@@ -103,8 +117,21 @@ export type TraceEvent =
       error?: string;
       /** At the end: each line's measures (runs, time, tokens, cost, the answers and how often). */
       lines?: LineMeasure[];
+      /** At the start: the form in which the trace keeps the run's steps for a replay (TAPE in runbook/replay.ts). */
+      tape?: number;
+      /** At the start: the model named with -m, env.model before main sets it (a replay asks it again). */
+      model?: string;
+      /** At the start: the session of the run this one replays. */
+      replays?: string;
+      /** At the end: how many steps the replay gave back from the trace (questions, tasks, functions that change the folder). */
+      replayed?: number;
       content?: string;
     }
+  /**
+   * A replay stopped following the trace of the run it replays (with its runbook and line tags), at the first step
+   * that is not the run's, and from there on the run ran: the session it followed, how many steps it gave back, why.
+   */
+  | { type: "replay"; of: string; replayed: number; why: string }
   /**
    * A runbook set its master seed (`env.seed`, with its runbook and line tags): from here on every draw comes from
    * it; `ignored` when kli run --seed gave the run's seed, which stays.
@@ -115,13 +142,27 @@ export type TraceEvent =
    * names. Whole, as Kli checked it (its certificate, its signature, its output): anyone fetches it again at `uri`
    * and checks it; the seed is the output's first 64 hex digits.
    */
-  | { type: "pulse"; source: string; uri: string; chain: number; index: number; time: string; output: string; status: number; certificate: string; ms?: number }
+  | {
+      type: "pulse";
+      source: string;
+      uri: string;
+      chain: number;
+      index: number;
+      time: string;
+      output: string;
+      status: number;
+      certificate: string;
+      ms?: number;
+      /** pulse()'s time, as the runbook gave it (none: the latest pulse): a replay gives the pulse back only for the same. */
+      asked?: string;
+      replayed?: boolean;
+    }
   /**
    * A seed from a physical source (with its runbook and line tags): pulse("name") of the config's "entropy", an
    * rfentropy's API at `url`. The seed is `output`; no one fetches it again, so the trace keeps the source's own
    * checks just before (`health`) and its tests just after (`quality`).
    */
-  | { type: "pulse"; source: string; url: string; time: string; output: string; health: { name: string; ok: boolean; detail: string }[]; quality?: Record<string, { value: number; verdict: string }>; ms?: number }
+  | { type: "pulse"; source: string; url: string; time: string; output: string; health: { name: string; ok: boolean; detail: string }[]; quality?: Record<string, { value: number; verdict: string }>; ms?: number; replayed?: boolean }
   /**
    * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;
@@ -161,6 +202,9 @@ export type TraceEvent =
       mass?: number;
       /** Why the distribution the runbook reads could not be read (no logprobs, a ?? value, a stack…). */
       unread?: string;
+      /** What a replay gives back in the place of asking again: the model asked and what was read from its answer. */
+      replay?: ReplayAnswer;
+      replayed?: boolean;
       error?: string;
       content?: string;
     }
@@ -168,7 +212,20 @@ export type TraceEvent =
    * A runbook's `!("…")` (with its runbook and line tags; its requests and tools carry them too): who did it, how many
    * steps, the files it changed and how its last message ended; `content` is the message the model got.
    */
-  | { type: "task"; model: string; ms: number; steps: number; changed?: string[]; chars?: number; fallbackOf?: string; error?: string; content?: string }
+  | {
+      type: "task";
+      model: string;
+      ms: number;
+      steps: number;
+      changed?: string[];
+      chars?: number;
+      fallbackOf?: string;
+      /** What a replay gives back in the place of the task: the model asked and its last message, the task's value. */
+      replay?: { model: string; text: string };
+      replayed?: boolean;
+      error?: string;
+      content?: string;
+    }
   /** A runbook's print(). */
   | { type: "print"; content?: string }
   /**
@@ -196,7 +253,7 @@ export type TraceEvent =
    * limit it got, how it ended, the status and the objective; `input` is exactly what went on its input and `output`
    * what came on its output, so the plan can be checked and the solver run again with them.
    */
-  | { type: "solve"; solver: string; command: string; fence: string; seed: number; limit?: number; code: number | null; ms: number; status?: string; objective?: number; error?: string; input: string; output: string; errors?: string }
+  | { type: "solve"; solver: string; command: string; fence: string; seed: number; limit?: number; code: number | null; ms: number; status?: string; objective?: number; error?: string; input: string; output: string; errors?: string; replayed?: boolean }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";
@@ -206,6 +263,28 @@ export type TraceEvent =
       cut: number;
       content?: string;
     };
+
+/**
+ * What a replay gives back in the place of a runbook's question: the model it asked (a stack as stack:name), what was
+ * read from the answer (none: it was not in the format, and the ?? value went on), the distribution behind it when the
+ * runbook read one, and whether the model reasoned by itself (its next short answers get room for it).
+ */
+export interface ReplayAnswer {
+  model: string;
+  value?: Value;
+  spread?: Spread | Unread;
+  reasoned?: boolean;
+}
+
+/**
+ * What a replay gives back in the place of a runbook's function that changes the folder: what it was called with (the
+ * command, the check's command, the file and the SHA-256 of what was written) and, of a command, how it ended.
+ */
+export interface ReplayEffect {
+  key: string;
+  code?: number | null;
+  out?: string;
+}
 
 export type NodeStatus = "ok" | "failed" | "skipped" | "interrupted";
 
@@ -265,7 +344,11 @@ export class Trace {
 
   private write(event: TraceEvent, ts: string, tags?: EventTags): void {
     const line: Record<string, unknown> = { ts, session: this.id, ...tags, ...event };
-    if (!this.withContent) delete line.content;
+    // what a replay gives back is content too: the answers, a task's last message, what a command printed
+    if (!this.withContent) {
+      delete line.content;
+      delete line.replay;
+    }
     appendFileSync(this.file, JSON.stringify(line) + "\n");
   }
 }

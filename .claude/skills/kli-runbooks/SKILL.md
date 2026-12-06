@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), no replay (replay.ts, kli run --replay), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -26,6 +26,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Os desenhos de experimento: gerar os casos (`product`, IPOG-C do `pairwise` e do `cover`, `latin`, `stratified`), as restrições do `exclude`, a ordem das rodadas | `src/core/runbook/design.ts` (puro, em índices: `Validity`, `cover`, `stratified`, `latin`, `runs`, `uncovered` para os testes); o `factor` e o `design` no `check.ts` (`factor`, `design`, `pure`, `DesignInfo`, `Checked.designs`, `Checked.looped`) e no `run.ts` (`design`, `designCases`, `pureValue`, `designPreview`, `dryArguments`) |
 | A análise dos resultados de um desenho: as taxas e as médias com o intervalo, os testes de cada fator, os pares que se afastam, o relatório | `src/core/runbook/analysis.ts` (puro: `analyse`, `report`, `wilson`, `independence`, `variance`, `tQuantile`, `betaI`; o `lnGamma` e o `gammaQ` vêm do `uncertainty.ts`); o lugar no `check.ts` (`analyze`, `Checked.analyses`) e a chamada no `run.ts` (`analyze`, `designed`, `levelText`) |
 | O solver: rodar o comando da configuração na cerca, a entrada e a saída em JSON, o contrato | `src/core/runbook/solve.ts` (`runSolver`, `readSolution`, `solverFence`, `STATUSES`, `SOMETIMES`); o nome no `check.ts` (`solve`, `CheckOptions.solver`, `Checked.solvers`, `Checked.solves`) e a chamada no `run.ts` (`solve`, `solverOf`); o `"solvers"` no `config.ts` (`solverProblems`); o solver falso dos testes em `test/fixtures/fake-solver.ts` |
+| O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -362,6 +363,32 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     por que essas, sozinhas, já não fecham.
   - **Nenhum solver no produto:** os exemplos (o horário com o CP-SAT) ficam no lab, porque são Python (skill
     `kli-stack`).
+- **O replay** (fatia 7, parte 1; Kli 0.23.0; `replay.ts`): `kli run x.runbook --replay [sessão]` e `/runbook x
+  --replay [sessão]` seguem o rastro de uma rodada. Decisões do Alexandre (06/12/2026):
+  - **o que muda a pasta não roda de novo no trecho devolvido:** `write`, `append`, `bash()`, `check()`, `solve()`, as
+    tarefas e o `pulse()` vêm do rastro (o `ReplayEffect`: o código e a saída de um comando; a última mensagem de uma
+    tarefa; a resposta do solver). **Só o que lê roda** (`read`, `glob`, `grep`): um arquivo lido que mudou muda a
+    pergunta seguinte, e o replay acaba nela. O `sleep()` não espera enquanto segue (`Replay.following`);
+  - **no primeiro passo diferente, segue de verdade** (`Replay.take` → `end`, uma vez), e a tela marca a linha com o
+    porquê (o evento `replay`). Não há modo que pare ali: quem quer só ver usa o `kli sessions`.
+  - **A chave de cada passo** (`Step.key`) é o tipo, o runbook e o que ele foi chamado com: na pergunta, o modelo
+    **pedido** (não quem respondeu: a reserva não muda a chave) e a mensagem exata (`stackPrompt` numa stack, a
+    última mensagem do `askMessages` no resto); na tarefa, o modelo e a mensagem; no `write`/`append`, o arquivo e o
+    SHA-256 do conteúdo; no `bash()` e no `check()`, o comando; no `solve()`, o solver e a entrada inteira; no
+    `pulse()`, a fonte e a hora pedida. Mudou o que um passo recebe? Mude a chave e o `differs`, que diz o porquê.
+  - **A rodada segue a semente da outra** (`new Chance(tape.seed, tape.given)`): cada pergunta devolvida avança o
+    `Chance.seeds` do lugar dela e soma as `seeds` dela em `seeded`, e o modelo que pensou volta aos `reasoners`
+    (`reasoned`). Sem isso, as perguntas depois do fim levariam outras sementes. Por isso `--seed`, `--dry` e
+    `--prereg` são recusados com o `--replay`; os argumentos e o `-m` (o `model` do começo) vêm do rastro quando
+    não se dá nenhum.
+  - **O último passo de uma rodada que acabou em erro,** quando foi ele que falhou (`failure`), é feito de novo; uma
+    rodada interrompida acaba onde o rastro acaba. Um `superpose` cujos mundos mudam a pasta acaba o replay (o rastro
+    não guarda as cópias). Os runbooks filhos usam o mesmo `Replay` (`child`).
+  - **O que foi devolvido não é inferência:** fica fora dos totais, da reserva e das medidas por linha (`decided`
+    pula o `measure`; contadas, as respostas da linha dobravam).
+  - **Recusas** (`readTape`): uma rodada sem `tape` (de antes da 0.23.0) ou com um maior; um rastro sem conteúdo
+    (`"content": false`: o `Trace.write` tira o `replay` junto com o `content`); uma sessão com dois runbooks ao mesmo
+    tempo (`overlaps`). A sessão vale pelo id ou pelo começo dele.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -383,6 +410,13 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`runbook`** no começo (nome, arquivo, argumentos e a semente mestra, 64 hex, **desde a primeira fatia**, para o
   replay valer sempre; `given` quando veio do `--seed`) e no fim (ok, interrompido ou o erro com a linha; a semente de
   que os sorteios e as respostas com semente vieram, e quantos foram, `draws` e `seeded`; o `return` no `content`).
+  Desde a 0.23.0, o do começo traz `tape: 1` (`TAPE`, a forma dos passos para o replay), o `model` do `-m` e, num
+  replay, `replays` com a sessão seguida; o do fim, `replayed` (quantos passos vieram do rastro).
+- **`replay`** em cada passo que um replay devolve (`ReplayAnswer` no `decide`: o modelo pedido, o valor lido, a
+  distribuição e `reasoned`; `{ model, text }` no `task`; `ReplayEffect` no `tool` de `write`, `append`, `bash()` e
+  `check()`: a chave e o código e a saída), `asked` no `pulse` do NIST, e `replayed` no evento que veio do rastro. O
+  evento **`replay`** diz onde o replay acabou (`of`, `replayed`, `why`, com a linha). A tela mostra `↺ replayed` no
+  lugar do tempo.
 - **`pulse`** por pulso (o do `pulse()`, com a linha; ou o do pré-registro, logo depois do `runbook` do começo, que
   então traz o `prereg` com o arquivo e o SHA-256): o pulso inteiro como foi conferido (fonte, cadeia, número, hora,
   saída, status, certificado e o `uri` no NIST), para qualquer um conferir de novo. O de uma fonte física tem `url` no
@@ -444,8 +478,11 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
 0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
 (Kli 0.20.0), a parte 2, a análise por nível e por par (Kli 0.21.0), e a parte 3, o solver da configuração (Kli
-0.22.0). Com ela, a sexta fatia está completa.
-Depois: o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
+0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0).
+Depois: o voto (`?[a, b, c]("…")`; sem maioria, o `??` do marcador, e sem ele o runbook para na linha com os votos;
+`?? ?forte("…")` é "discordou, sobe") e o `parallel foreach` (até as vagas de cada servidor, o campo `slots` da
+configuração: o `kli init` e o `kli check` leem o `total_slots` do `/props` do llama.cpp; sem o campo, 1 num servidor
+local e num CLI, 4 numa API), decididos pelo Alexandre em 06/12/2026. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e

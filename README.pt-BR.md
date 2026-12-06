@@ -280,6 +280,13 @@ seu, que a configuração nomeia com o comando em `"solvers"`: o modelo transfor
 solver (o CP-SAT, por exemplo) acha o plano, e o modelo o explica. Vai e volta JSON, com uma semente tirada da rodada
 para os empates, e o solver roda sem pedir, numa cerca (grava só nas pastas temporárias, sem rede e sem as chaves).
 
+**Replay.** O `kli run x.runbook --replay` segue o rastro da última rodada dele (ou o de uma sessão: `--replay
+20261206-1828`) e devolve o que aquela rodada recebeu, sem perguntar a um modelo de novo, até o primeiro passo que
+difere: uma pergunta com outro valor, outro modelo, um arquivo lido que mudou. Dali em diante roda de verdade, e a tela
+marca a linha. No trecho devolvido, o que muda a pasta (gravações, comandos, `check()`, solvers, tarefas) não roda de
+novo; só as leituras rodam. Uma rodada que parou no Esc ou num erro continua de onde parou, sem pagar de novo pelo que
+ficou feito.
+
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
 experimentou cada um deles nos runbooks que existem, e o parser e o `check` recusam os que faziam isso.
@@ -307,7 +314,7 @@ fatia a fatia.
 | `kli locations` | onde a inferência roda: os locais, os provedores deles, as credenciais |
 | `kli models [onde]` | os modelos que um local ou um provedor oferece |
 | `kli check [onde]` | um pedido de uma palavra ao modelo de cada provedor (ou de um), medido |
-| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar; com `--seed <hex>`, sorteia como uma rodada anterior; com `--prereg <arquivo>`, roda como foi pré-registrado |
+| `kli run <arquivo> [a=b…]` | roda um runbook; com `--dry`, lista onde ele pergunta a um modelo, sem perguntar; com `--seed <hex>`, sorteia como uma rodada anterior; com `--prereg <arquivo>`, roda como foi pré-registrado; com `--replay [sessão]`, segue o rastro de uma rodada anterior até o primeiro passo que difere |
 | `kli prereg <arquivo> [a=b…] --pulse <hora>` | pré-registra uma rodada: os arquivos, os argumentos, os modelos e o pulso do NIST de onde vem a semente |
 | `kli stackbuilder` · `kli runbookbuilder [arquivo]` | as duas páginas no navegador |
 | `kli lsp` | o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o inicia) |

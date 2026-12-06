@@ -276,6 +276,12 @@ its command in the config's `"solvers"`: the model turns a request in text into 
 instance) finds the plan, and the model explains it. JSON goes in and out, with a seed from the run's for the ties, and
 the solver runs without asking, in a fence (it writes only in the temporary folders, with no network and no keys).
 
+**Replay.** `kli run x.runbook --replay` follows the trace of its last run (or of a session: `--replay 20261206-1828`)
+and gives back what that run got, without asking a model again, until the first step that differs: a question with
+another value, another model, a file read that changed. From there it runs for real, and the screen marks the line.
+In the stretch given back, what changes the folder (writes, commands, `check()`, solvers, tasks) is not done again;
+only reads run. A run stopped by Esc or by an error picks up where it stopped, without paying again for what was done.
+
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
 on the runbooks that exist, and the parser and `check` refuse the ones that did.
@@ -302,7 +308,7 @@ whether the docs still say what the code does, and fixes the details. The rest c
 | `kli locations` | where inference runs: locations, their providers, credentials |
 | `kli models [where]` | the models a location or provider offers |
 | `kli check [where]` | a one-word prompt to each provider's model (or to one), measured |
-| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking; with `--seed <hex>`, draw as an earlier run did; with `--prereg <file>`, run as pre-registered |
+| `kli run <file> [a=b…]` | run a runbook; with `--dry`, list where it asks a model, without asking; with `--seed <hex>`, draw as an earlier run did; with `--prereg <file>`, run as pre-registered; with `--replay [session]`, follow an earlier run's trace up to the first step that differs |
 | `kli prereg <file> [a=b…] --pulse <time>` | pre-register a run: its files, arguments and models, and the NIST pulse its seed comes from |
 | `kli stackbuilder` · `kli runbookbuilder [file]` | the two pages in the browser |
 | `kli lsp` | the runbook language server, for an editor (the VS Code extension starts it) |
