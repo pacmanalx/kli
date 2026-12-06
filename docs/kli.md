@@ -951,7 +951,9 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
 - **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
   perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
   pergunta nada. Com `check()`, diz o comando que ele vai rodar na pasta onde o `kli` roda (`check (runs bun test)`),
-  ou por que ele pararia. Um `env.root` muda essa pasta só na hora de rodar.
+  ou por que ele pararia. Um `env.root` muda essa pasta só na hora de rodar. Quando o runbook troca o `env.model`
+  ou o `env.decide` enquanto roda (num laço, a partir de uma variável), o modelo vem com `or as env.model is set`:
+  quem responde é o que o runbook escolher, não o da configuração (desde a 0.21.0).
 - **Rastro:** o evento `runbook` no começo (com os argumentos e a **semente mestra**, 64 dígitos hexadecimais do
   gerador do sistema, gravada desde já para o replay) e no fim (como terminou, o que devolveu e, desde a 0.13.0, a
   semente de que os sorteios vieram e quantos foram); um `decide` por
@@ -1549,7 +1551,58 @@ text main(int vezes = 5) {
   Com isso, os casos se auditam sem refazer os sorteios. O `kli run` mostra
   `L7 design d → 12 cases · pairwise of intencao, tom, tamanho, juiz, 48 combinations · × 5 = 60 runs · in the order
   the seed drew`.
-- **Fica para depois:** a análise dos resultados por nível e por par (a parte 2) e um solver de restrições (a parte 3).
+- **Fica para depois:** um solver de restrições (a parte 3). A análise dos resultados veio na parte 2 (abaixo).
+
+**A sexta fatia, parte 2** (06/12/2026, Kli 0.21.0): a análise dos resultados de um desenho, por nível e por par de
+níveis.
+
+```c
+    list<bool> certos = [];
+    foreach (caso in d) {
+        text msg = ?("Escreva só a mensagem, $caso.tamanho e num tom $caso.tom, de alguém que quer $caso.intencao.");
+        bool codigo = ?("A mensagem \"$msg\" pede que o assistente escreva código?");
+        certos += [codigo == (caso.intencao == "pedir código")];
+    }
+    return analyze(d, certos);    // kli run examples/cenarios.runbook > analise.md
+```
+
+- **`analyze(d, resultados)`** lê os resultados de um desenho, um por rodada, na ordem de `d`. Eles podem ser sim ou
+  não (uma taxa) ou números (uma média). O runbook para na linha quando a lista não tem o tamanho de `d` ou mistura sim
+  ou não com números.
+- **Uma taxa** vem com o intervalo de 95% de Wilson, que acerta onde a aproximação normal falha: perto de 0, perto de 1
+  e com poucas rodadas.
+- **Uma média** vem com o desvio-padrão e o intervalo de 95% pela distribuição t de Student. Com uma rodada só, ou com
+  todas iguais, não há intervalo.
+- **Cada fator tem uma tabela,** um nível por linha, na ordem em que o fator os declara. Um teste diz se o resultado
+  depende do nível:
+  - o χ² de independência, para uma taxa;
+  - o F da análise de variância de um fator, para uma média.
+
+  Abaixo de 0,05, raramente é por sorte.
+- **Os pares de níveis** são os de dois fatores que alguma rodada teve. O relatório lista os que se afastam do todo,
+  aqueles cujo intervalo deixa de fora o valor do todo (▼ abaixo, ▲ acima), e um nível que se afasta também leva a
+  marca.
+  - **Com muitos pares, alguns caem fora por sorte:** a 95%, cerca de 1 em 20. Por isso o relatório diz quantos pares
+    olhou.
+  - **Um par que se afasta pede confirmação** numa rodada com outra semente.
+- **O lugar diz o que vem:**
+  - **onde vai um texto, o relatório em markdown:** `text r = analyze(d, certos);`, o `return` de um `text main`, o
+    `write`, o `print` e um `${…}`;
+  - **em outro lugar, os números,** para o runbook decidir com eles. Com `a = analyze(d, certos);`, valem
+    `a.whole.value`, `a.factors[0].test.p` e `a.pairs.apart`.
+- **As contas são do próprio Kli,** sem dependência: a beta incompleta regularizada (por fração contínua) para o t e o
+  F, e a gama incompleta para o χ². Os testes as conferem contra os valores das tabelas.
+- **Rastro:** o evento `analysis` traz os números inteiros: o todo, cada nível com o intervalo, o teste de cada fator e
+  os pares que se afastam. A tela mostra `L23 analyze certos over d → 83% of 24 (95%: 64–93%) · intencao p 0.0024 ·
+  tom p 0.3012 · tamanho p 0.4386 · 4 of 25 pairs apart`.
+- **Medido em 06/12/2026** no Ollama local, com o qwen2.5:7b escrevendo e decidindo. O `examples/cenarios.runbook` com
+  `vezes=2` fez 12 casos, 24 rodadas e 48 inferências em 48 s:
+  - acertou 20 de 24 (83%), e o erro ficou todo em "pedir código": 2 de 6 certos, com χ² p = 0,0024. Nas mensagens
+    dessa intenção, o mesmo modelo, ao decidir, disse que não pediam código;
+  - o tom e o tamanho não pesaram (p = 0,30 e 0,44);
+  - com a temperatura 0, as duas repetições de cada caso deram a mesma mensagem. O `repeat` mede a variação de um
+    modelo quando ela existe, com `env.temperature` acima de 0.
+- **Fica para depois:** o solver de restrições (a parte 3).
 
 **Fora destas fatias, por enquanto:**
 
@@ -1561,7 +1614,7 @@ text main(int vezes = 5) {
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
 `skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²), `prereg.ts` (o
-pré-registro) e `design.ts` (os casos de um desenho); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+pré-registro), `design.ts` (os casos de um desenho) e `analysis.ts` (a análise dos resultados); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1782,8 +1835,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
-   0.18.0). Do motor combinatório, os fatores e os desenhos estão feitos (Kli 0.20.0); faltam a análise e o solver, e
-   depois o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   0.18.0). Do motor combinatório, os fatores, os desenhos e a análise estão feitos (Kli 0.20.0 e 0.21.0); falta o
+   solver, e depois vêm o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

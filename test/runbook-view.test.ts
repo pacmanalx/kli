@@ -56,6 +56,16 @@ test("--dry shows each world's points and collapse's, and says when the worlds w
   ]);
 });
 
+test("--dry says when the runbook changes env.model or env.decide as it runs: a loop or a variable decides who answers", () => {
+  const models = { model: "a/b/big", decide: "a/b/small" };
+  const rows = (source: string) => dryRun(checkRunbook(parseRunbook(source, "m.runbook")), "m.runbook", models, false).split("\n").slice(1, -1).map((l) => l.split(/ {2,}/)[4]);
+  // written at main's start, by name: that model (kli run gives it to --dry), with nothing more to say
+  expect(rows('text main() {\n    env.model = "a/b/big";\n    return ?("q");\n}')).toEqual(["a/b/big"]);
+  // changed in a loop, from a variable: the one before, or the runbook's
+  expect(rows('text main() {\n    list<text> ms = ["a/b/x", "a/b/y"];\n    text out = "";\n    foreach (m in ms) {\n        env.model = m;\n        out += ?("q");\n        if (?("ok?")) out += "!";\n    }\n    return out;\n}')).toEqual(["a/b/big, or as env.model is set", "a/b/small"]);
+  expect(rows('text main(text m = "a/b/x") {\n    env.decide = m;\n    text out = ?("q");\n    if (?("ok?")) out += "!";\n    return out;\n}')).toEqual(["a/b/big", "a/b/small, or as env.decide is set"]);
+});
+
 test("a problem shows the line it is on, with a mark under the place", () => {
   const source = "text main() {\n  x = y + 1;\n  return \"\";\n}";
   const e = checkRunbook(parseRunbook(source)).errors[0]!;

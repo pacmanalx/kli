@@ -1,3 +1,4 @@
+import type { Analysis } from "./runbook/analysis.ts";
 import type { LineMeasure } from "./runbook/run.ts";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -188,6 +189,8 @@ export type TraceEvent =
    * each case's levels in the order generated, the repeats, and the runs' order as [case, repeat].
    */
   | { type: "design"; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number; levels: Record<string, unknown>[]; order: [number, number][] }
+  // analyze(d, results): the whole, each factor's levels with its test, the pairs of levels apart from the whole
+  | ({ type: "analysis" } & Analysis)
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";

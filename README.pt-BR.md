@@ -272,7 +272,10 @@ níveis em algum caso (`pairwise`, ou `cover(t, …)` para cada combinação de 
 latino (`latin`) ou `n` casos parelhos (`stratified`). O `exclude` tira em código as combinações que não fazem
 sentido, e o gerador cobre o resto. As rodadas vão numa ordem sorteada, e os empates do gerador também vêm da semente:
 ninguém escolhe os casos à mão, e a mesma semente os refaz. O `foreach (caso in d)` percorre os casos (`caso.tom`,
-`caso.case`, `caso.repeat`), e o `--dry` conta os casos, as rodadas e as inferências antes de gastar.
+`caso.case`, `caso.repeat`), e o `--dry` conta os casos, as rodadas e as inferências antes de gastar. O `analyze(d,
+certos)` lê o resultado de cada rodada (sim ou não, ou um número): o acerto ou a média de cada nível com o intervalo
+de 95%, um teste por fator que diz se o nível pesa e os pares de níveis que se afastam do todo, em markdown onde vai um
+texto, ou em números para o runbook decidir com eles.
 
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli

@@ -59,7 +59,7 @@ import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
-import { dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine, used } from "./runbook-view.ts";
+import { analysisSummary, dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine, used } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -518,6 +518,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  collapse     L${e.line ?? "?"} → ${short(e.chosen)} ${e.by === "alone" ? "(the only world that ended)" : `of ${e.worlds.join(", ")}`}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`;
     case "design":
       return `${time}  design       L${e.line ?? "?"} ${e.name} · ${e.how}(${e.factors.join(", ")}) · ${e.cases} case${e.cases === 1 ? "" : "s"} of ${e.product}${e.repeat > 1 ? ` × ${e.repeat} repeats = ${e.runs} runs` : ""}`;
+    case "analysis":
+      return `${time}  analysis     L${e.line ?? "?"} ${e.result}${e.design ? ` over ${e.design.name}` : ""} · ${analysisSummary({ kind: e.kind, runs: e.whole.n, value: e.whole.value, lo: e.whole.lo, hi: e.whole.hi, tests: e.factors.flatMap((f): [string, number][] => (f.test ? [[f.name, f.test.p]] : [])), apart: e.pairs.apart.length, examined: e.pairs.examined }, false)}`;
   }
 }
 

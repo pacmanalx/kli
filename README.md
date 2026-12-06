@@ -268,7 +268,10 @@ levels in some case (`pairwise`, or `cover(t, …)` for every combination of `t`
 (`latin`) or `n` even cases (`stratified`). `exclude` takes out in code the combinations that make no sense, and the
 generator covers the rest. The runs go in a drawn order, and the generator's ties come from the seed too: no one picks
 the cases by hand, and the same seed makes them again. `foreach (c in d)` goes over the cases (`c.tone`, `c.case`,
-`c.repeat`), and `--dry` counts the cases, the runs and the inferences before spending.
+`c.repeat`), and `--dry` counts the cases, the runs and the inferences before spending. `analyze(d, results)` reads
+each run's result (yes or no, or a number): each level's rate or mean with its 95% interval, a test per factor that
+says whether the level matters, and the pairs of levels apart from the whole, in markdown where a text goes, or as
+numbers for the runbook to decide with.
 
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them

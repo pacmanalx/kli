@@ -89,7 +89,7 @@ export interface Checked {
   /** It reads the distribution behind an answer (p(), entropy() or minentropy() of a variable): its questions ask for logprobs. */
   spreads: boolean;
   /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
-  models: { model?: string; decide?: string; vars: Record<string, string> };
+  models: { model?: string; decide?: string; vars: Record<string, string>; changed?: ("model" | "decide")[] };
   /** The runbooks it includes, by the function their main becomes. */
   uses: Map<string, Checked>;
   /** The superposes whose worlds may change the folder (a task, write(), bash()…): each world works in a copy of it. */
@@ -100,6 +100,8 @@ export interface Checked {
   designs: DesignInfo[];
   /** The superposes inside a loop, each with the design the loop goes over, if it is one: their worlds come each round. */
   looped: Map<Stmt, Design | undefined>;
+  /** Each analyze(…): text where the place wants a text (the report, in markdown), the numbers as a value elsewhere. */
+  analyses: Map<Expr, "text" | "value">;
 }
 
 /** Another runbook's file and text, read by its path as written and the file that names it. */
@@ -155,6 +157,8 @@ export const BUILTINS: Record<string, { min: number; max: number; returns: SType
   minentropy: { min: 1, max: 1, returns: "num" },
   // Pearson's χ² of a list's answers against equal shares of its categories: the p-value
   chi2: { min: 1, max: 2, returns: "num" },
+  // a design's results, one per run, by factor and by pair of levels (analysis.ts): a report or the numbers
+  analyze: { min: 2, max: 2, returns: "any" },
   round: { min: 1, max: 2, returns: "num" },
   // a seed from a source of entropy anyone can check afterwards (entropy.ts): NIST's beacon, its latest pulse or the
   // first one from a time on
@@ -282,6 +286,8 @@ class Checker {
   private readonly pulses = new Set<string>();
   private spreads = false;
   private readonly models: Checked["models"] = { vars: {} };
+  /** main's first statements that give env.model or env.decide a model by name: what --dry shows. */
+  private readonly given = new Set<Stmt>();
   private readonly functions = new Map<string, Func>();
   private readonly structs = new Map<string, StructDecl>();
   private readonly skills: Skill[] = [];
@@ -292,6 +298,7 @@ class Checker {
   /** The designs whose cases the loops being walked go over, the innermost last. */
   private readonly designLoops: Design[] = [];
   private readonly looped = new Map<Stmt, Design | undefined>();
+  private readonly analyses = new Map<Expr, "text" | "value">();
   /** Where a problem of an included runbook goes in the list: at its #include. */
   private readonly order = new Map<RunbookError, number>();
   /** Where the walk is, for --dry: "per idioma", "if L7 is yes". */
@@ -350,6 +357,8 @@ class Checker {
         if (field !== "model" && field !== "decide") continue;
         const named = this.modelValue(s.value);
         if (named) this.models[field] = named;
+        // a text written there is a model by name (one the config lacks is said as such), not one set as it runs
+        if (named || s.value.kind === "text") this.given.add(s);
       }
     }
     for (const f of this.program.functions) if (this.functions.get(f.name) === f) this.function(f, globals);
@@ -370,6 +379,7 @@ class Checker {
       copies: this.copies,
       designs: this.designs,
       looped: this.looped,
+      analyses: this.analyses,
     };
   }
 
@@ -666,6 +676,11 @@ class Checker {
       this.err(`a world runs where the superpose put it, with the run's permission and seed: env.${t.field} goes before superpose`, t.span);
     if (t.kind === "member" && t.field === "mode" && s.value.kind === "name" && ["default", "acceptEdits", "plan"].includes(s.value.name))
       return this.err(`env.mode takes a text: env.mode = "${s.value.name}";`, s.value.span);
+    // env.model or env.decide changed anywhere else (in a loop, from a variable): --dry cannot say who answers
+    if (t.kind === "member" && t.object.kind === "name" && t.object.name === "env" && (t.field === "model" || t.field === "decide") && !this.given.has(s)) {
+      const changed = (this.models.changed ??= []);
+      if (!changed.includes(t.field)) changed.push(t.field);
+    }
     // a seed written in the text is checked here; one that comes from a value, when it runs
     if (t.kind === "member" && t.field === "seed" && t.object.kind === "name" && t.object.name === "env") {
       const written = this.literal(s.value);
@@ -707,7 +722,8 @@ class Checker {
       case "text":
         // ("…") as a value: a marker that lost its sign (a ? deleted), which would be a text that never changes
         if (e.paren) this.err('a text alone in parentheses: a question is ?("…"), a task !("…")', e.span);
-        for (const p of e.parts) if (typeof p !== "string") this.expr(p, scope);
+        // an analyze() in a text is its report
+        for (const p of e.parts) if (typeof p !== "string") this.expr(p, scope, p.kind === "call" && p.callee === "analyze" ? { type: "text" } : undefined);
         return { type: "text" };
       case "list": {
         const items = e.items.map((x) => this.expr(x, scope, want?.type === "list" && want.of ? { type: want.of } : undefined));
@@ -782,6 +798,7 @@ class Checker {
         this.err(`${e.callee}() takes ${b.min === b.max ? b.min : `${b.min} to ${b.max}`} argument${b.max === 1 ? "" : "s"}, not ${e.args.length}`, e.span);
       if (e.callee === "sample") return this.sample(e, scope, want);
       if (e.callee === "p" || e.callee === "entropy" || e.callee === "minentropy") return this.spread(e, scope);
+      if (e.callee === "analyze") return this.analyze(e, scope, want);
       const drawn = e.callee === "pick" || e.callee === "shuffle";
       const wanted = (i: number): Want | undefined =>
         (e.callee === "grep" && i === 2) || e.callee === "sleep" || (e.callee === "round" && i === 1) ? { type: "int" }
@@ -1175,6 +1192,26 @@ class Checker {
   }
 
   /** The variable names an expression reads. */
+  /**
+   * analyze(d, resultados): a design's cases and a list with a result per run, yes or no (a rate) or numbers (a mean).
+   * Where the place wants a text, it is the report in markdown; elsewhere, the numbers, as a value to read fields of.
+   */
+  private analyze(e: Extract<Expr, { kind: "call" }>, scope: Scope, want?: Want): Var {
+    const [d, r] = e.args;
+    if (d) {
+      const cases = this.expr(d, scope);
+      if (cases.type !== "any" && !(cases.type === "list" && cases.fields)) this.err(`analyze() takes a design's cases first, analyze(d, certos), and ${this.shown(d)} is ${cases.type === "list" ? "a list that is not one" : cases.type}`, d.span);
+    }
+    if (r) {
+      const results = this.expr(r, scope, { type: "list" });
+      if (results.type !== "list" && results.type !== "any") this.err(`analyze() measures a list with a result per run, and ${this.shown(r)} is ${results.type}`, r.span);
+      else if (results.of && !["bool", "int", "num", "any"].includes(results.of)) this.err(`analyze() measures yes or no (a rate) or numbers (a mean), and ${this.shown(r)} is a list of ${results.of}`, r.span);
+    }
+    const text = want?.type === "text";
+    this.analyses.set(e, text ? "text" : "value");
+    return { type: text ? "text" : "any" };
+  }
+
   /** main's arguments an expression reads, which main never changes. */
   private argsIn(e: Expr, scope: Scope): string[] {
     return [...new Set(this.names(e).filter((n) => scope.find(n)?.arg))];

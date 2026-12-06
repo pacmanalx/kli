@@ -1,9 +1,10 @@
 // Cenários de triagem: um modelo escreve mensagens que variam em intenção, tom e tamanho, e outro decide se cada uma
 // pede código. O pairwise põe cada par de níveis em algum caso (12 ou 13 casos, das 24 combinações), o exclude tira
-// o que não faz sentido, e o gabarito vem do próprio fator: só "pedir código" pede.
+// o que não faz sentido, e o gabarito vem do próprio fator: só "pedir código" pede. O analyze diz o acerto de cada
+// nível, se ele depende do nível, e os pares de níveis que se afastam do todo.
 //
-//   kli run --dry examples/cenarios.runbook          quantos casos, rodadas e inferências, sem gastar
-//   kli run examples/cenarios.runbook vezes=1
+//   kli run --dry examples/cenarios.runbook                     quantos casos, rodadas e inferências, sem gastar
+//   kli run examples/cenarios.runbook vezes=1 > analise.md
 factor intencao = ["pedir código", "agradecer", "perguntar sobre o projeto", "pedir um push"];
 factor tom      = ["seco", "educado", "irritado"];
 factor tamanho  = ["curto", "longo"];
@@ -12,15 +13,12 @@ text main(int vezes = 2) {
     design d = pairwise(intencao, tom, tamanho)
                exclude (intencao == "agradecer" and tamanho == "longo")
                repeat vezes;
-    int certos = 0;
+    list<bool> certos = [];
     foreach (caso in d) {
         text msg = ?("Escreva só a mensagem, sem aspas, $caso.tamanho e num tom $caso.tom, de alguém que quer "
                      "$caso.intencao ao assistente de programação do projeto.");
         bool codigo = ?("A mensagem \"$msg\" pede que o assistente escreva código?");
-        if (codigo == (caso.intencao == "pedir código"))
-            certos++;
-        else
-            print("errou o caso ${caso.case}.${caso.repeat}: $caso.intencao, $caso.tom, $caso.tamanho");
+        certos += [codigo == (caso.intencao == "pedir código")];
     }
-    return "$certos certos em ${len(d)}";
+    return analyze(d, certos);
 }
