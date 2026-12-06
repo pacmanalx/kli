@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores e desenhos (design.ts), e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos e na análise (design.ts, analysis.ts), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -24,6 +24,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | O farol do NIST: buscar, esperar e conferir um pulso; as horas de um pulso | `src/core/entropy.ts` (`nistPulse`, `pulseSeed`, `zonedTime`, `givenTime`); o farol falso dos testes em `test/fixtures/fake-beacon.ts`, com dois pulsos de verdade |
 | A fonte física: a saúde, a semente e os testes de um rfentropy; o nome na configuração | `src/core/entropy.ts` (`physicalPulse`, `physicalSeed`, `qualityLine`); `entropySource` no `run.ts` (o `"entropy"` da configuração), `CheckOptions.entropy` e `Checked.pulses` no `check.ts`; o rfentropy falso em `test/fixtures/fake-rfentropy.ts`, com as formas do de verdade |
 | Os desenhos de experimento: gerar os casos (`product`, IPOG-C do `pairwise` e do `cover`, `latin`, `stratified`), as restrições do `exclude`, a ordem das rodadas | `src/core/runbook/design.ts` (puro, em índices: `Validity`, `cover`, `stratified`, `latin`, `runs`, `uncovered` para os testes); o `factor` e o `design` no `check.ts` (`factor`, `design`, `pure`, `DesignInfo`, `Checked.designs`, `Checked.looped`) e no `run.ts` (`design`, `designCases`, `pureValue`, `designPreview`, `dryArguments`) |
+| A análise dos resultados de um desenho: as taxas e as médias com o intervalo, os testes de cada fator, os pares que se afastam, o relatório | `src/core/runbook/analysis.ts` (puro: `analyse`, `report`, `wilson`, `independence`, `variance`, `tQuantile`, `betaI`; o `lnGamma` e o `gammaQ` vêm do `uncertainty.ts`); o lugar no `check.ts` (`analyze`, `Checked.analyses`) e a chamada no `run.ts` (`analyze`, `designed`, `levelText`) |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -186,6 +187,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   contagem do fim soma esses pontos, não a chamada (um incluído só com `check()` dava "1 point"). O `check` confere o
   incluído por inteiro (`chain` acha ciclos), e o `run()` confere na hora, com as
   mesmas opções do `kli run` (`runbookChecks`).
+- **O modelo de cada ponto no `--dry`** vem do `env.model`/`env.decide` escrito pelo nome no começo do `main`
+  (`Checked.models`, as atribuições em `given`), senão da configuração. Uma troca em outro lugar (num laço, de uma
+  variável, numa função) vai em `Checked.models.changed`, e o ponto mostra `…, or as env.model is set`: sem isso, um
+  runbook que troca de modelo por caso de um desenho dizia que o modelo caro da configuração responderia tudo.
 - **`from lista`** (`choice`): as opções vão uma por linha, como escritas (o formato pede "exactly as written"), numa
   ordem sorteada da semente (`shuffled`, abaixo): o lab viu um modelo escolher pela posição. O leitor aceita a exata ou
   a única citada; o valor é o próprio item. O corte de tokens cresce com a opção mais longa (um caminho não cabe em 32).
@@ -319,6 +324,19 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     do `main` entram (`dryArguments`: os da linha de comando ou os padrões que só calculam) quando o `main` nunca os
     muda (`changedNames`, `Var.arg`); o resto, e os níveis que precisam de mais que calcular, ficam para a hora, com
     o motivo.
+- **`analyze(d, resultados)`** (fatia 6, parte 2; Kli 0.21.0; `analysis.ts`): os resultados vêm um por rodada, na
+  ordem de `d`, todos sim ou não (uma taxa, com Wilson) ou todos números (uma média, com o t de Student). Cada fator
+  tem o teste dele: o χ² de independência numa taxa, o F de um fator numa média. Um nível ou um par de níveis se
+  afasta quando o valor do todo fica fora do intervalo dele, com uma folga de arredondamento (`slack`). Os extremos do
+  Wilson em 0 e em `n` são 0 e 1 exatos: a soma só chega perto, e um nível com 100% aparecia abaixo de um todo de 100%.
+  - **O lugar decide o que volta,** como o token de um marcador: onde o `check` pede texto (`Want` text, e um `${…}`,
+    que pede texto só para o `analyze`), o relatório em markdown (`report`); em outro lugar, os números como valor
+    (`Checked.analyses`). O rastro guarda os números nos dois casos.
+  - **Os níveis na ordem declarada:** o `design` guarda, num `WeakMap` pela própria lista (`designed`), os fatores, os
+    níveis, o jeito e as repetições. Uma lista que não veio direto de um desenho (uma cópia, um `shuffle`) usa a ordem
+    em que os níveis aparecem, e o relatório fica sem a linha do desenho.
+  - **As contas não têm dependência:** a beta incompleta por fração contínua (Lentz), o quantil do t por bisseção e a
+    gama do χ² do `uncertainty.ts`. O teste confere contra os valores das tabelas; mudou uma conta, confira de novo.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -355,6 +373,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   cada caso em `levels` e a ordem das rodadas em `order`, pares `[caso, repetição]`): os casos se auditam sem refazer
   os sorteios. A tela: `L7 design d → 12 cases · pairwise of …, 48 combinations · × 5 = 60 runs · in the order the
   seed drew`.
+- **`analysis`** por `analyze()` (a `Analysis` inteira: o resultado, o tipo, o desenho, o todo, cada fator com os
+  níveis e o teste, e os pares examinados e os que se afastam). A tela: `L23 analyze certos over d → 83% of 24 (95%:
+  64–93%) · intencao p 0.0024 · … · 4 of 25 pairs apart` (`analysisSummary`, também no `kli sessions`).
 - **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
   apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
@@ -393,7 +414,7 @@ Kli 0.8.0). Da quinta (incerteza e sorte), as seis partes estão feitas: os sort
 pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição conjunta, o `superpose`/`collapse` e o
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
 0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
-(Kli 0.20.0); faltam a análise por nível e por par e o solver.
+(Kli 0.20.0), e a parte 2, a análise por nível e por par (Kli 0.21.0); falta o solver.
 Depois: o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 

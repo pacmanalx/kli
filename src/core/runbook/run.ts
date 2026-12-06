@@ -22,6 +22,7 @@ import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type
 import { combos, cover, latin, levelKey, product, PRODUCT_MAX, productSize, runs, stratified, Validity, type Constraint } from "./design.ts";
 import { shapeLabel } from "./shape.ts";
 import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
+import { analyse, report, type Row } from "./analysis.ts";
 import { findSkill, skillFolders } from "./skills.ts";
 import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
@@ -89,6 +90,7 @@ export type RunbookEvent = (
   | { type: "loop"; line: number; name: string; index: number; total: number; item: string }
   /** A design made its cases: how, how many (and of how many combinations), the repeats and the runs. */
   | { type: "design"; line: number; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number }
+  | { type: "analysis"; line: number; result: string; design?: string; kind: "rate" | "mean"; runs: number; value: number; lo?: number; hi?: number; tests: [string, number][]; apart: number; examined: number }
   /** Another runbook (included, or by run()) starts or ends. */
   | { type: "call"; phase: "start" | "end"; line: number; name: string; ms?: number; error?: string }
 ) & {
@@ -377,6 +379,8 @@ export class RunbookRunner {
   private chance = new Chance();
   /** The included runbooks and the ones run() read, each a runner of its own, made on first use. */
   private readonly children = new Map<string, RunbookRunner>();
+  /** The cases of each design made in this run (the list itself), with what analyze shows of it: its levels in order. */
+  private readonly designed = new WeakMap<object, { name: string; how: string; cases: number; repeat: number; factors: { name: string; levels: string[] }[] }>();
   private prepared = false;
   /** The measures of each line, shared with the runbooks it calls. */
   private measures = new Map<string, LineMeasure>();
@@ -761,6 +765,7 @@ export class RunbookRunner {
     });
     frame.define(s.name, { value: records, type: s.type });
     const names = s.factors.map((f) => f.name);
+    this.designed.set(records, { name: s.name, how: s.how, cases: cases.length, repeat: repeat as number, factors: s.factors.map((f, i) => ({ name: f.name, levels: s.how === "latin" ? [...new Set(cases.map((c) => levelText(c.map((j) => factors[0]![j]!))))] : factors[i]!.map(levelText) })) });
     const all = s.how === "latin" ? cases.length : productSize(factors.map((f) => f.length));
     // each case's levels, in the order generated, and the runs' order by case and repeat: the audit without the seed
     const levels = cases.map((c) => (s.how === "latin" ? { [names[0]!]: c.map((j) => factors[0]![j]!) } : Object.fromEntries(names.map((n, i) => [n, factors[i]![c[i]!]!]))));
@@ -1750,6 +1755,8 @@ export class RunbookRunner {
       }
       case "chi2":
         return this.chi2(args, e);
+      case "analyze":
+        return this.analyze(args, e);
       case "round": {
         const [x, digits = 0] = args;
         if (typeof x !== "number") return this.fail(`round() takes a number, and this is ${kindOf(x ?? null)}`, e.args[0]!.span);
@@ -1855,6 +1862,49 @@ export class RunbookRunner {
     }
     const all = Object.values(probs);
     return f === "p" ? p : f === "entropy" ? entropy(all) : minEntropy(all);
+  }
+
+  /**
+   * analyze(d, results): the results of a design's runs (one each, in the order of d: yes or no, or numbers) by factor
+   * and by pair of levels. The report in markdown where the place wants a text, the numbers elsewhere; the trace keeps
+   * the numbers either way.
+   */
+  private analyze(args: Value[], e: Extract<Expr, { kind: "call" }>): Value {
+    const [cases, results] = args;
+    const shown = (x: Expr) => this.checked.program.source.slice(x.span.start, x.span.end);
+    const [dName, rName] = [shown(e.args[0]!), shown(e.args[1]!)];
+    if (!Array.isArray(cases) || !cases.length) return this.fail(`analyze() takes a design's cases, and ${dName} is ${Array.isArray(cases) ? "an empty list" : kindOf(cases ?? null)}`, e.args[0]!.span);
+    if (!Array.isArray(results)) return this.fail(`analyze() measures a list with a result per run, and ${rName} is ${kindOf(results ?? null)}`, e.args[1]!.span);
+    if (results.length !== cases.length) return this.fail(`analyze() takes a result per run of ${dName}: it has ${cases.length} runs, and ${rName} has ${results.length}`, e.args[1]!.span);
+    const kind = results.every((r) => typeof r === "boolean") ? "rate" : results.every((r) => typeof r === "number") ? "mean" : undefined;
+    if (!kind) return this.fail(`analyze() measures yes or no (a rate) or numbers (a mean), all of one kind, and ${rName} has ${[...new Set(results.map((r) => kindOf(r)))].join(" and ")}`, e.args[1]!.span);
+    const rows: Row[] = [];
+    for (const c of cases) {
+      if (!c || typeof c !== "object" || Array.isArray(c)) return this.fail(`analyze() takes a design's cases, and ${dName} has ${kindOf(c)}`, e.args[0]!.span);
+      rows.push({ levels: Object.fromEntries(Object.entries(c).filter(([k]) => k !== "case" && k !== "repeat").map(([k, v]) => [k, levelText(v)])), result: 0 });
+    }
+    results.forEach((r, i) => (rows[i]!.result = typeof r === "boolean" ? (r ? 1 : 0) : (r as number)));
+    // the design's own levels, in the order declared; cases that came another way, in the order they first appear
+    const meta = this.designed.get(cases);
+    const factors = meta?.factors ?? Object.keys(rows[0]!.levels).map((name) => ({ name, levels: [...new Set(rows.map((r) => r.levels[name]!))] }));
+    const a = analyse(rows, factors, kind, { result: rName, ...(meta && { design: { name: meta.name, how: meta.how, cases: meta.cases, repeat: meta.repeat } }) });
+    const numbers = JSON.parse(JSON.stringify(a)) as Value;
+    const line = e.span.line;
+    this.sink(line).record({ type: "analysis", ...a });
+    this.o.onEvent?.({
+      type: "analysis",
+      line,
+      result: rName,
+      ...(meta && { design: meta.name }),
+      kind,
+      runs: a.whole.n,
+      value: a.whole.value,
+      ...(a.whole.lo !== undefined && { lo: a.whole.lo, hi: a.whole.hi }),
+      tests: a.factors.flatMap((f): [string, number][] => (f.test ? [[f.name, f.test.p]] : [])),
+      apart: a.pairs.apart.length,
+      examined: a.pairs.examined,
+    });
+    return this.checked.analyses.get(e) === "text" ? report(a) : numbers;
   }
 
   /**
@@ -1964,6 +2014,11 @@ function shapeName(t: Extract<Token, { kind: "json" }>): string {
 }
 
 /** A factor's levels: a list with something in it, of texts, numbers or yes and no, none twice. */
+/** A level as analyze and the screen name it: yes or no, a number, a text; a latin case's order, its items with commas. */
+function levelText(v: Value): string {
+  return Array.isArray(v) ? v.map(levelText).join(", ") : typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "string" ? v : JSON.stringify(v);
+}
+
 function factorLevels(v: Value, at: Span): Value[] {
   if (!Array.isArray(v) || !v.length) throw new RunbookError(`a factor's levels are a list with something in it, and this is ${Array.isArray(v) ? "an empty list" : kindOf(v)}`, at);
   for (const [i, x] of v.entries()) {

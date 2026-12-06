@@ -91,10 +91,16 @@ export function dryRun(
     ...(tools.length ? [`tools: ${tools.join(", ")}`] : []),
     ...(tasks ? ["tasks: the tools in the folder (Write, Edit and Bash ask)"] : []),
   ].join(" · ");
+  // a runbook that changes env.model or env.decide as it runs (in a loop, from a variable): the model before, then its
+  const envModel = (field: "env.model" | "env.decide") => {
+    const first = fullModel(field === "env.decide" ? models.decide : models.model);
+    return checked.models.changed?.includes(field === "env.model" ? "model" : "decide") ? `${first}, or as ${field} is set` : first;
+  };
   const who = (p: Point) =>
     p.runbook
       ? `${p.runbook.file.split("/").pop()} · ${p.runbook.points} point${p.runbook.points === 1 ? "" : "s"}`
-      : fullModel(p.who === "env.decide" ? models.decide : p.who === "env.model" ? models.model : (models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`));
+      : p.who === "env.model" || p.who === "env.decide" ? envModel(p.who)
+      : fullModel(models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`);
   const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), p.runbook ? "runbook" : tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
@@ -218,7 +224,23 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       return `  ${at(e.line)} collapse → ${e.chosen}${dim(`${e.alone ? " · the only world that ended" : ""}${e.applied?.length ? ` · applied ${e.applied.join(", ")}` : ""}`, color)}`;
     case "design":
       return `  ${at(e.line)} design ${e.name} → ${e.cases} case${e.cases === 1 ? "" : "s"}${dim(` · ${e.how} of ${e.factors.join(", ")}${e.how === "latin" ? "" : `, ${e.product} combinations`}${e.repeat > 1 ? ` · × ${e.repeat} = ${e.runs} runs` : ""} · in the order the seed drew`, color)}`;
+    case "analysis":
+      return `  ${at(e.line)} analyze ${e.result}${e.design ? ` over ${e.design}` : ""} → ${analysisSummary(e, color)}`;
   }
+}
+
+/**
+ * An analysis in a line: the whole with its interval, each factor's p-value, and how many pairs of levels are apart
+ * from the whole: 78% of 60 (95%: 66–87%) · intencao p 0.0031 · 2 of 38 pairs apart.
+ */
+export function analysisSummary(a: { kind: "rate" | "mean"; runs: number; value: number; lo?: number; hi?: number; tests: [string, number][]; apart: number; examined: number }, color: boolean): string {
+  const shown = (x: number) => (a.kind === "rate" ? `${Math.round(x * 100)}%` : Math.abs(x) >= 1000 ? String(Math.round(x)) : String(Number(x.toPrecision(3))));
+  const interval = a.lo === undefined || a.hi === undefined ? "" : a.kind === "rate" ? ` (95%: ${Math.round(a.lo * 100)}–${shown(a.hi)})` : ` (95%: ${shown(a.lo)}–${shown(a.hi)})`;
+  const whole = `${a.kind === "rate" ? "" : "mean "}${shown(a.value)} of ${a.runs}${interval}`;
+  const p = (x: number) => (x < 0.0001 ? "< 0.0001" : String(Number(x.toFixed(4))));
+  const tests = a.tests.map(([name, x]) => (x < 0.05 ? `${name} p ${p(x)}` : dim(`${name} p ${p(x)}`, color)));
+  const pairs = a.examined ? [`${a.apart} of ${a.examined} pairs apart`] : [];
+  return [whole, ...tests, ...pairs].join(" · ");
 }
 
 /** Who answered a question or a task: the model, or the fallback in the place of the one asked, in yellow. */

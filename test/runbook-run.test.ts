@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { runbookLine } from "../src/cli/runbook-view.ts";
 import { Fence } from "../src/core/fence.ts";
 import type { ChatRequest, ChatResponse, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
@@ -1339,4 +1340,46 @@ text main(list<text> niveis = ["x", "y"]) {
   expect(twice.r.error?.message).toBe("the level x is in the factor twice");
   const none = await run(`text main() { factor a = ["x", "y"]; design d = product(a) exclude (a == "x" or a == "y"); return "z"; }`, () => "");
   expect(none.r.error?.message).toBe("exclude takes out every case of d");
+});
+
+test("slice 6, part 2: analyze reads a design's results by level and by pair; the report where a text goes, the numbers elsewhere, and the trace keeps them", async () => {
+  const source = `factor intencao = ["pedir código", "agradecer", "perguntar"];
+factor tom = ["seco", "educado"];
+text main() {
+    design d = product(intencao, tom) repeat 4;
+    list<bool> certos = [];
+    list<num> tempos = [];
+    foreach (caso in d) {
+        bool codigo = ?("a mensagem de quem quer $caso.intencao, $caso.tom, pede código?");
+        certos += [codigo == (caso.intencao == "pedir código")];
+        tempos += [len(caso.tom) * 1.0];
+    }
+    a = analyze(d, certos);
+    write("analise.md", analyze(d, tempos));
+    return "\${a.whole.yes} \${a.factors[0].levels[2].side} \${a.pairs.examined}\\n\${analyze(d, certos)}";
+}`;
+  // the model never sees code in a question about asking: wrong every time on perguntar
+  const { r, trace, events, folder } = await run(source, (_, last) => (last.includes("pedir código") || last.includes("perguntar") ? "yes" : "no"), { mode: "acceptEdits" });
+  expect(r.ok).toBe(true);
+  const [head, ...md] = (r.value as string).split("\n");
+  expect(head).toBe("16 below 6");
+  expect(md.slice(0, 3)).toEqual(["## certos over d", "", "**16 of 24 yes: 67%** (95%: 47–82%) · 6 cases × 4 repeats, product of intencao, tom"]);
+  expect(md.join("\n")).toContain("| perguntar | 8 | 0 | 0% | 0–32% | ▼ |");
+  // the levels in the order the factor declares them, whatever order the runs went in
+  expect(md.join("\n")).toMatch(/\| pedir código \| 8 \|[^\n]*\n\| agradecer \| 8 \|[^\n]*\n\| perguntar \| 8 \|/);
+  const means = readFileSync(join(folder, "analise.md"), "utf8");
+  expect(means.split("\n")[0]).toBe("## tempos over d");
+  expect(means).toContain("### tom · F p < 0.0001");
+  const analyses = trace.filter((e) => e.type === "analysis");
+  expect(analyses.length).toBe(3);
+  expect(analyses[0]).toMatchObject({ type: "analysis", line: 12, result: "certos", kind: "rate", design: { name: "d", how: "product", cases: 6, repeat: 4 }, whole: { n: 24, yes: 16 }, pairs: { examined: 6 } });
+  expect(events.find((e) => e.type === "analysis")).toMatchObject({ type: "analysis", line: 12, result: "certos", design: "d", kind: "rate", runs: 24, apart: 2, examined: 6 });
+  expect(runbookLine(events.find((e) => e.type === "analysis")!, false)).toBe("  L12 analyze certos over d → 67% of 24 (95%: 47–82%) · intencao p < 0.0001 · tom p 1 · 2 of 6 pairs apart");
+  // a result per run, of one kind
+  const short = await run(`factor a = ["x", "y"];
+text main() { design d = product(a) repeat 2; return analyze(d, [true, false, true]); }`, () => "");
+  expect(short.r.error?.message).toBe("analyze() takes a result per run of d: it has 4 runs, and [true, false, true] has 3");
+  const mixed = await run(`factor a = ["x", "y"];
+text main() { design d = product(a); r = [true, 2]; return analyze(d, r); }`, () => "");
+  expect(mixed.r.error?.message).toBe("analyze() measures yes or no (a rate) or numbers (a mean), all of one kind, and r has bool and int");
 });

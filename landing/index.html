@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.20.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.21.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.20.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.21.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1805,7 +1805,7 @@ Hello, Ana
         <div class="feature-icon">🎲</div>
         <h3>Sorte e incerteza</h3>
         <p>
-          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu, e <code>pulse("lab")</code>, uma de uma fonte física sua, que o <code>/entropy</code> aponta. <code>orders</code> separa o lugar de uma opção do que ela é, e <code>superpose</code> roda os ramos de uma decisão para um juiz escolher o que fica. <code>chi2()</code> diz se um modelo é um dado justo, e <code>factor</code> e <code>design</code> geram os casos de um experimento (<code>pairwise</code>, <code>cover</code>, <code>latin</code>, <code>stratified</code>), numa ordem que a semente sorteia.
+          <code>random()</code>, <code>pick()</code> e a semente de cada pedido vêm de uma semente por rodada, que o <code>--seed</code> repete. <code>p()</code>, <code>sample()</code> e <code>entropy()</code> medem a certeza de uma resposta. <code>pulse("nist")</code> e <code>kli prereg</code> dão uma semente que ninguém escolheu, e <code>pulse("lab")</code>, uma de uma fonte física sua, que o <code>/entropy</code> aponta. <code>orders</code> separa o lugar de uma opção do que ela é, e <code>superpose</code> roda os ramos de uma decisão para um juiz escolher o que fica. <code>chi2()</code> diz se um modelo é um dado justo, e <code>factor</code> e <code>design</code> geram os casos de um experimento (<code>pairwise</code>, <code>cover</code>, <code>latin</code>, <code>stratified</code>), numa ordem que a semente sorteia, e <code>analyze()</code> diz quais níveis e pares pesam no resultado.
         </p>
       </div>
     </div>
@@ -2163,7 +2163,7 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       </li>
       <li>
         <h4>Runbooks: o motor combinatório <span class="status next">em andamento</span></h4>
-        <p>Os desenhos de experimento estão feitos: fatores, <code>pairwise</code>, <code>cover</code>, <code>latin</code> e <code>stratified</code>, com <code>exclude</code>, <code>repeat</code> e a ordem sorteada. Faltam a análise por nível e por par e um solver: o modelo transforma o pedido em restrições, e o solver acha a resposta.</p>
+        <p>Os desenhos de experimento e a análise estão feitos: fatores, <code>pairwise</code>, <code>cover</code>, <code>latin</code> e <code>stratified</code>, com <code>exclude</code>, <code>repeat</code> e a ordem sorteada, e o <code>analyze()</code> por nível e por par, com o intervalo de 95% e um teste por fator. Falta um solver: o modelo transforma o pedido em restrições, e o solver acha a resposta.</p>
       </li>
       <li>
         <h4>Runbooks: replay, <code>parallel foreach</code> e voto <span class="status designed">desenhada</span></h4>
