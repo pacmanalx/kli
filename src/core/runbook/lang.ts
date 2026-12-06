@@ -10,7 +10,7 @@ import { isMachine } from "../locations.ts";
 import { listSessions } from "../trace.ts";
 import type { Config } from "../types.ts";
 import { BUILTINS, checkRunbook, ENV, STACK, type Checked, type CheckOptions, type Point, type Token } from "./check.ts";
-import { KEYWORDS, lex, Lines, parseRunbook, RunbookError, TYPES, type Program, type Span, type Stmt, type Token as Lexeme, type TypeRef } from "./parser.ts";
+import { KEYWORDS, lex, Lines, markerSign, parseRunbook, RunbookError, TYPES, type Program, type Span, type Stmt, type Token as Lexeme, type TypeRef } from "./parser.ts";
 import type { LineMeasure } from "./run.ts";
 import { shapeLabel } from "./shape.ts";
 import { approxTokens } from "./skills.ts";
@@ -242,11 +242,19 @@ export function tokenLabel(t: Token | undefined): string {
 /** The model part of "location/provider/model", which is what tells models apart in a narrow column; a stack by its name. */
 export const shortModel = (ref: string) => (ref.startsWith(STACK) ? `stack ${ref.slice(STACK.length)}` : ref.split("/").slice(2).join("/") || ref);
 
-/** Who answers a point: the model, as the config names it, or what the text leaves to the run. */
+/** Who answers a point: the model, as the config names it, or what the text leaves to the run (a vote has several). */
 export function pointModel(a: Analysis, p: Point): string | undefined {
+  if (p.voters) return undefined;
   if (p.who === "env.decide") return a.who.decide;
   if (p.who === "env.model") return a.who.model;
   return a.checked?.models.vars[p.who];
+}
+
+/** The models that answer a point: a vote's, each one the text names; else the one of pointModel. */
+export function pointModels(a: Analysis, p: Point): string[] {
+  if (p.voters) return p.voters.flatMap((v) => (a.checked?.models.vars[v] ? [a.checked.models.vars[v]!] : []));
+  const model = pointModel(a, p);
+  return model ? [model] : [];
 }
 
 /** What each Kli function does, for the hover and the completion. */
@@ -375,10 +383,12 @@ function pointHover(a: Analysis, p: Point, last?: LastRun): string {
   }
   const sign = m.kind === "task" ? "!" : "?";
   const model = pointModel(a, p);
-  const who = `${model ? `\`${model}\`` : "the config's model"} (${p.who})`;
+  const who = p.voters
+    ? `a vote of ${p.voters!.length}: ${p.voters!.map((v) => (a.checked?.models.vars[v] ? `\`${a.checked.models.vars[v]}\`` : `${v} (set as it runs)`)).join(", ")}; the answer more than half give`
+    : `${model ? `\`${model}\`` : "the config's model"} (${p.who})`;
   const what = m.kind === "task" ? "task · its value is the model's last message" : `question · \`${tokenLabel(p.token)}\``;
   return [
-    `**${sign}${m.model ?? ""}("…")** ${what} · ${who}`,
+    `**${markerSign(m)}("…")** ${what} · ${who}`,
     `runs ${p.where}`,
     ...(m.free ? [`_a text alone ${m.kind === "ask" ? "in a condition" : "as a line"}: read as ${sign}("…")_`] : []),
     ...measured,

@@ -16,6 +16,7 @@
     "code": {
       "patterns": [
         { "include": "#comments" },
+        { "include": "#vote" },
         { "include": "#question" },
         { "include": "#task" },
         { "include": "#string" },
@@ -40,6 +41,25 @@
         "1": { "name": "keyword.control.marker.question.runbook" },
         "2": { "name": "variable.other.model.runbook" },
         "3": { "name": "punctuation.section.marker.begin.runbook" }
+      },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.marker.end.runbook" } },
+      "patterns": [{ "include": "#example" }, { "include": "#question-text" }, { "include": "#code" }]
+    },
+    "vote": {
+      "comment": "?[a, b, c](\"…\"): each model answers it, and the answer more than half give is the value.",
+      "begin": "(?<![?])(\\?)(\\[)([^\\]\\n]*)(\\])(\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.marker.question.runbook" },
+        "2": { "name": "punctuation.section.vote.begin.runbook" },
+        "3": {
+          "patterns": [
+            { "name": "variable.other.model.runbook", "match": "[\\p{L}_][\\p{L}\\p{N}_]*" },
+            { "name": "punctuation.separator.comma.runbook", "match": "," }
+          ]
+        },
+        "4": { "name": "punctuation.section.vote.end.runbook" },
+        "5": { "name": "punctuation.section.marker.begin.runbook" }
       },
       "end": "\\)",
       "endCaptures": { "0": { "name": "punctuation.section.marker.end.runbook" } },

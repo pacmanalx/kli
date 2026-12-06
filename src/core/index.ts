@@ -279,7 +279,7 @@ export type { RoutedResponse } from "./router.ts";
 export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, withSecret } from "./secrets.ts";
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
 export { listSessions, readTrace, type NodeStatus, type RescueMode, type RescueOf, type StoredEvent, type TraceEvent } from "./trace.ts";
-export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
+export { markerSign, parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type DesignInfo, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
 export { designPreview, dryArguments, listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, solverOf, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
@@ -301,6 +301,7 @@ export {
   lastRun,
   lenses,
   pointModel,
+  pointModels,
   shortModel,
   skillsIn,
   tokenLabel,

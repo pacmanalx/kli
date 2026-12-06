@@ -89,6 +89,11 @@ test("the hover on a marker or a text alone says who answers, the type and how o
   expect(hover(a, at(docs, "#include <", 3))!.text).toBe("skill `tom`, section frases · ~5 tokens · /skills/tom/SKILL.md · goes with the tasks and with what env.model writes (not with the decisions)");
   expect(hover(a, at(docs, '#include "', 3))!.text).toBe("runbook `achar.runbook` · its main is `achar()` · 1 point where a model is asked");
   expect(hover(a, at(docs, "foreach", 2))).toBeUndefined();
+  const voted = 'model a = "laptop/ollama/big";\nmodel b = "laptop/ollama/small";\ntext main() {\n    bool ok = ?[a, b]("tudo certo?") ?? false;\n    return "$ok";\n}\n';
+  const v = analyze(voted, file, ctx);
+  expect(v.problems).toEqual([]);
+  expect(hover(v, at(voted, "tudo certo"))!.text).toStartWith("**?[a, b](\"…\")** question · `bool` · a vote of 2: `laptop/ollama/big`, `laptop/ollama/small`; the answer more than half give");
+  expect(highlights(v).filter((h) => h.kind === "question").map((h) => voted.slice(h.start, h.end))).toEqual(['"tudo certo?"']);
 });
 
 test("the completion knows the place: a statement, env's fields, a model, env.mode, a $value, a skill, a runbook, a struct's fields", () => {

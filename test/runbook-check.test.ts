@@ -492,7 +492,7 @@ test("slice 5, part 5: superpose's worlds are checked each in its own scope; col
     return "";
 }`),
   ).toEqual([
-    "2: superpose's question is not asked: every case runs, and collapse's question chooses; a model, think, from, orders, ex() and ?? go on that one",
+    "2: superpose's question is not asked: every case runs, and collapse's question chooses; a model, a vote, think, from, orders, ex() and ?? go on that one",
     "4: a world runs where the superpose put it, with the run's permission and seed: env.root goes before superpose",
     "5: a world ends at the end of its case: return goes after collapse, with what the chosen world left",
     "6: case A appears twice",
