@@ -276,6 +276,11 @@ its command in the config's `"solvers"`: the model turns a request in text into 
 instance) finds the plan, and the model explains it. JSON goes in and out, with a seed from the run's for the ties, and
 the solver runs without asking, in a fence (it writes only in the temporary folders, with no network and no keys).
 
+**Votes.** `?[a, b, c]("…")` asks the same question of several models, one after another, and keeps the answer more
+than half of them gave: for yes or no, a case, a number or an item of a list. With no majority, the `??` value
+decides: `?? ?strong("…")` asks a stronger model only when the others disagree. A vote helps among models of similar
+accuracy; voting the same model again mostly repeats its mistakes.
+
 **Replay.** `kli run x.runbook --replay` follows the trace of its last run (or of a session: `--replay 20261206-1828`)
 and gives back what that run got, without asking a model again, until the first step that differs: a question with
 another value, another model, a file read that changed. From there it runs for real, and the screen marks the line.

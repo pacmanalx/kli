@@ -1,5 +1,5 @@
 import type { Checked, DesignInfo, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
-import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, shortModel, STACK, tokenLabel } from "../core/index.ts";
+import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, markerSign, shortModel, STACK, tokenLabel } from "../core/index.ts";
 import { clip, dim, green, red, yellow } from "./output.ts";
 
 export { shortModel, tokenLabel };
@@ -34,7 +34,7 @@ export function markerLabel(point: Pick<Point, "marker">, source: string, max = 
   if (marker.kind === "call") return `${marker.callee}()`;
   // the text as written: its words, $name where it cites a value, ${…} as it is
   const text = marker.parts.map((p) => ("text" in p ? escaped(p.text) : "ref" in p ? `$${p.ref}` : `\${${source.slice(p.inline.span.start, p.inline.span.end)}}`)).join("").replace(/\s+/g, " ");
-  return `${marker.kind === "task" ? "!" : "?"}${marker.model ?? ""}("${cutText(text, max)}")`;
+  return `${markerSign(marker)}("${cutText(text, max)}")`;
 }
 
 /** A text cut to `max` characters, with … at the end. */
@@ -108,7 +108,7 @@ export function dryRun(
     p.runbook
       ? `${p.runbook.file.split("/").pop()} · ${p.runbook.points} point${p.runbook.points === 1 ? "" : "s"}`
       : p.who === "env.model" || p.who === "env.decide" ? envModel(p.who)
-      : fullModel(models.vars?.[p.who] ?? checked.models.vars[p.who] ?? `${p.who} (set as it runs)`);
+      : (p.voters ?? [p.who]).map((v) => fullModel(models.vars?.[v] ?? checked.models.vars[v] ?? `${v} (set as it runs)`)).join(", ");
   const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), p.runbook ? "runbook" : tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
   const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
@@ -193,6 +193,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
         ...(e.p !== undefined ? [`p ${e.p.toFixed(2)}`] : []),
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
         ...(e.order ? [`order ${e.order[0]}/${e.order[1]}`] : []),
+        ...(e.vote ? [`vote ${e.vote[0]}/${e.vote[1]}`] : []),
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),
@@ -225,6 +226,19 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       const agreed = e.share === 1 ? `the ${e.orders} orders agreed` : `${Math.round(e.share * e.orders)} of ${e.orders} orders${e.tie ? ", a tie drawn" : ""}`;
       const note = e.share < 1 && e.value !== undefined ? ` · ${yellow("the place decided some", color)}` : "";
       return `  ${at(e.line)} ${q} → ${value}${dim(` · ${agreed}${e.default ? ", ?? value" : ""}`, color)}${note}`;
+    }
+    case "vote": {
+      // the answer more than half of the models gave, or none: then the ?? value, or the runbook stops
+      const q = `?("${cutText(escaped(e.question).replace(/\s+/g, " "), 48)}")`;
+      const n = e.models.length;
+      if (e.value === undefined) {
+        const counts = new Map<string, number>();
+        for (const x of e.answers) counts.set(x ?? "✕", (counts.get(x ?? "✕") ?? 0) + 1);
+        const split = [...counts].map(([x, k]) => `${x} ${k}`).join(", ");
+        return `  ${at(e.line)} ${q} → ${yellow(`no majority of ${n} (${split})`, color)}${dim(e.default ? " · the ?? decides" : "", color)}`;
+      }
+      const agreed = e.share === 1 ? `the ${n} votes agreed` : `${Math.round(e.share * n)} of ${n} votes`;
+      return `  ${at(e.line)} ${q} → ${e.value}${dim(` · ${agreed}`, color)}`;
     }
     case "world": {
       if (e.phase === "start") return `  ${at(e.line)} ${dim("superpose ·", color)} world ${e.label}`;

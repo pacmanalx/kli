@@ -280,6 +280,11 @@ seu, que a configuração nomeia com o comando em `"solvers"`: o modelo transfor
 solver (o CP-SAT, por exemplo) acha o plano, e o modelo o explica. Vai e volta JSON, com uma semente tirada da rodada
 para os empates, e o solver roda sem pedir, numa cerca (grava só nas pastas temporárias, sem rede e sem as chaves).
 
+**Voto.** O `?[a, b, c]("…")` faz a mesma pergunta a vários modelos, um depois do outro, e fica com a resposta que mais
+da metade deles deu: num sim ou não, num `case`, num número ou num item de uma lista. Sem maioria, decide o `??`: o
+`?? ?forte("…")` pergunta a um modelo mais forte só quando os outros discordam. O voto ajuda entre modelos de acerto
+parecido; votar de novo no mesmo modelo quase só repete os erros dele.
+
 **Replay.** O `kli run x.runbook --replay` segue o rastro da última rodada dele (ou o de uma sessão: `--replay
 20261206-1828`) e devolve o que aquela rodada recebeu, sem perguntar a um modelo de novo, até o primeiro passo que
 difere: uma pergunta com outro valor, outro modelo, um arquivo lido que mudou. Dali em diante roda de verdade, e a tela

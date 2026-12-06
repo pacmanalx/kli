@@ -105,6 +105,20 @@ test("the editor's grammar: the parser in the repository is the one the grammar 
   const words: string[] = [];
   parser.parse(worlds).iterate({ enter: (n) => void (["Keyword", "MarkerWord"].includes(n.name) && words.push(`${n.name}:${worlds.slice(n.from, n.to)}`)) });
   expect(words).toEqual(["Keyword:superpose", "Keyword:case", "Keyword:break", "Keyword:collapse", "MarkerWord:from", "MarkerWord:orders"]);
+  // a vote's sign is one, with its models
+  const vote = 'bool ok = ?[a, b, c]("ok?") ?? ?forte("ok?");';
+  const signs: string[] = [];
+  let wrong = 0;
+  parser.parse(vote).iterate({ enter: (n) => void (n.type.isError ? wrong++ : n.name === "QuestionSign" && signs.push(vote.slice(n.from, n.to))) });
+  expect([signs, wrong]).toEqual([["?[a, b, c]", "?forte"], 0]);
+});
+
+test("the flow and the page's points say a vote's models", () => {
+  const source = 'model a = "laptop/o/a";\nmodel b = "laptop/o/b";\ntext main() {\n    bool ok = ?[a, b]("ok?") ?? false;\n    return "$ok";\n}\n';
+  const a = analyze(source, join(dir, "voto.runbook"), { defaults: { model: "laptop/o/big" } });
+  expect(a.problems).toEqual([]);
+  const question = flowOf(a).nodes.find((n) => n.kind === "question")!;
+  expect(question).toMatchObject({ label: '?[a, b]("ok?")', detail: "bool · a vote of a, b" });
 });
 
 // ---------- the page's server ----------

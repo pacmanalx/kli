@@ -82,12 +82,16 @@ export type RunbookEvent = (
       sample?: [number, number];
       /** Asked in several orders: which order, of how many. */
       order?: [number, number];
+      /** One of a vote's models: which, of how many. */
+      vote?: [number, number];
       /** The answer came back from the run a replay follows: no model was asked. */
       replayed?: boolean;
       error?: string;
     }
   /** A question asked in several orders, after them: each order's answer, the one kept and its share; a tie was drawn. */
   | { type: "orders"; line: number; question: string; orders: number; answers: (string | null)[]; value?: string; share: number; tie?: boolean; default?: boolean }
+  /** A vote, after each model answered: what each said, the answer more than half gave (none: no majority) and its share. */
+  | { type: "vote"; line: number; question: string; models: string[]; answers: (string | null)[]; value?: string; share: number; default?: boolean }
   /** A world of a superpose starts and ends: its case, and what it changed (variables, files), or why it failed. */
   | { type: "world"; phase: "start" | "end"; line: number; label: string; ms?: number; vars?: string[]; changed?: string[]; error?: string }
   /** A superpose collapsed into one of its worlds: by collapse's question, or the only one that ended; the files it brought. */
@@ -216,6 +220,8 @@ interface Asking {
   /** It asks for the logprobs, to read the distribution behind the answer. */
   spreads: boolean;
   sample?: [number, number];
+  /** One of a vote's models: which, of how many, and the models voting (none of them answers as another's fallback). */
+  vote?: { at: [number, number]; voters: string[] };
 }
 
 /** Why a joint measurement's answer has no distribution in its first word. */
@@ -1382,7 +1388,8 @@ export class RunbookRunner {
     } else if (o.judge) token = { kind: "option", labels: o.judge.labels };
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
     const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited.vars[0]?.[0], x.input), x.answer]);
-    const model = e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
+    const voters = e.voters?.map((v) => this.named(v, frame, e.span));
+    const model = voters ? voters[0]! : e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
     const skills = this.skillsFor(token);
     const temperature = o.temperature ?? this.env.temperature ?? 0;
     const shapeless = unspread(token);
@@ -1391,8 +1398,9 @@ export class RunbookRunner {
     const k = o.judge ? Math.min(e.orders ?? 1, o.judge.labels.length) : (e.orders ?? 1);
     // a switch's answer goes into no variable: no p() reads it; in several orders, the distribution is theirs; a joint
     // measurement's options all begin alike
-    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint;
+    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint && !voters;
     const a: Asking = { e, line, question, vars, examples, model, ...(skills && { skills }), temperature, spreads, ...(o.sample && { sample: o.sample }) };
+    if (voters) return this.vote(a, token, items, voters, frame);
     if (k > 1) return this.inOrders(a, token, items, k, frame);
     const d = await this.once(a, token);
     let value = d.value;
@@ -1437,7 +1445,7 @@ export class RunbookRunner {
     const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.skills && { skills: a.skills }), ...(think && { think }) };
     const replayed = this.replay && this.replayedAnswer(a, request);
     if (replayed) return replayed;
-    const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads);
+    const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads, a.vote?.voters);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(a.model);
     this.totals.inferences++;
     if (d.fallbackOf) this.totals.fallbacks++;
@@ -1483,7 +1491,7 @@ export class RunbookRunner {
   }
 
   /** A decision, where it is kept: the line's measures, the trace (with the exact message the model got) and the screen. */
-  private decided(a: Asking, token: Token, d: Decision, value: Value | undefined, x: { fallback?: boolean; p?: number; spread?: Spread; unread?: string; order?: [number, number]; position?: number } = {}): void {
+  private decided(a: Asking, token: Token, d: Decision, value: Value | undefined, x: { fallback?: boolean; p?: number; spread?: Spread; unread?: string; order?: [number, number]; position?: number; vote?: [number, number] } = {}): void {
     const { line, question } = a;
     // a joint measurement's answer as the model chose it: tipo: bug; urgente: yes
     const said = token.kind === "choice" && token.joint && typeof d.value === "string" && value !== undefined && !x.fallback ? d.value : undefined;
@@ -1518,6 +1526,7 @@ export class RunbookRunner {
       ...(a.sample && { sample: a.sample }),
       ...(x.order && { order: x.order }),
       ...(x.position !== undefined && { position: x.position }),
+      ...(x.vote && { vote: x.vote }),
       ...(x.p !== undefined && x.spread && { p: rounded(x.p), spread: Object.fromEntries(Object.entries(x.spread.probs).map(([k, p]) => [k, rounded(p)])), mass: rounded(x.spread.mass) }),
       ...(x.unread && { unread: x.unread }),
       // what a replay gives back in the place of asking: what was read from the answer, before a choice's item
@@ -1542,6 +1551,7 @@ export class RunbookRunner {
       ...(x.p !== undefined && { p: x.p }),
       ...(a.sample && { sample: a.sample }),
       ...(x.order && { order: x.order }),
+      ...(x.vote && { vote: x.vote }),
       ...(d.replayed && { replayed: true }),
       ...(why && { error: why }),
     });
@@ -1603,13 +1613,64 @@ export class RunbookRunner {
   }
 
   /**
+   * A vote, ?[a, b, c]("…"): each model answers the question once, one after the other, as the orders and the samples
+   * are asked; the answer is the one more than half of the models gave. A model that gives no answer in the format
+   * abstains, and counts against a majority. With none, the ?? value ("?? ?forte(…)": when they disagree, a stronger
+   * model answers); without it, the runbook stops at the line with the votes. p() of the variable is the share of the
+   * votes the answer had.
+   */
+  private async vote(a: Asking, token: Token, items: Value[], voters: string[], frame: Frame): Promise<Value> {
+    const { e, line } = a;
+    const n = voters.length;
+    const answers: (Value | undefined)[] = [];
+    const said: (string | null)[] = [];
+    const models: string[] = [];
+    for (const [i, model] of voters.entries()) {
+      const at: [number, number] = [i + 1, n];
+      const v: Asking = { ...a, model, vote: { at, voters } };
+      const d = await this.once(v, token);
+      // a choice gives the item itself (a struct, a path, a combination), not its text
+      const value = token.kind === "choice" && typeof d.value === "string" ? (items[token.options!.indexOf(d.value)] ?? d.value) : d.value;
+      answers.push(value);
+      said.push(value === undefined ? null : token.kind === "choice" && typeof d.value === "string" ? d.value : typeof value === "boolean" ? (value ? "yes" : "no") : show(value));
+      models.push(d.model);
+      this.decided(v, token, d, value, { vote: at });
+    }
+    const answered = answers.filter((v): v is Value => v !== undefined);
+    const counts = new Map<string, { v: Value; n: number; said: string }>();
+    for (const [i, v] of answers.entries()) {
+      if (v === undefined) continue;
+      const c = counts.get(keyOf(v));
+      if (c) c.n++;
+      else counts.set(keyOf(v), { v, n: 1, said: said[i]! });
+    }
+    const most = [...counts.values()].sort((x, y) => y.n - x.n)[0];
+    // more than half of the models, not of the ones that answered: two of three, three of four
+    const won = most && most.n * 2 > n ? most : undefined;
+    let value = won?.v;
+    const fallback = value === undefined && e.orElse !== undefined;
+    // the vote is said before the ?? value is worked out: a stronger model asked there comes after it
+    this.sink(line).record({ type: "vote", models, answers: said, ...(won && { value: won.said }), share: rounded(won ? won.n / n : 0), ...(fallback && { default: true }) });
+    this.o.onEvent?.({ type: "vote", line, question: a.question, models, answers: said, ...(won && { value: won.said }), share: won ? won.n / n : 0, ...(fallback && { default: true }) });
+    if (fallback) value = await this.eval(e.orElse!, frame);
+    this.answered = { from: e, spread: answered.length ? { probs: shares(answered), mass: answered.length / n } : { why: "no model of the vote answered" }, answers };
+    if (value === undefined) {
+      const votes = models.map((m, i) => `${m} ${said[i] ?? "gave no answer"}`).join(", ");
+      return this.fail(`no answer had a majority of the ${n} models (${votes}). With ?? after the marker, the runbook goes on: a value, or ?? ?strong("…"), a stronger model's answer.`, e.span);
+    }
+    return value;
+  }
+
+  /**
    * A question to a model. With a temperature above 0 the answer is sampled, and each request goes with a seed derived
    * from the run's (seeds()): where the server honors it (llama.cpp, vLLM, Ollama), the same seed gives the same
    * answer, and kli run --seed asks the same again. At 0 the answer does not depend on a seed, and none is sent.
    */
-  private async decideSeeded(request: AskRequest, model: string, at: Span, temperature: number, logprobs: boolean): Promise<Decision> {
+  private async decideSeeded(request: AskRequest, model: string, at: Span, temperature: number, logprobs: boolean, voting?: string[]): Promise<Decision> {
     const seeds = temperature > 0 ? this.chance.seeds(this.name, at) : undefined;
-    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback: this.env.fallback ?? cascade(this.o.config), temperature, ...(seeds && { seeds }), ...(logprobs && { logprobs }), signal: this.o.signal });
+    // in a vote, a model that is voting does not answer for another: it would vote twice
+    const fallback = (this.env.fallback ?? cascade(this.o.config)).filter((m) => !voting?.includes(m));
+    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback, temperature, ...(seeds && { seeds }), ...(logprobs && { logprobs }), signal: this.o.signal });
     this.chance.seeded += d.seeds?.length ?? 0;
     return d;
   }

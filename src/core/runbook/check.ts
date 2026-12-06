@@ -48,8 +48,10 @@ export interface Point {
   token?: Token;
   /** A call to an included runbook: its file and how many points it has. */
   runbook?: { file: string; points: number };
-  /** "env.decide", "env.model", or the model variable of a ?name("…") or !name("…"). */
+  /** "env.decide", "env.model", or the model variable of a ?name("…") or !name("…"); a vote's, joined by commas. */
   who: string;
+  /** `?[a, b, c]("…")`: the model variables that vote, in order. */
+  voters?: string[];
   /** How often it runs: "once", "per idioma · if L7 is yes". */
   where: string;
   /** The design whose cases the loop it is in goes over (the innermost): --dry multiplies by its runs. */
@@ -875,6 +877,7 @@ class Checker {
       this.err('sample() takes a question and how many times to ask it: sample(?("…"), 20)', (q ?? e).span);
       return { type: "list" };
     }
+    if (q.voters) this.err('sample() asks one model n times, and a vote asks several models once: sample(?("…"), 20), or ?[a, b, c]("…")', q.span);
     const item: Want | undefined = want?.type === "list" ? (want.ref?.of ? wantOf(want.ref.of) : { type: want.of ?? "text" }) : undefined;
     const times = n?.kind === "literal" && typeof n.value === "number" ? `${n.value} sample${n.value === 1 ? "" : "s"}` : "samples";
     const v = this.within(times, () => this.expr(q, scope, item));
@@ -963,11 +966,14 @@ class Checker {
     // what is written (a text, JSON) goes to env.model; what closes in a word or a number, to env.decide
     let who = token.kind === "text" || token.kind === "json" ? "env.model" : "env.decide";
     if (e.model) who = this.named("?", e.model, scope, e.span) ?? who;
+    if (e.voters) who = this.vote(e, token, scope);
     this.examples(e, token);
     this.orders(e, token);
-    if (e.orElse) this.expr(e.orElse, scope, want && want.type !== "option" ? want : { type: "text" });
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
+    this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
+    // a question after ?? is asked as this one is (?? ?forte("…"): when the vote did not agree, a stronger model),
+    // and after it: --dry lists it after the one it stands in for
+    if (e.orElse) this.expr(e.orElse, scope, e.orElse.kind === "ask" ? want : want && want.type !== "option" ? want : { type: "text" });
     if (token.kind === "json") return want && "ref" in want && want.ref ? typeOf(want.ref) : { type: "list", of: "text" };
     return { type: token.kind === "option" || token.kind === "text" ? "text" : token.kind };
   }
@@ -980,18 +986,34 @@ class Checker {
     const list = this.expr(e.from!, scope);
     if (list.type !== "list" && list.type !== "any") this.err(`from takes a list to choose from: ${this.shown(e.from!)} is ${list.type}`, e.from!.span);
     const token: Token = { kind: "choice" };
-    const who = (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
+    const who = e.voters ? this.vote(e, token, scope) : (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
     this.orders(e, token);
-    if (e.orElse) this.expr(e.orElse, scope);
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
+    this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
+    if (e.orElse) this.expr(e.orElse, scope);
     return { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) };
   }
 
   /** Where a marker runs, for --dry: "per idioma · if L7 is yes", and how many orders it is asked in. */
   private where(e: Ask): string {
     const at = this.context.join(" · ") || "once";
-    return e.orders ? `${at} · in ${e.orders} orders` : at;
+    return e.orders ? `${at} · in ${e.orders} orders` : e.voters ? `${at} · a vote of ${e.voters.length}` : at;
+  }
+
+  /**
+   * `?[a, b, c]("…")`: each model variable answers the question once, and the answer is the one more than half of them
+   * gave. Only answers that can be the same vote: yes or no, a case, a number, a from list's item, a combination. A
+   * text or JSON is never quite the same twice, and several orders would ask each model in each of them.
+   */
+  private vote(e: Ask, token: Token, scope: Scope): string {
+    const voters = e.voters!;
+    const shown = `?[${voters.join(", ")}]`;
+    if (voters.length < 2) this.err(`a vote is of two models or more: ?[a, b, c]("…")`, e.span);
+    for (const v of voters) this.named(shown, v, scope, e.span);
+    if (token.kind === "text" || token.kind === "json")
+      this.err(`a vote counts the answers that are the same, and a ${token.kind === "text" ? "text" : "JSON answer"} is never quite the same twice: a vote is of yes or no, a case, a number or a from list's item`, e.span);
+    if (e.orders) this.err("a vote goes in one order: each model would answer in every order; vote, or ask one model in several orders", e.span);
+    return voters.join(", ");
   }
 
   /**
@@ -1045,11 +1067,11 @@ class Checker {
       else if (!all || all.length > JOINT_MAX) this.err(`(${names.join(", ")}) makes ${all ? all.length : "too many"} combinations, more than ${JOINT_MAX}: give the ones that can be, with from`, s.span);
       else token.options = all.map((c) => combinationLabel(names, c));
     }
-    const who = (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
+    const who = e.voters ? this.vote(e, token, scope) : (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
     this.orders(e, token);
-    if (e.orElse) this.expr(e.orElse, scope, { type: "list" });
     this.tokens.set(e, token);
-    this.points.push({ marker: e, token, who, where: this.where(e), ...this.inDesign() });
+    this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
+    if (e.orElse) this.expr(e.orElse, scope, { type: "list" });
   }
 
   /**
@@ -1062,8 +1084,8 @@ class Checker {
     if (this.loops) this.looped.set(s, this.designLoops.at(-1));
     const q = s.subject;
     for (const p of q.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
-    if (q.model || q.think || q.from || q.orders || q.orElse || q.examples.length)
-      this.err("superpose's question is not asked: every case runs, and collapse's question chooses; a model, think, from, orders, ex() and ?? go on that one", q.span);
+    if (q.model || q.voters || q.think || q.from || q.orders || q.orElse || q.examples.length)
+      this.err("superpose's question is not asked: every case runs, and collapse's question chooses; a model, a vote, think, from, orders, ex() and ?? go on that one", q.span);
     const labels = s.cases.map((c) => String(c.labels[0]));
     const seen = new Set<string>();
     for (const [i, l] of labels.entries()) {
@@ -1293,8 +1315,10 @@ class Checker {
   /** The model variable of a ?name("…") or !name("…"). */
   private named(sign: string, name: string, scope: Scope, at: Span): string | undefined {
     const v = scope.find(name);
-    if (!v) this.err(`${sign}${name}(…): ${name} is not declared (model ${name} = "location/provider/model";)`, at);
-    else if (v.type !== "model") this.err(`${sign}${name}(…): ${name} is ${v.type}, not a model`, at);
+    // in a vote, the sign is the whole ?[a, b, c]
+    const marker = sign.startsWith("?[") ? sign : `${sign}${name}`;
+    if (!v) this.err(`${marker}(…): ${name} is not declared (model ${name} = "location/provider/model";)`, at);
+    else if (v.type !== "model") this.err(`${marker}(…): ${name} is ${v.type}, not a model`, at);
     else return name;
     return undefined;
   }

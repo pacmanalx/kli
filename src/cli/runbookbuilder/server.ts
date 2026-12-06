@@ -17,6 +17,7 @@ import {
   lenses,
   mainArguments,
   pointModel,
+  pointModels,
   RunbookError,
   RunbookRunner,
   runbookChecks,
@@ -129,6 +130,8 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
       token: tokenLabel(p.token),
       who: p.who,
       model: pointModel(a, p) ?? null,
+      // a vote's models: the question is tried in each of them, side by side
+      ...(p.voters && { models: pointModels(a, p) }),
       free: !!m.free,
       refs: [...new Set(refs)],
       inline,
@@ -184,8 +187,7 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
     const words = tokenOf.kind !== "text" && tokenOf.kind !== "json";
     const skills = a.checked.skills.filter((s) => !words || s.decisions).map((s) => skillBlock(s.name, s.text)).join("\n");
     const request: AskRequest = { question, vars, examples, token: tokenOf, ...(skills && { skills }), ...(e.think && { think: "cot" as const }) };
-    const fallback = pointModel(a, p);
-    const models = (body.models?.length ? body.models : fallback ? [fallback] : []).slice(0, 6);
+    const models = (body.models?.length ? body.models : pointModels(a, p)).slice(0, 6);
     if (!models.length) throw new Error("no model to ask: choose one");
     const sink = builderTrace().tagged({ runbook: a.program!.file.split("/").pop()!.replace(/\.runbook$/, ""), line: e.span.line });
     const results = await Promise.all(

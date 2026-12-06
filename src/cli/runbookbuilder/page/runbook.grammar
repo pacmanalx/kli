@@ -61,7 +61,7 @@ Interpolation { interpolationStart thing* "}" }
   Directive { "#" ![\n/]* }
   identifierChar { @asciiLetter | @digit | "_" | $[À-￿] }
   Identifier { (@asciiLetter | "_" | $[À-￿]) identifierChar* }
-  QuestionSign { "?" identifierChar* }
+  QuestionSign { "?" identifierChar* | "?[" ![\]\n]* "]" }
   TaskSign { "!" identifierChar* }
   Number { @digit+ ("." @digit+)? ("ms" | "min" | "s" | "h")? }
   stringStart[@name='"'] { '"' }

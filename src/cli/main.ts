@@ -503,6 +503,7 @@ function describeEvent(e: StoredEvent): string {
         ...(e.unread ? [`no p: ${e.unread}`] : []),
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
         ...(e.order ? [`order ${e.order[0]}/${e.order[1]}${e.position ? `, its answer in place ${e.position}` : ""}`] : []),
+        ...(e.vote ? [`vote ${e.vote[0]}/${e.vote[1]}`] : []),
         ...(e.temperature ? [`temperature ${e.temperature}`] : []),
         ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),
@@ -516,6 +517,11 @@ function describeEvent(e: StoredEvent): string {
     case "orders": {
       const agreed = e.share === 1 ? "every order agreed" : `${Math.round(e.share * e.orders)} of ${e.orders} orders${e.tie ? ", a tie drawn from the seed" : ""} · the place decided some`;
       return `${time}  orders       L${e.line ?? "?"} · ${e.value === undefined ? "no answer" : short(e.value)}${e.default ? " (the ?? value)" : ""} · ${agreed} · places ${e.positions.map((p) => p ?? "✕").join(", ")}`;
+    }
+    case "vote": {
+      const votes = e.models.map((m, i) => `${m} ${e.answers[i] ?? "✕"}`).join(", ");
+      const agreed = e.value === undefined ? `no majority${e.default ? " · the ?? decides" : ""}` : e.share === 1 ? `the ${e.models.length} votes agreed` : `${Math.round(e.share * e.models.length)} of ${e.models.length} votes`;
+      return `${time}  vote         L${e.line ?? "?"} · ${e.value === undefined ? "—" : short(e.value)} · ${agreed} · ${votes}`;
     }
     case "world":
       return `${time}  world        L${e.line ?? "?"} ${short(e.case)} · ${secs(e.ms)} · ${e.ok ? [e.vars?.length ? `changed ${e.vars.join(", ")}` : "changed no variable", e.changed?.length ? `files ${e.changed.join(", ")}${e.patch ? ` (${e.patch})` : ""}` : ""].filter(Boolean).join(" · ") : `failed: ${e.error}`}`;

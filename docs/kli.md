@@ -1751,6 +1751,58 @@ Na tela cheia, `/runbook frutas --replay [sessão]`. Uma rodada interrompida dep
   quarta fruta de verdade (2 inferências). O replay dessa segunda rodada inteira fez 0 inferências, e o arquivo ficou
   como estava.
 
+**A sétima fatia, parte 2** (06/12/2026, Kli 0.24.0): o voto. Uma decisão importante pode ser perguntada a vários
+modelos, e fica a resposta que mais da metade deu. O lab mediu quando isso vale (o experimento 4, 29/11/2026): entre
+modelos de acerto parecido. Com o qwen2.5:7b, o Flash Lite e o Haiku juntos, o voto acertou 64 de 70, e o Flash Lite
+sozinho, 69: os mais fracos puxaram o mais forte para baixo. Votar 5 vezes no mesmo modelo quase não ajuda, porque ele
+erra igual. Com um modelo bem mais forte à mão, vale o "discordou, sobe": vota-se entre os baratos, e o forte só
+responde quando eles não concordam.
+
+```c
+model a = "laptop/ollama/qwen2.5:7b";
+model b = "laptop/ollama/qwen2.5-coder:14b";
+model c = "gpubox/llamacpp/gpt-oss-20b";
+model forte = "vertex/anthropic/claude-sonnet-5-5";
+
+text main(text f) {
+    bool reclama = ?[a, b, c]("A mensagem \"$f\" é uma reclamação?") ?? ?forte("A mensagem \"$f\" é uma reclamação?");
+    switch (?[a, b, c]("Qual o assunto da mensagem \"$f\"?") ?? "atendimento") {
+        case "entrega": …
+        case "horario": …
+        case "atendimento": …
+    }
+}
+```
+
+- **`?[a, b, c]("…")`:** as variáveis `model` entre colchetes, duas ou mais, no lugar do modelo de um `?forte("…")`.
+  Cada uma responde a pergunta uma vez, uma depois da outra, como as ordens e as amostras; vale a resposta que **mais
+  da metade dos modelos** deu (duas de três, três de quatro; num voto de dois, os dois). Um modelo que não respondeu no
+  formato, nem pedido de novo, não vota, e conta contra a maioria.
+- **Só respostas que podem ser iguais:** sim ou não, um dos `case`, um número, um item de `from lista`, uma combinação
+  de uma medição conjunta e os mundos de um `collapse`. Um texto ou um JSON nunca saem iguais de dois modelos, e o
+  `check` recusa o voto neles. Também recusa o voto com `orders` (cada modelo responderia em cada ordem), dentro de um
+  `sample()` (que pergunta a um modelo várias vezes) e na pergunta de um `superpose` (que não é feita).
+- **Sem maioria, vale o `??`** (decisão do Alexandre, 06/12/2026): um valor (`?? false`) ou outra pergunta,
+  feita só então, do mesmo tipo (`?? ?forte("…")` é o "discordou, sobe"; num `switch`, o forte também escolhe um dos
+  `case`). Sem `??`, o runbook para na linha com os votos: `no answer had a majority of the 2 models
+  (laptop/ollama/qwen2.5:7b atendimento, laptop/ollama/qwen2.5-coder:14b horario)`.
+- **A reserva** responde por um modelo do voto que falhou, como em qualquer pergunta, mas nunca um modelo que está
+  votando: ele votaria duas vezes. A reserva que entrou é a que conta no voto, e o rastro diz de quem ela respondeu.
+- **O `p()`** da variável é a parcela dos votos que a resposta teve (2 de 3 dá 0,67), como nas ordens; os `logprobs`
+  não vão.
+- **Na tela,** cada voto é uma linha (`vote 1/3`) e o resultado vem depois: `L15 ?("…") → yes · the 3 votes agreed`,
+  `→ horario · 2 of 3 votes` ou `→ no majority of 2 (atendimento 1, horario 1) · the ?? decides`, com a pergunta do
+  `??` em seguida. As medidas da linha contam cada voto. O `--dry` diz os modelos e `a vote of 3`; no editor, o hover
+  diz os modelos do voto, e o runbookbuilder experimenta a pergunta em cada um deles, lado a lado.
+- **Rastro:** cada `decide` de um voto traz `vote: [i, n]`, e depois vem o evento `vote` (os modelos que responderam,
+  o que cada um disse, o valor e a parcela; sem `value`, não houve maioria, e `default` quando o `??` decidiu). O
+  replay devolve os votos um a um, na ordem.
+- **Conferido em 06/12/2026** com três modelos locais no Ollama (qwen2.5:7b, qwen2.5-coder:14b e gpt-oss:20b) e o
+  qwen3:14b no `??`, em quatro mensagens: se era reclamação saiu por unanimidade nas quatro, e o assunto de "Vocês abrem no
+  sábado?" saiu `horario` por 2 de 3 (o qwen2.5:7b disse `atendimento`). Num voto de dois na mesma mensagem, sem
+  maioria, o qwen3:14b decidiu `horario`. O voto de três levou 158 s para as quatro mensagens, com 24 inferências: o
+  gpt-oss:20b pensa antes de responder e levou de 10 a 14 s em cada voto.
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1987,7 +2039,7 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
-   Da sétima fatia, o replay está feito (Kli 0.23.0); depois vêm o voto e o `parallel foreach`. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   Da sétima fatia, o replay e o voto estão feitos (Kli 0.23.0 e 0.24.0); depois vem o `parallel foreach`. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

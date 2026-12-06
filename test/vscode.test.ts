@@ -54,6 +54,9 @@ test("the grammar's expressions compile, and each one takes what it should and l
   expect(first(question, 'x = ?forte("ok?")')).toBe("?forte(");
   expect(first(question, "x ?? (y)")).toBeUndefined();
   expect(first(question, "x ??(y)")).toBeUndefined();
+  const vote = rule("vote", "begin");
+  expect(vote.exec('x = ?[a, b, c]("ok?")')?.slice(1)).toEqual(["?", "[", "a, b, c", "]", "("]);
+  expect(first(vote, "x ??[y]")).toBeUndefined();
   const task = rule("task", "begin");
   expect(first(task, '!("faça")')).toBe("!(");
   expect(first(task, "a != (b)")).toBeUndefined();

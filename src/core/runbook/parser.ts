@@ -68,12 +68,15 @@ export type Expr =
 export type BinaryOp = "or" | "and" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%";
 
 /**
- * `?("…")`, or `?name("…")` with a model of its own; `think` after it asks for reasoning first; `?? value` is what it
- * is worth when no answer can be read.
+ * `?("…")`, or `?name("…")` with a model of its own, or `?[a, b, c]("…")`, a vote of models; `think` after it asks for
+ * reasoning first; `?? value` is what it is worth when no answer can be read (or, in a vote, when no answer has a
+ * majority).
  */
 export interface Ask {
   kind: "ask";
   model?: string;
+  /** `?[a, b, c]("…")`: the model variables that vote, in order; the answer is the one more than half of them gave. */
+  voters?: string[];
   parts: QuestionPart[];
   examples: Example[];
   think?: boolean;
@@ -88,6 +91,12 @@ export interface Ask {
   /** A text alone where a condition goes (`if ("…")`): the free line, read as ?("…"). */
   free?: boolean;
   span: Span;
+}
+
+/** A marker's sign as written, without its text: `?`, `?forte`, `?[a, b, c]`, `!`, `!forte`. */
+export function markerSign(m: Ask | Task): string {
+  if (m.kind === "ask" && m.voters) return `?[${m.voters.join(", ")}]`;
+  return `${m.kind === "task" ? "!" : "?"}${m.model ?? ""}`;
 }
 
 /** `!("…")`, or `!name("…")`: a task, done with the tools in the folder; its value is the model's last message. */
@@ -224,6 +233,8 @@ export interface Token {
   end: number;
   /** A marker's model (`?forte(`): its text comes in the parentheses after it. */
   model?: string;
+  /** A vote's models (`?[a, b, c](`), each with where its name is. */
+  voters?: { name: string; start: number; end: number }[];
   /** A duration's value in milliseconds. */
   ms?: number;
 }
@@ -301,7 +312,13 @@ export function lex(source: string, from = 0, to = source.length, lines = new Li
       push(unit ? "duration" : "number", i + m![0].length, unit ? { ms: Number(m![0].slice(0, -unit.length)) * UNITS[unit]! } : {});
     } else if (c === '"') push("string", textEnd(source, i, to, fail));
     else if (c === "$") fail('a $ cites a value inside a text ("… $doc …"); a question or a task in words goes in quotes: if ("…"), "…";', i);
-    else if (c === "?" && next !== "?" && isMarker(source, i + 1)) marker("ask", "?");
+    else if ((c === "?" || c === "!") && next === "[" && voteEnd(source, i + 1) !== undefined) {
+      const end = voteEnd(source, i + 1)!;
+      if (c === "!") fail('a vote is a question\'s, ?[a, b, c]("…"): a task is done by one model', i, end);
+      if (source[end] === "{") fail('write ?[a, b, c]("…"): a vote\'s text goes in quotes, as any text (the ?[…]{ } form changed in Kli 0.7)', i, end + 1);
+      const voters = [...source.slice(i + 2, end - 1).matchAll(/[\p{L}_][\p{L}\p{N}_]*/gu)].map((m) => ({ name: m[0], start: i + 2 + m.index!, end: i + 2 + m.index! + m[0].length }));
+      push("ask", end, { voters });
+    } else if (c === "?" && next !== "?" && isMarker(source, i + 1)) marker("ask", "?");
     else if (c === "!" && isMarker(source, i + 1)) marker("task", "!");
     else if (/[\p{L}_]/u.test(c)) {
       NAME.lastIndex = i;
@@ -340,6 +357,14 @@ function textEnd(source: string, open: number, to: number, fail: (message: strin
 }
 
 /** After a ? or a !: a parenthesis, or a name right before one (`?forte(`); a brace is the old form, said as such. */
+/** A vote's models in brackets, `[a, b, c]` at `at`, before its text's ( (or the old {): where the ] ends, if it is one. */
+const VOTE = /\[\s*[\p{L}_][\p{L}\p{N}_]*(?:\s*,\s*[\p{L}_][\p{L}\p{N}_]*)*\s*\](?=[({])/uy;
+function voteEnd(source: string, at: number): number | undefined {
+  VOTE.lastIndex = at;
+  const m = VOTE.exec(source);
+  return m ? at + m[0].length : undefined;
+}
+
 function isMarker(source: string, at: number): boolean {
   if (source[at] === "(" || source[at] === "{") return true;
   NAME.lastIndex = at;
@@ -1136,7 +1161,7 @@ class Parser {
   /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `orders n`, then `?? value`. */
   private ask(t: Token): Expr {
     const { parts, examples } = this.markerArgs(t, true);
-    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), parts, examples, span: this.spanFrom(t.start) };
+    const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), ...(t.voters && { voters: t.voters.map((v) => v.name) }), parts, examples, span: this.spanFrom(t.start) };
     if (this.peek().kind === "name" && this.peek().text === "think") {
       this.i++;
       node.think = true;

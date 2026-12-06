@@ -34,6 +34,8 @@ interface PointView {
   token: string;
   who: string;
   model: string | null;
+  /** A vote's models. */
+  models?: string[];
   free?: boolean;
   refs?: string[];
   inline?: string[];
@@ -186,7 +188,8 @@ function MarkerPanel({ point, path, text, state, view, models, setModels }: { po
   }, [at]);
   if (!point) return <p className="hint">Put the cursor on a question (?("…"), or a text alone in a condition), a task or a call to a runbook to see it here.</p>;
   const isQuestion = point.kind === "question";
-  const chosen = models.length ? models : point.model ? [point.model] : [];
+  const own = point.models ?? (point.model ? [point.model] : []);
+  const chosen = models.length ? models : own;
 
   const fill = async () => {
     setError(null);
@@ -242,7 +245,7 @@ function MarkerPanel({ point, path, text, state, view, models, setModels }: { po
       <div className="marker-label">{point.label}</div>
       <dl className="facts">
         <dt>{point.kind === "call" ? "runbook" : "answers"}</dt>
-        <dd>{point.kind === "call" ? `${point.model} · ${point.points} point${point.points === 1 ? "" : "s"}` : `${point.model ?? "the config's model"} (${point.who})`}</dd>
+        <dd>{point.kind === "call" ? `${point.model} · ${point.points} point${point.points === 1 ? "" : "s"}` : point.models ? `a vote of ${point.models.join(", ") || point.who} (${point.who})` : `${point.model ?? "the config's model"} (${point.who})`}</dd>
         {point.kind !== "call" && (
           <>
             <dt>gives</dt>
@@ -289,7 +292,7 @@ function MarkerPanel({ point, path, text, state, view, models, setModels }: { po
             {from && <span className="meta">from {from}</span>}
           </div>
           <div className="models">
-            {[...new Set([...(point.model ? [point.model] : []), ...chosen, ...state.models.filter((m) => !m.endsWith("/"))])].map((m) => (
+            {[...new Set([...own, ...chosen, ...state.models.filter((m) => !m.endsWith("/"))])].map((m) => (
               <label key={m} className={`chip${chosen.includes(m) ? " on" : ""}`}>
                 <input type="checkbox" checked={chosen.includes(m)} onChange={(e) => setModels(e.target.checked ? [...new Set([...chosen, m])] : chosen.filter((x) => x !== m))} />
                 {m}
@@ -376,7 +379,7 @@ function Count({ a, pick }: { a: AnalysisView | undefined; pick: (line: number) 
               <td>L{p.line}</td>
               <td className="label">{p.label}</td>
               <td>{p.token}</td>
-              <td>{p.kind === "call" ? `${p.points} point${p.points === 1 ? "" : "s"}` : p.model ? shortModel(p.model) : ""}</td>
+              <td>{p.kind === "call" ? `${p.points} point${p.points === 1 ? "" : "s"}` : p.models ? p.models.map(shortModel).join(", ") : p.model ? shortModel(p.model) : ""}</td>
               <td className="meta">{p.where}</td>
             </tr>
           ))}

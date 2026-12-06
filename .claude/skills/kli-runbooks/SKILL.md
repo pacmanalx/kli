@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), no replay (replay.ts, kli run --replay), e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), no replay (replay.ts, kli run --replay), no voto (?[a, b, c]), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -27,6 +27,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | A análise dos resultados de um desenho: as taxas e as médias com o intervalo, os testes de cada fator, os pares que se afastam, o relatório | `src/core/runbook/analysis.ts` (puro: `analyse`, `report`, `wilson`, `independence`, `variance`, `tQuantile`, `betaI`; o `lnGamma` e o `gammaQ` vêm do `uncertainty.ts`); o lugar no `check.ts` (`analyze`, `Checked.analyses`) e a chamada no `run.ts` (`analyze`, `designed`, `levelText`) |
 | O solver: rodar o comando da configuração na cerca, a entrada e a saída em JSON, o contrato | `src/core/runbook/solve.ts` (`runSolver`, `readSolution`, `solverFence`, `STATUSES`, `SOMETIMES`); o nome no `check.ts` (`solve`, `CheckOptions.solver`, `Checked.solvers`, `Checked.solves`) e a chamada no `run.ts` (`solve`, `solverOf`); o `"solvers"` no `config.ts` (`solverProblems`); o solver falso dos testes em `test/fixtures/fake-solver.ts` |
 | O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
+| O voto `?[a, b, c]("…")`: ler, conferir, perguntar a cada modelo, contar a maioria | o léxico e o `Ask.voters` no `parser.ts` (`voteEnd`, `markerSign`); `vote` no `check.ts` (`Point.voters`); `vote` no `run.ts` (e o `voting` do `decideSeeded`); a tela no `runbook-view.ts` e no `main.ts` (o evento `vote`); `pointModels` no `lang.ts`; testes em `test/runbook-vote.test.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -69,6 +70,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
   conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
 - **`?("…") from lista`** depois do marcador (antes do `??`).
+- **`?[a, b, c]("…")`, o voto** (fatia 7, parte 2; Kli 0.24.0): as variáveis `model` entre colchetes no lugar do
+  modelo, num token `ask` só (`?[a, b, c]`, com `voters` e onde cada nome está), e o texto volta igual. A forma antiga
+  `?[a,b,c]{ … }` é recusada com a nova, e um `![a, b](…)` diz que o voto é de uma pergunta.
 - **A linha livre** (fatia 4, Kli 0.8.0): **um texto sozinho** numa condição (`if`, `while`, `do`, `for`, os lados de
   `and` e `or`, o `not`) ou no `switch` é o `?("…")` daquele lugar, e sozinho numa linha (`"…";`) é o `!("…")`. O
   parser troca o nó (`asked`, `told`, com `free: true` no `Ask` e no `Task`): o `check`, o pedido, o modelo e o rastro
@@ -389,6 +393,18 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   - **Recusas** (`readTape`): uma rodada sem `tape` (de antes da 0.23.0) ou com um maior; um rastro sem conteúdo
     (`"content": false`: o `Trace.write` tira o `replay` junto com o `content`); uma sessão com dois runbooks ao mesmo
     tempo (`overlaps`). A sessão vale pelo id ou pelo começo dele.
+- **O voto** (fatia 7, parte 2; Kli 0.24.0): cada modelo responde uma vez, **um depois do outro** (como as ordens e as
+  amostras; o `parallel foreach` da parte 3 traz as vagas de cada servidor), e vale a resposta de **mais da metade dos
+  modelos**, não dos que responderam: quem não responde no formato não vota e conta contra. Decisões do Alexandre
+  (06/12/2026): sem maioria, vale o `??` do marcador, e sem ele o runbook para na linha com os votos; `?? ?forte("…")`
+  é o "discordou, sobe", e a pergunta do `??` recebe o mesmo `want` da do voto (num `switch`, uma opção).
+  - **Só o que pode ser igual:** sim ou não, `case`, número, `from lista`, a medição conjunta e o `collapse`. O
+    `check` recusa um texto, um JSON, o `orders`, o `sample()` e a pergunta de um `superpose`, cada um com o porquê.
+  - **A reserva por um modelo que falhou** nunca é um modelo do voto (`voting` no `decideSeeded`): votaria duas vezes.
+    O evento `vote` guarda quem respondeu de fato.
+  - **O `p()`** é a parcela dos votos (`shares`, como nas ordens), e os `logprobs` não vão (`spreads` falso).
+  - **A ordem do lab:** o voto só ajuda entre modelos de acerto parecido (experimento 4: os mais fracos puxaram o
+    Flash Lite de 69 para 64 em 70), e votar no mesmo modelo quase não ajuda. Não troque isso por um voto de amostras.
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -439,6 +455,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   o `objective`, o `error`; e, inteiros, o `input` que foi e o `output` que voltou, com o fim do `stderr` em
   `errors`): o plano se confere e o solver se roda de novo com eles. A tela é uma linha de ferramenta: `Solve(horario)
   ⎿ optimal · seed 1274478558 · 0.4s`.
+- **`vote`** por voto, depois dos `decide` dele (cada um com `vote: [i, n]`): os modelos que responderam (a reserva no
+  lugar de um que falhou), o que cada um disse (`null`: nada no formato), o `value` e a `share`; sem `value`, não houve
+  maioria, e `default` quando o `??` decidiu (a pergunta do `??` vem depois, no rastro e na tela). A tela: `→ yes · the
+  3 votes agreed`, `→ horario · 2 of 3 votes`, `→ no majority of 2 (atendimento 1, horario 1) · the ?? decides`.
 - **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
   apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
@@ -478,9 +498,8 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
 0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
 (Kli 0.20.0), a parte 2, a análise por nível e por par (Kli 0.21.0), e a parte 3, o solver da configuração (Kli
-0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0).
-Depois: o voto (`?[a, b, c]("…")`; sem maioria, o `??` do marcador, e sem ele o runbook para na linha com os votos;
-`?? ?forte("…")` é "discordou, sobe") e o `parallel foreach` (até as vagas de cada servidor, o campo `slots` da
+0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), e a parte 2, o voto (Kli
+0.24.0). Depois: o `parallel foreach` (até as vagas de cada servidor, o campo `slots` da
 configuração: o `kli init` e o `kli check` leem o `total_slots` do `/props` do llama.cpp; sem o campo, 1 num servidor
 local e num CLI, 4 numa API), decididos pelo Alexandre em 06/12/2026. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
@@ -521,7 +540,8 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   sozinho, à parte do texto comum. A gramática TextMate pinta os marcadores explícitos; o texto sozinho, só o servidor
   sabe (cores semânticas), e a extensão liga `question` e `task` a escopos que os temas pintam (`semanticTokenScopes`).
   Na gramática, fronteira de palavra é `(?<![\p{L}\p{N}_])…(?![\p{L}\p{N}_])`, não `\b`, que no JavaScript é só
-  ASCII.
+  ASCII. O voto tem a regra `vote`, antes da `question`: o `?[`, os modelos (variáveis) e as vírgulas, e o texto
+  pintado como o de uma pergunta. O hover de um voto diz os modelos e a regra da maioria (`pointModels`).
 - **Run e Dry são uma task** (`vscode.Task` com `ShellExecution`, tipo `kli` nos `taskDefinitions`), nunca texto
   digitado num terminal (`sendText`): o texto se juntava ao que estava no prompt, e duas linhas viraram uma que foi a
   um modelo como pedido (03/12/2026). **F5 e Ctrl+F5** são o Run num runbook aberto (`editorLangId == runbook &&
@@ -552,6 +572,8 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   (o `mtime`). A página nunca grava por cima sem a pessoa escolher.
 - **O motor é o mesmo do `kli lsp`** (`analyze`, `complete`, `hover`, `definition`, `lastRun`, `highlights`), com o
   `langContext` da pasta de cada arquivo. Regra da linguagem não se escreve na página.
+- **O voto na página:** o sinal `?[a, b]` é um `QuestionSign` só na gramática Lezer; o fluxo diz `bool · a vote of a,
+  b` e "Ask" experimenta nos modelos do voto (`pointModels`, o `models` do ponto).
 - **A gramática Lezer** (`page/runbook.grammar`) é frouxa de propósito: cores, dobrar, casar parênteses enquanto se
   digita; quem confere é o servidor. Os textos ficam num `@skip {}` (os espaços de dentro são do texto). Mudou a
   gramática, `bun run grammar`: o `runbook-parser.ts` gerado vai no repositório, e o teste confere que ele é o que a

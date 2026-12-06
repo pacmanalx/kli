@@ -193,6 +193,8 @@ export type TraceEvent =
       /** Asked in several orders (`orders n`): which order this is, of how many, and the place its answer had in it (from 1). */
       order?: [number, number];
       position?: number;
+      /** One of a vote's models (`?[a, b, c]("…")`): which, of how many. */
+      vote?: [number, number];
       /**
        * The distribution behind the answer, read from the logprobs of its first word (the runbook reads it with p()):
        * the answer's probability, each answer's, and how much of the first word's went to the answers.
@@ -234,6 +236,12 @@ export type TraceEvent =
    * choice the options' place decided in some orders.
    */
   | { type: "orders"; orders: number; answers: (string | null)[]; positions: (number | null)[]; value?: string; share: number; tie?: boolean; default?: boolean }
+  /**
+   * A vote (`?[a, b, c]("…")`), after its decide events: the model that answered each vote (a fallback's, in its
+   * place), what each said (null: no answer), the answer more than half of them gave and its share. No value: no
+   * majority, and `default` when the ?? value was worked out after it.
+   */
+  | { type: "vote"; models: string[]; answers: (string | null)[]; value?: string; share: number; default?: boolean }
   /**
    * A world of a superpose, when it ended: its case, how long, the variables and the files it changed (the diff saved
    * in `patch`), or why it failed.

@@ -1,4 +1,4 @@
-import { pointModel, shortModel, tokenLabel, type Analysis, type Point, type Span, type Stmt } from "../../core/index.ts";
+import { pointModels, shortModel, tokenLabel, type Analysis, type Point, type Span, type Stmt } from "../../core/index.ts";
 import { markerLabel } from "../runbook-view.ts";
 
 /**
@@ -68,9 +68,9 @@ export function flowOf(a: Analysis): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const pointNode = (p: Point, col: number, row: number): string => {
     const m = p.marker;
     if (m.kind === "call") return add("call", `${m.callee}()`, m.span.line, col, row, { detail: `runbook · ${p.runbook!.points} point${p.runbook!.points === 1 ? "" : "s"}` });
-    const model = pointModel(a, p);
+    const models = pointModels(a, p);
     return add(m.kind === "task" ? "task" : "question", markerLabel(p, source, 44), m.span.line, col, row, {
-      detail: `${tokenLabel(p.token)}${model ? ` · ${shortModel(model)}` : ""}`,
+      detail: `${tokenLabel(p.token)}${p.voters ? ` · a vote of ${models.length ? models.map(shortModel).join(", ") : p.voters.join(", ")}` : models[0] ? ` · ${shortModel(models[0])}` : ""}`,
       ...(m.free && { free: true }),
     });
   };
