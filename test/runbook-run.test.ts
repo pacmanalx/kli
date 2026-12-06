@@ -12,11 +12,12 @@ import { checkRunbook } from "../src/core/runbook/check.ts";
 import { lensText } from "../src/core/runbook/lang.ts";
 import { seedOf } from "../src/core/runbook/chance.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
-import { listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
+import { entropySource, listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { nistPulse, pulseSeed, type Pulse } from "../src/core/entropy.ts";
 import { AT_2200, fakeBeacon, PULSES } from "./fixtures/fake-beacon.ts";
+import { fakeRfentropy, SEED } from "./fixtures/fake-rfentropy.ts";
 import { ProviderError, type Config } from "../src/core/types.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kli-runbook-"));
@@ -69,6 +70,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
   const options = {
     skill: (name: string) => (o.skills?.[name] !== undefined ? { path: `/skills/${name}/SKILL.md`, text: o.skills[name]! } : undefined),
     stack: (name: string) => void markerStack(config, name),
+    entropy: (name: string) => void entropySource(config, name),
     ...(o.runbooks && { runbook: (path: string) => (o.runbooks![path] !== undefined ? { file: path, source: o.runbooks![path]! } : undefined) }),
   };
   const checked = checkRunbook(parseRunbook(source, "t.runbook"), resolve, options);
@@ -1040,6 +1042,41 @@ test("slice 5, part 4: env.seed = pulse(\"nist\") takes the seed from NIST's pul
   } finally {
     delete process.env.KLI_NIST_BEACON;
     bad.stop();
+  }
+});
+
+test("slice 5, part 6: env.seed = pulse(\"lab\") takes the seed from a physical source of the config's, healthy, with its checks and tests in the trace; a sick one stops the runbook", async () => {
+  const rf = fakeRfentropy();
+  try {
+    const source = `text main() {\n    env.seed = pulse("lab");\n    return pick(["a", "b", "c", "d", "e", "f"]) + pick(["a", "b", "c", "d", "e", "f"]);\n}`;
+    const config = { entropy: { lab: { url: rf.url } } };
+    const { r, trace, events } = await run(source, () => "", { config });
+    expect(r).toMatchObject({ ok: true, seed: SEED, draws: 2 });
+    const pulse = trace.find((e) => e.type === "pulse");
+    expect(pulse).toMatchObject({ source: "lab", url: rf.url, output: SEED, runbook: "t", line: 2, quality: { corr_lag1: { value: -0.00708, verdict: "WEAK" } } });
+    expect(pulse && "health" in pulse && pulse.health.every((c) => c.ok)).toBe(true);
+    expect(trace.find((e) => e.type === "seed")).toMatchObject({ seed: SEED, line: 2 });
+    expect(events.filter((e) => e.type === "tool")).toEqual([{ type: "tool", line: 2, label: "Pulse(lab)", ok: true, summary: `healthy · 7 pass, 1 weak · ${SEED.slice(0, 16)}…` }]);
+    // the same seed draws the same: --seed with it repeats the run
+    expect((await run(source, () => "", { config, seed: SEED })).r.value).toBe(r.value);
+    // a name the config has not, from a value: stops at its line
+    const named = await run('text main() {\n    text s = "rf";\n    return pulse(s);\n}', () => "", { config });
+    expect(named.r.error?.message).toBe('pulse() takes a source of entropy: "nist" (NIST\'s beacon) or one of the config\'s "entropy" (lab), not "rf"');
+    expect(named.r.error?.at?.line).toBe(3);
+    // with a time (the check says it when the name is written; from a value, the run does)
+    const timed = await run('text main() {\n    text s = "lab";\n    return pulse(s, "2026-12-06 14:00 -03:00");\n}', () => "", { config });
+    expect(timed.r.error?.message).toBe('pulse("lab") takes no time: a physical source gives its bytes now, and only NIST\'s beacon has pulses of other times');
+  } finally {
+    rf.stop();
+  }
+  const sick = fakeRfentropy({ sick: true });
+  try {
+    const { r, trace } = await run('text main() {\n    env.seed = pulse("lab");\n    return "";\n}', () => "", { config: { entropy: { lab: { url: sick.url } } } });
+    expect(r.error?.message).toBe(`pulse(): the source lab (${sick.url}) is not healthy, so it gives no seed: entropy: H=6.120 bias=0.5800`);
+    expect(r.error?.at?.line).toBe(2);
+    expect(trace.some((e) => e.type === "pulse")).toBe(false);
+  } finally {
+    sick.stop();
   }
 });
 

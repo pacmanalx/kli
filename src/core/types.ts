@@ -267,6 +267,11 @@ export interface FilesSource {
   paths: string[];
 }
 export type SourceConfig = FilesSource;
+
+/** A source of entropy: the address of an rfentropy's API (rfent serve), as http://gpubox:8787. */
+export interface EntropyConfig {
+  url: string;
+}
 export const SOURCE_TYPES = ["files"] as const;
 
 /** A graph of models: the prompt goes to the nodes without inputs, and each other node joins the ones it gets from. */
@@ -330,6 +335,11 @@ export interface Config {
   triage?: { model: string };
   /** Data sources the grounding nodes of any stack search: declared once (data, not inference). */
   sources?: Record<string, SourceConfig>;
+  /**
+   * Sources of entropy a runbook takes a seed from (`env.seed = pulse("name")`), besides NIST's beacon, which is built
+   * in as "nist": a physical source, the API of an rfentropy the person runs (on this machine or one it reaches).
+   */
+  entropy?: Record<string, EntropyConfig>;
   /** System instructions for every conversation. */
   instructions?: string;
   temperature?: number;

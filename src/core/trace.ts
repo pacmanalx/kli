@@ -116,6 +116,12 @@ export type TraceEvent =
    */
   | { type: "pulse"; source: string; uri: string; chain: number; index: number; time: string; output: string; status: number; certificate: string; ms?: number }
   /**
+   * A seed from a physical source (with its runbook and line tags): pulse("name") of the config's "entropy", an
+   * rfentropy's API at `url`. The seed is `output`; no one fetches it again, so the trace keeps the source's own
+   * checks just before (`health`) and its tests just after (`quality`).
+   */
+  | { type: "pulse"; source: string; url: string; time: string; output: string; health: { name: string; ok: boolean; detail: string }[]; quality?: Record<string, { value: number; verdict: string }>; ms?: number }
+  /**
    * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;
    * `content` is the message the model got: the values, the question and the format, exactly.

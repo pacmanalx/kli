@@ -106,7 +106,8 @@ Ollama, só CLIs, só APIs).
 
 Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` troca direto (detalhes abaixo); `/stack`
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
-que responde quando algo falha (ver Reserva); `/runbook` lista os runbooks e
+que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
+um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
 `/runbook <nome> [nome=valor…]` roda um (ver Runbooks); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
 ↑/↓ trazem os prompts anteriores.
@@ -1251,8 +1252,7 @@ text main(int n = 4) {
   (`pulse("nist", "2026-12-06 14:00 -03:00")`), vale o primeiro pulso daquele minuto em diante. A hora leva a data e o
   fuso (`-03:00`, `UTC`, `Z`), para ser o mesmo pulso em qualquer máquina, e o `check` recusa uma sem eles.
 - **O NIST não pede configuração:** é um endereço público (`beacon.nist.gov`), e o Kli só lê dele, sem mandar nada de
-  quem usa. A fonte física (o `rfentropy`) e as fontes declaradas na configuração (`"entropy": { … }`) vêm depois,
-  juntas.
+  quem usa. A fonte física (o `rfentropy`), declarada na configuração (`"entropy": { … }`), veio na parte 6.
 - **O Kli confere cada pulso antes de usar:**
   - o certificado que o pulso nomeia é o que o NIST serve para aquele id (o SHA-512 dele) e valia na hora do pulso;
   - a assinatura RSA desse certificado cobre os campos do pulso, na ordem e no formato da versão 2.0;
@@ -1290,11 +1290,11 @@ text main(int n = 4) {
   SHA-256 dele) quando a rodada segue um, e o pulso vem logo depois.
 - **Um `run()` que lê outro runbook na hora não entra no pré-registro,** porque o arquivo só é lido quando a linha roda.
   Para que ele conte, inclua-o com `#include`.
-- **Fica para depois:** a fonte física e as fontes na configuração; o `--prereg` no `/runbook` da tela cheia (o
-  `pulse()` já funciona lá). A medição conjunta e o `superpose`/`collapse` vieram na parte 5 (abaixo).
+- **Fica para depois:** o `--prereg` no `/runbook` da tela cheia (o `pulse()` já funciona lá). A medição conjunta e o
+  `superpose`/`collapse` vieram na parte 5, e a fonte física na parte 6 (abaixo).
 
 **A quinta fatia, parte 5** (05/12/2026, Kli 0.17.0): as várias ordens das opções, a medição conjunta, o
-`superpose`/`collapse` e o χ². Com ela, a incerteza está completa, menos a fonte física de entropia.
+`superpose`/`collapse` e o χ². Com ela, a incerteza está completa, menos a fonte física de entropia, que veio na parte 6.
 
 ```c
 text main() {
@@ -1388,7 +1388,69 @@ text main() {
   - o juiz escolheu a que gravou, e só o `issue.md` dela chegou à pasta.
 
   O lfm3 na temperatura 1 pensou de 2 a 3 mil tokens por jogada, de 35 a 50 s cada, e ficou de fora da medida.
-- **Fica para depois:** a fonte física de entropia e as fontes na configuração; o `thread`.
+- **Fica para depois:** o `thread`. A fonte física de entropia veio na parte 6 (abaixo).
+
+**A quinta fatia, parte 6** (05/12/2026, Kli 0.18.0): a fonte física de entropia, declarada na configuração. Com ela,
+a incerteza está completa.
+
+```c
+text main() {
+    env.seed = pulse("lab");   // 32 bytes da fonte física, agora
+    return pick(["Ana", "Bia", "Caio"]);
+}
+```
+
+```json
+"entropy": {
+  "lab": { "url": "http://gpubox:8787" }
+}
+```
+
+- **Duas fontes, dois papéis:**
+  - **o NIST é a fonte auditável:** o pulso é público, conferido pela assinatura, e qualquer pessoa o busca de novo
+    pelo endereço do rastro. É a do pré-registro;
+  - **a física é a privada:** ninguém mais vê os bytes, mas ninguém de fora confere de onde eles vieram.
+
+  Para um experimento que outros vão conferir, use o NIST. Para um sorteio que é só seu, a física.
+- **A configuração diz onde ela está.** O `"entropy"` dá um nome a cada fonte e o endereço da API de um rfentropy
+  (`rfent serve`). A API pode estar nesta máquina ou numa que ela alcança (a rede local, uma VPN). O Kli só aponta
+  para a API; instalar e manter o rfentropy é de quem usa. O nome `nist` é do farol, e a configuração o recusa.
+- **`/entropy` aponta a URL sem editar o JSON** (na tela cheia, como o `/fallback`; a escolha fica na configuração):
+  - `/entropy` lista as fontes: o `nist` e cada física, com a saúde dela agora (espera até 3 s por uma que não
+    responde);
+  - `/entropy http://gpubox:8787` grava a fonte com o nome do host (`gpubox`; `local` para esta máquina) e confere a
+    saúde dela na hora. Sem `http://`, ele entra na frente; um host sem porta ganha a 8787 do `rfent serve`;
+  - `/entropy lab http://…` dá o nome; outro endereço com o mesmo nome troca o anterior;
+  - `/entropy lab off` tira a fonte (`/entropy off`, quando só há uma);
+  - o `/status` mostra as fontes.
+
+  A fonte é gravada mesmo quando não responde (o rfentropy pode subir depois), e a tela diz o porquê.
+- **A saúde vem antes da semente.** O `pulse("lab")` faz três pedidos:
+  1. `/api/health`: uma fonte que falha num dos próprios testes (o serviço, o dispositivo, a produção, a entropia, a
+     continuidade) não dá semente, e o runbook para na linha, com o teste que falhou;
+  2. `/api/seed?bytes=32&format=hex`: 32 bytes, os 64 hex de uma semente mestra;
+  3. `/api/quality?bytes=65536`: os testes da fonte em 64 KB (Shannon, min-entropia, χ², monobit, runs, correlação,
+     viés e compressão), para o rastro. Sem eles, a semente ainda vale.
+
+  Cada pedido tem até 30 s, como os do NIST, porque não é a resposta de um modelo.
+- **Sem hora:** só o NIST tem pulsos de outras horas. O `check` recusa `pulse("lab", "…")`, e a execução também,
+  quando o nome vem de uma variável.
+- **O pré-registro segue com o NIST.** O `--prereg` usa o pulso dele, e o `env.seed` do texto fica de lado, seja qual
+  for a fonte.
+- **O `check` confere o nome contra a configuração** no `kli run`, no `--dry` e no editor. Sem configuração, confere
+  só a hora. O `--dry` diz de onde vem a semente, por exemplo `pulse (the physical source lab, on the network)`.
+- **O `kli init`** procura um rfentropy nesta máquina (na porta 8787 do `rfent serve`). Se achar, grava
+  `"entropy": { "local": … }`, que se usa como `pulse("local")`.
+- **Rastro:** o evento `pulse` da fonte física traz:
+  - o nome, o endereço e a hora;
+  - os 32 bytes;
+  - as verificações de saúde e os testes.
+
+  O `kli sessions` mostra assim: `pulse  lab · healthy · 7 pass, 1 weak · <bytes> · http://gpubox:8787`.
+- **Medido em 05/12/2026** com um rfentropy numa máquina da rede, por uma VPN:
+  - a saúde levou 0,4 s, a semente 0,02 s e os testes 0,2 s; o pulso inteiro, 0,44 s;
+  - as cinco verificações de saúde passaram;
+  - os testes passaram 8 de 8 numa rodada. Em outra, a correlação entre bytes vizinhos deu `WEAK` (−0,007).
 
 **Fora destas fatias, por enquanto:**
 
@@ -1400,7 +1462,7 @@ text main() {
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
 `skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²) e `prereg.ts` (o
-pré-registro); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST está em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+pré-registro); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1599,6 +1661,10 @@ e configurações prontas em `examples/`). Um local de cada tipo:
 }
 ```
 
+As fontes de entropia física dos runbooks ficam em `"entropy"`: um nome e o endereço da API de um rfentropy
+(`"lab": { "url": "http://gpubox:8787" }`), para o `pulse("lab")`; o `/entropy` as aponta sem editar o arquivo. O
+`nist`, o farol público, já vem embutido.
+
 As chaves ficam fora, em `~/.kli/.env`. A configuração de antes (perfis e provedores, até 30/10/2026) é recusada com
 uma mensagem.
 
@@ -1613,9 +1679,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 4. **MCP** nas ferramentas.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
-7. **Os runbooks, fatia a fatia:** a fonte física de entropia (o resto da incerteza, dos sorteios ao pulso do NIST, às
-   ordens, à medição conjunta e ao `superpose`, está feito, Kli 0.13.0 a 0.17.0); o motor combinatório; o replay, o
-   `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
+   0.18.0). Faltam o motor combinatório e o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

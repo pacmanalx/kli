@@ -176,6 +176,11 @@
       }
     }
   },
+  "entropy": {
+    "lab": {
+      "url": "http://lab:8787"
+    }
+  },
   "sessions": {
     "content": true
   }

@@ -25,6 +25,12 @@ test("Claude Code and an Ollama model: the stacks put the CLI next to the local 
   expect(c.stacks!.choose!.nodes.choice!.by).toEqual(["person", "model"]);
 });
 
+test("an rfentropy on this machine becomes the config's physical source of entropy, pulse(\"local\"); without one, there is none", () => {
+  const c = valid(found({ servers: [{ name: "ollama", port: 11434, models: ["qwen3:4b"] }], entropy: true }));
+  expect(c.entropy).toEqual({ local: { url: "http://127.0.0.1:8787" } });
+  expect(valid(found({ servers: [{ name: "ollama", port: 11434, models: ["qwen3:4b"] }] })).entropy).toBeUndefined();
+});
+
 test("two CLIs make the agents stack: each writes in its own copy and the strongest judges", () => {
   const c = valid(found({ clis: ["claude", "agy"] }));
   expect(c.stacks!.agents!.nodes).toEqual({
