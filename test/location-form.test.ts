@@ -78,6 +78,14 @@ test("a machine's provider: a server keeps its extras; a CLI keeps its own argum
   set(agent.form.fields, "args", "");
   expect(readMachineProvider(agent).provider).toEqual({ type: "cli", command: "claude", cwd: ".", model: "sonnet" });
 
+  // what goes only as an agent: --chrome turns on Claude in Chrome
+  const chrome = providerForm(config(), "mac", "claude-agent");
+  set(chrome.form.fields, "args", "");
+  set(chrome.form.fields, "agentArgs", "--chrome");
+  expect(readMachineProvider(chrome).provider).toEqual({ type: "cli", command: "claude", cwd: ".", model: "sonnet", agentArgs: ["--chrome"] });
+  set(chrome.form.fields, "agentArgs", "");
+  expect(readMachineProvider(chrome).provider).toEqual({ type: "cli", command: "claude", cwd: ".", model: "sonnet" });
+
   const fresh = providerForm(config(), "mac");
   set(fresh.form.fields, "kind", "cli");
   changeProviderKind(fresh, false);

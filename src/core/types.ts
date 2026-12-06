@@ -133,6 +133,11 @@ export interface CliProvider {
   env?: Record<string, string>;
   /** Empty: the CLI's own default model. */
   model?: string;
+  /**
+   * For a CLI Kli knows: arguments added when it works as an agent in the person's folder, never in plan mode nor
+   * isolated. ["--chrome"] turns on Claude in Chrome in Claude Code, which leaves it off in its prompt mode (-p).
+   */
+  agentArgs?: string[];
 }
 
 export type MachineProvider = ServerProvider | CliProvider;

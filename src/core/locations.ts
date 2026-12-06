@@ -96,8 +96,9 @@ export function connectionNow(config: Config, target: Target, tunnelPort?: numbe
         model: target.model,
         cwd: p.cwd,
         env: p.env,
-        // a CLI with its own arguments runs as they say; one Kli knows runs as an agent, in plan mode or isolated
-        ...(!p.args && preset && { modes: preset.modes }),
+        // a CLI with its own arguments runs as they say; one Kli knows runs as an agent (with the person's agentArgs),
+        // in plan mode or isolated
+        ...(!p.args && preset && { modes: { ...preset.modes, agent: [...preset.modes.agent, ...(p.agentArgs ?? [])] } }),
         ...(remote && { ssh: sshCommand(location) }),
       };
     }

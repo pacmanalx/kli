@@ -1,7 +1,8 @@
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isMachine, resolveRef } from "./locations.ts";
+import { CLI_PRESETS } from "./presets.ts";
 import { sourceProblems } from "./sources/index.ts";
 import { stackProblems } from "./stack.ts";
 import { ConfigError, LOCATION_TYPES, type Config, type LocationConfig, type MachineProvider, type SourceConfig, type StackConfig } from "./types.ts";
@@ -56,6 +57,12 @@ export function validateConfig(raw: unknown, source = "config"): Config {
         if (p.tunnel && !l.host && !l.ssh) problems.push(`provider "${where}": a tunnel needs the location's "ssh"`);
       } else if (p.type === "cli") {
         if (!p.command) problems.push(`provider "${where}": missing "command"`);
+        if (p.agentArgs !== undefined) {
+          if (!Array.isArray(p.agentArgs) || p.agentArgs.some((a) => typeof a !== "string")) problems.push(`provider "${where}": "agentArgs" is a list of arguments, as ["--chrome"]`);
+          else if (p.args) problems.push(`provider "${where}": "agentArgs" goes with the arguments Kli knows; a CLI with "args" of its own runs as they say, so put them there`);
+          else if (p.command && !CLI_PRESETS[basename(p.command)]) problems.push(`provider "${where}": "agentArgs" is for a CLI Kli knows (${Object.keys(CLI_PRESETS).join(", ")}), which works as an agent`);
+          else if (l.host || l.ssh) problems.push(`provider "${where}": "agentArgs" never goes: a CLI on another machine runs isolated`);
+        }
       } else problems.push(`provider "${where}": type "${(p as { type?: string }).type}" is not supported (server, cli)`);
     }
   }

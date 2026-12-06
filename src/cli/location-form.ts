@@ -179,6 +179,7 @@ export function providerFields(kind: ProviderKind, v: Record<string, string>, re
     ...head,
     text("command", "Command", v, "claude", `${known}, or any command`),
     text("args", "Arguments", v, "empty: how Kli runs it", "{prompt} and {model} are replaced; empty for the CLIs Kli knows"),
+    text("agentArgs", "As an agent", v, "empty: nothing more", "never in plan mode · --chrome: Claude in Chrome"),
     text("model", "Model", v, "empty: the CLI's own default", undefined, { list: true }),
   ];
 }
@@ -186,7 +187,10 @@ export function providerFields(kind: ProviderKind, v: Record<string, string>, re
 function providerValues(name: string, p: MachineProvider): Record<string, string> {
   const v: Record<string, string> = { name, kind: p.type, model: p.model ?? "" };
   if (p.type === "server") Object.assign(v, { port: String(p.port), tunnel: p.tunnel ? "yes" : "no" });
-  else Object.assign(v, { command: p.command, args: p.args ? p.args.map((a) => (a === "" || /\s/.test(a) ? `'${a}'` : a)).join(" ") : "" });
+  else {
+    const shown = (args?: string[]) => (args ? args.map((a) => (a === "" || /\s/.test(a) ? `'${a}'` : a)).join(" ") : "");
+    Object.assign(v, { command: p.command, args: shown(p.args), agentArgs: shown(p.agentArgs) });
+  }
   return v;
 }
 
@@ -248,6 +252,8 @@ export function readMachineProvider(draft: Draft<MachineProvider>, strict = true
   // empty: the arguments Kli knows for this CLI (or the prompt alone, for one it does not know)
   if (v("args")) p.args = words(v("args"));
   else delete p.args;
+  if (v("agentArgs")) p.agentArgs = words(v("agentArgs"));
+  else delete p.agentArgs;
   set(p, "model", v("model"));
   return { name, provider: p as unknown as MachineProvider };
 }
