@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli/args.ts";
@@ -272,6 +272,10 @@ test("the run to follow: the file's last run in the latest sessions, or its run 
   const at = place();
   const source = 'text main() {\n    bool a = ?("Primeira?");\n    return "$a";\n}';
   const one = await run(at, source, () => "yes");
+  // the latest session is the one written last: a file's clock on Linux moves in ticks of a few milliseconds, and two
+  // runs in one tick would tie (then the id's random end decides), so the first one is made a minute older
+  const before = new Date(Date.now() - 60_000);
+  utimesSync(join(at.sessions, `${one.session}.jsonl`), before, before);
   const two = await run(at, source, () => "no");
   expect(tapeOf(at).session).toBe(two.session);
   expect(tapeOf(at, one.session.slice(0, 18)).session).toBe(one.session);
