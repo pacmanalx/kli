@@ -191,6 +191,12 @@ export type TraceEvent =
   | { type: "design"; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number; levels: Record<string, unknown>[]; order: [number, number][] }
   // analyze(d, results): the whole, each factor's levels with its test, the pairs of levels apart from the whole
   | ({ type: "analysis" } & Analysis)
+  /**
+   * A runbook's solve(…) (with the line): the config's solver and its command, the fence it ran in, the seed and the
+   * limit it got, how it ended, the status and the objective; `input` is exactly what went on its input and `output`
+   * what came on its output, so the plan can be checked and the solver run again with them.
+   */
+  | { type: "solve"; solver: string; command: string; fence: string; seed: number; limit?: number; code: number | null; ms: number; status?: string; objective?: number; error?: string; input: string; output: string; errors?: string }
   /** What a grounding node handed on (with the node's tags): each source, each excerpt, the tokens; `content` is the query. */
   | {
       type: "ground";

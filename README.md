@@ -271,7 +271,10 @@ the cases by hand, and the same seed makes them again. `foreach (c in d)` goes o
 `c.repeat`), and `--dry` counts the cases, the runs and the inferences before spending. `analyze(d, results)` reads
 each run's result (yes or no, or a number): each level's rate or mean with its 95% interval, a test per factor that
 says whether the level matters, and the pairs of levels apart from the whole, in markdown where a text goes, or as
-numbers for the runbook to decide with.
+numbers for the runbook to decide with. `solve("horario", problem)` hands a problem to a solver of yours, named with
+its command in the config's `"solvers"`: the model turns a request in text into constraints, the solver (CP-SAT, for
+instance) finds the plan, and the model explains it. JSON goes in and out, with a seed from the run's for the ties, and
+the solver runs without asking, in a fence (it writes only in the temporary folders, with no network and no keys).
 
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them

@@ -94,8 +94,20 @@ export function validateConfig(raw: unknown, source = "config"): Config {
     }
   problems.push(...sourceProblems(c.sources));
   problems.push(...entropyProblems(c.entropy));
+  problems.push(...solverProblems(c.solvers));
   if (problems.length) throw new ConfigError(`${source}:\n  - ${problems.join("\n  - ")}`);
   return c;
+}
+
+/** The solvers: a name each, and the command line that runs one. */
+function solverProblems(solvers: Config["solvers"]): string[] {
+  if (solvers === undefined) return [];
+  if (typeof solvers !== "object" || solvers === null || Array.isArray(solvers)) return ['"solvers" is an object: name → { "command": "…" }'];
+  return Object.entries(solvers).flatMap(([name, s]) => {
+    if (!NAME.test(name)) return [`solver "${name}": use letters, digits, dot, dash or underscore`];
+    if (!s || typeof s !== "object" || typeof s.command !== "string" || !s.command.trim()) return [`solver "${name}": "command" is the command line that runs it, as "python3 ~/solvers/horario.py"`];
+    return [];
+  });
 }
 
 /** The sources of entropy: a name each, never "nist" (NIST's beacon, built in), and the address of an rfentropy's API. */

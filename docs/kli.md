@@ -903,7 +903,7 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   120 s do Bash do modelo), `print`, `json`, `len`, `split`, `join`, `sleep` e `now`. O que vai para dentro de um
   comando (`$t` em `bash("rg $t")`) entra com aspas de shell, sempre: um valor que um modelo escreveu nunca vira outro
   comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
-  um comando só roda se só lê. A exceção é o `check()`, abaixo.
+  um comando só roda se só lê. As exceções são o `check()`, abaixo, e o `solve()` (a sexta fatia, parte 3).
 - **`check()`** (Kli 0.11.0) roda a checagem do próprio projeto, a mesma que o nó de uma stack que grava roda na
   pasta: o comando que o Kli acha nos arquivos (o `.kli/write.json`, o script `test` do `package.json`, o `go.mod`, o
   `Cargo.toml`, um projeto .NET, os testes de Python), nunca um que veio do texto ou de um modelo. A função não tem
@@ -1551,7 +1551,7 @@ text main(int vezes = 5) {
   Com isso, os casos se auditam sem refazer os sorteios. O `kli run` mostra
   `L7 design d → 12 cases · pairwise of intencao, tom, tamanho, juiz, 48 combinations · × 5 = 60 runs · in the order
   the seed drew`.
-- **Fica para depois:** um solver de restrições (a parte 3). A análise dos resultados veio na parte 2 (abaixo).
+- **Depois:** a análise dos resultados veio na parte 2, e o solver de restrições na parte 3 (abaixo).
 
 **A sexta fatia, parte 2** (06/12/2026, Kli 0.21.0): a análise dos resultados de um desenho, por nível e por par de
 níveis.
@@ -1602,7 +1602,79 @@ níveis.
   - o tom e o tamanho não pesaram (p = 0,30 e 0,44);
   - com a temperatura 0, as duas repetições de cada caso deram a mesma mensagem. O `repeat` mede a variação de um
     modelo quando ela existe, com `env.temperature` acima de 0.
-- **Fica para depois:** o solver de restrições (a parte 3).
+- **Depois:** o solver de restrições veio na parte 3 (abaixo).
+
+**A sexta fatia, parte 3** (06/12/2026, Kli 0.22.0): o solver. Achar a melhor combinação que respeita as
+restrições (um horário, uma alocação, uma rota) é trabalho de um solver, não de um modelo de linguagem: o modelo
+entrega um horário plausível com um professor em duas salas na mesma aula. O solver é exato, mas só fala a língua
+das restrições. A divisão é a do resto do runbook: o modelo nas pontas (o pedido em texto vira restrições; o
+resultado vira explicação) e o solver no meio.
+
+```c
+struct Restricao { text tipo; text professor; text dia; text disciplina; list<int> aulas; int valor; };
+struct Problema { Escola escola; list<Restricao> restricoes; };
+struct Plano { text status; list<Aula> solution; list<text> conflict; };
+
+text main(text pedido = "pedido.txt") {
+    Problema p;
+    p.escola = json(read("escola.json"));
+    text texto = read(pedido);
+    p.restricoes = ?("Quais restrições o pedido $texto impõe ao horário da escola $p.escola? …");
+    Plano h = solve("horario", p, 30s);
+    if (h.status == "infeasible")
+        return ?("Explique por que estas restrições, sozinhas, já não fecham juntas: $h.conflict");
+    write("horario.json", "[${h.solution}]");
+    return "$h.status: ${len(h.solution)} aulas";
+}
+```
+
+- **O solver é um programa de quem usa,** como o `rg`, e a configuração dá um nome a ele: `"solvers": { "horario":
+  { "command": "python3 ~/solvers/horario.py" } }`. O runbook o chama pelo nome, `solve("horario", problema)`, e nunca
+  escreve o comando. O Kli não traz solver nenhum (o CP-SAT do OR-Tools, por exemplo, não tem versão para
+  TypeScript) e não sabe qual está do outro lado.
+- **Não pede permissão, nem no `kli run`,** porque o comando é da pessoa, não do texto nem de um modelo. Roda numa
+  pasta temporária só dele, apagada no fim, dentro de uma cerca (a do `check()`, mais fechada): grava só nas pastas
+  temporárias e nos caches, não usa a rede e não lê as chaves. No `plan`, só roda dentro da cerca; num sistema sem
+  ela, o `plan` não o roda. Sem tempo-limite do Kli: o runbook dá um, se quiser, e o Esc para o solver e tudo o que
+  ele abriu.
+- **O contrato é JSON pela entrada e pela saída padrão.**
+
+  | Vai para o solver (`stdin`) | Volta do solver (`stdout`) |
+  |---|---|
+  | `problem`: o segundo argumento, como está (um `struct`, uma lista, o `json()` de um arquivo) | `status`: `optimal`, `feasible`, `infeasible` ou `limit` (em qualquer caixa: o CP-SAT diz `OPTIMAL`) |
+  | `seed`: um número de 31 bits, tirado da semente da rodada | `solution` e `objective`, quando há |
+  | `limit`: o terceiro argumento em milissegundos (`30s` dá `30000`), quando há | `conflict`: as restrições que já bastam para não fechar, quando é `infeasible` |
+  | | `duals`: o custo-sombra de cada restrição, numa programação linear |
+
+  O log do solver vai para a saída de erros. Uma saída que não é um objeto JSON, um `status` fora dos quatro ou um
+  fim com código diferente de 0 param o runbook na linha, com o que o solver disse.
+- **O lugar dá a forma da resposta,** como numa pergunta com JSON: em `Plano h = solve(…)`, cada campo do `Plano` vem
+  da resposta e é conferido. Os campos do contrato que dependem do `status` (`solution`, `objective`, `conflict`,
+  `duals`) ficam com o zero do tipo quando o solver não os manda: um `infeasible` não tem `solution`, e ela fica `[]`.
+  Um campo que não é do contrato e falta para o runbook. Sem tipo (`x = solve(…)`), vem a resposta como chegou.
+- **A semente desempata:** quase sempre há vários planos igualmente bons, e a escolha entre eles afeta pessoas (quem
+  fica com a sexta à tarde). A `seed` é tirada da semente da rodada como a de um pedido a um modelo
+  (`seed:<runbook>:<linha>:<coluna>:<k>:0`), e o `--seed` a repete. Com um worker só, o CP-SAT dá o mesmo plano para a
+  mesma entrada e a mesma semente. Com a semente de um pulso do NIST (`env.seed = pulse("nist")`) e um pré-registro,
+  dá para provar que o plano não foi ajeitado para ninguém.
+- **O `conflict` é um conjunto que basta,** não todas as restrições envolvidas. O CP-SAT acha um que já não fecha
+  (as suposições, `SufficientAssumptionsForInfeasibility`). Um pedido de explicação feito só com ele pode dizer que o
+  resto está livre; peça que o modelo explique por que essas restrições, sozinhas, já não fecham.
+- **Rastro:** o evento `solve` traz o solver, o comando, a cerca, a semente, o limite, o fim, o `status`, o
+  `objective`, o tempo e, inteiros, o que entrou e o que saiu: dá para conferir o plano e rodar o solver de novo com
+  eles. A tela mostra `● Solve(horario) ⎿ optimal · seed 1274478558 · 0.4s`. O `--dry` diz o comando de cada solver e
+  a cerca: `solve (horario runs python3 ~/solvers/horario.py; in a fence: writes only in the temporary folders, no
+  network)`.
+- **Medido em 06/12/2026** com o horário pequeno e apertado do lab (3 turmas, 7 disciplinas, 5 professores, 60
+  aulas), o Haiku lendo o pedido e o CP-SAT resolvendo:
+  - o Haiku escreveu as 8 restrições do pedido, os 20 fatos certos de 20; o solver fechou o horário em 0,2 a 0,6 s,
+    com 0 violações, e o runbook inteiro levou de 6 a 7 s;
+  - a mesma semente deu o mesmo horário, e outra semente deu outro, também sem violação;
+  - com uma restrição a mais que não cabe (uma professora com 9 aulas e uma aula livre), o solver respondeu
+    `infeasible` com 4 das 13 restrições, e o modelo explicou o conflito. Ele leu só aquelas 4 e disse que a sexta
+    estava livre, o que o pedido também tirava: daí a regra do conjunto que basta, acima;
+  - o qwen3:14b local, no lugar do Haiku, mandou as restrições sem os campos que o tipo não usa, e na nova tentativa
+    pensou por mais de 9 minutos: a extração é a ponta fraca, como o lab já tinha visto em 29/11.
 
 **Fora destas fatias, por enquanto:**
 
@@ -1614,7 +1686,8 @@ níveis.
 
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
 `skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²), `prereg.ts` (o
-pré-registro), `design.ts` (os casos de um desenho) e `analysis.ts` (a análise dos resultados); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+pré-registro), `design.ts` (os casos de um desenho), `analysis.ts` (a análise dos resultados) e `solve.ts` (o
+contrato do solver e a cerca em que ele roda); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -1703,8 +1776,7 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
 - **Conferida no Chrome sem janela** com o binário compilado (1/12): o editor, as lentes reais, o clique no fluxo, os
   valores da última rodada e uma pergunta experimentada num modelo local de verdade, um runbook novo criado e rodado,
   no tema claro e no escuro.
-- **Fica para quando as fatias existirem:** os fatores e o desenho de casos (fatia 6), o resto da incerteza e o solver
-  (fatias 5 e 6). E na interface vêm depois a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
+- **Fica para depois:** na interface, a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
   editor.
 
 ## Peças
@@ -1820,6 +1892,10 @@ As fontes de entropia física dos runbooks ficam em `"entropy"`: um nome e o end
 (`"lab": { "url": "http://gpubox:8787" }`), para o `pulse("lab")`; o `/entropy` as aponta sem editar o arquivo. O
 `nist`, o farol público, já vem embutido.
 
+Os solvers dos runbooks ficam em `"solvers"`: um nome e a linha de comando que roda cada um (`"horario": {
+"command": "python3 ~/solvers/horario.py" }`), para o `solve("horario", problema)`. O runbook só usa o nome; o
+solver roda sem pedir, numa cerca.
+
 As chaves ficam fora, em `~/.kli/.env`. A configuração de antes (perfis e provedores, até 30/10/2026) é recusada com
 uma mensagem.
 
@@ -1835,8 +1911,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
-   0.18.0). Do motor combinatório, os fatores, os desenhos e a análise estão feitos (Kli 0.20.0 e 0.21.0); falta o
-   solver, e depois vêm o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
+   0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
+   Depois vêm o replay, o `parallel foreach` e o voto. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
    página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho

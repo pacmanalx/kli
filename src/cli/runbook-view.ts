@@ -75,14 +75,22 @@ export function dryRun(
   seed?: string,
   /** main's arguments from the command line (name=value), as the run would get them. */
   given: Record<string, string> = {},
+  /** The config's solvers and the fence they run in (`solverFence`), for what solve() runs. */
+  solve?: { solvers: Record<string, { command: string }>; fence: { none: string } | object },
 ): string {
   const { main, points, calls, pulses, program, skills } = checked;
   const args = main?.params.map((p) => (given[p.name] !== undefined ? `${p.name} = ${given[p.name]}` : p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
   // check() never asks: it runs the project's own check, said here as it will run
   const checks = (c: NonNullable<typeof check>) => (c.command ? `check (runs ${c.command}${"none" in c.fence ? `, without a fence: ${c.fence.none}` : ""})` : "check (finds none here)");
-  const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse"]
+  // solve() never asks either: it runs the solvers the config names, each said with its command
+  const solves = (s: NonNullable<typeof solve>) => {
+    const named = [...checked.solvers].filter(Boolean).sort().map((n) => (s.solvers[n] ? `${n} runs ${s.solvers[n]!.command}` : `${n}, which the config does not name`));
+    const shown = [...named, ...(checked.solvers.has("") ? ["a solver the run names"] : [])].join("; ");
+    return `solve (${shown}${"none" in s.fence ? `; without a fence: ${s.fence.none}` : "; in a fence: writes only in the temporary folders, no network"})`;
+  };
+  const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse", "solve"]
     .filter((f) => calls.has(f))
-    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? `pulse (${sources(pulses)}, on the network)` : BUILTINS[f]!.asks ? `${f} (asks)` : f));
+    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? `pulse (${sources(pulses)}, on the network)` : f === "solve" ? (solve ? solves(solve) : "solve") : BUILTINS[f]!.asks ? `${f} (asks)` : f));
   const tasks = points.some((p) => p.marker.kind === "task");
   const head = [
     file,

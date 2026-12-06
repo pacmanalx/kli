@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos e na análise (design.ts, analysis.ts), e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -25,6 +25,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | A fonte física: a saúde, a semente e os testes de um rfentropy; o nome na configuração | `src/core/entropy.ts` (`physicalPulse`, `physicalSeed`, `qualityLine`); `entropySource` no `run.ts` (o `"entropy"` da configuração), `CheckOptions.entropy` e `Checked.pulses` no `check.ts`; o rfentropy falso em `test/fixtures/fake-rfentropy.ts`, com as formas do de verdade |
 | Os desenhos de experimento: gerar os casos (`product`, IPOG-C do `pairwise` e do `cover`, `latin`, `stratified`), as restrições do `exclude`, a ordem das rodadas | `src/core/runbook/design.ts` (puro, em índices: `Validity`, `cover`, `stratified`, `latin`, `runs`, `uncovered` para os testes); o `factor` e o `design` no `check.ts` (`factor`, `design`, `pure`, `DesignInfo`, `Checked.designs`, `Checked.looped`) e no `run.ts` (`design`, `designCases`, `pureValue`, `designPreview`, `dryArguments`) |
 | A análise dos resultados de um desenho: as taxas e as médias com o intervalo, os testes de cada fator, os pares que se afastam, o relatório | `src/core/runbook/analysis.ts` (puro: `analyse`, `report`, `wilson`, `independence`, `variance`, `tQuantile`, `betaI`; o `lnGamma` e o `gammaQ` vêm do `uncertainty.ts`); o lugar no `check.ts` (`analyze`, `Checked.analyses`) e a chamada no `run.ts` (`analyze`, `designed`, `levelText`) |
+| O solver: rodar o comando da configuração na cerca, a entrada e a saída em JSON, o contrato | `src/core/runbook/solve.ts` (`runSolver`, `readSolution`, `solverFence`, `STATUSES`, `SOMETIMES`); o nome no `check.ts` (`solve`, `CheckOptions.solver`, `Checked.solvers`, `Checked.solves`) e a chamada no `run.ts` (`solve`, `solverOf`); o `"solvers"` no `config.ts` (`solverProblems`); o solver falso dos testes em `test/fixtures/fake-solver.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -337,6 +338,30 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     em que os níveis aparecem, e o relatório fica sem a linha do desenho.
   - **As contas não têm dependência:** a beta incompleta por fração contínua (Lentz), o quantil do t por bisseção e a
     gama do χ² do `uncertainty.ts`. O teste confere contra os valores das tabelas; mudou uma conta, confira de novo.
+- **`solve("nome", problema, limite?)`** (fatia 6, parte 3; Kli 0.22.0; `solve.ts`). Decisão do Alexandre (06/12/2026),
+  entre declarar o solver na configuração, no projeto ou rodá-lo pela permissão do `bash()`: **na configuração**
+  (`"solvers": { "horario": { "command": "…" } }`), chamado pelo nome, sem pedir e na cerca, como o `check()` e a
+  `"entropy"`. O runbook nunca escreve o comando, e um modelo nunca o escolhe.
+  - **A cerca é a do `check()`, mais fechada:** `Fence.for([])` (`solverFence`) só deixa gravar nas pastas
+    temporárias e nos caches, sem rede e sem as chaves. Roda pelo `bash -c`, numa pasta de `mkdtemp` só dele, apagada
+    no fim, com o grupo de processos próprio (o Esc mata tudo o que ele abriu). No `plan`, só roda com a cerca: sem
+    ela (Linux sem `bwrap`, o Kli já dentro de uma), o `plan` não o roda. Sem tempo-limite do Kli: o limite é do
+    runbook e vai na entrada, e o solver para sozinho.
+  - **O contrato** (a tabela da 6.4 do desenho): entra `{"problem", "seed", "limit"?}` pelo `stdin`; sai um objeto
+    JSON pelo `stdout`, com `status` entre `optimal`, `feasible`, `infeasible` e `limit` (qualquer caixa, guardado em
+    minúsculas: o CP-SAT diz `OPTIMAL`), e `solution`, `objective`, `conflict`, `duals` quando houver. Saída que não é
+    um objeto, outro `status` ou código diferente de 0 param na linha com o que ele disse (o fim do `stderr`). O
+    leitor é estrito de propósito: o solver é um programa, não um modelo.
+  - **O lugar dá a forma:** o `check` guarda o tipo do lugar (`Checked.solves`), e o `fit` da atribuição confere a
+    resposta. Os campos do contrato que dependem do `status` (`SOMETIMES`) e faltam ficam com o `zero` do tipo; um
+    campo que não é do contrato e falta para o runbook (um nome errado no `struct` não vira lista vazia em silêncio).
+  - **A semente** é a de um pedido a um modelo no lugar da chamada (`Chance.seeds`, o primeiro número: `seed:…:k:0`),
+    e conta em `seeded` (o fim mostra a semente para o `--seed`).
+  - **O `conflict` é um conjunto que basta** (as suposições do CP-SAT), não todas as restrições: no lab, o modelo que
+    explicou só com ele disse que a sexta estava livre, e o pedido também a tirava. Os exemplos pedem que se explique
+    por que essas, sozinhas, já não fecham.
+  - **Nenhum solver no produto:** os exemplos (o horário com o CP-SAT) ficam no lab, porque são Python (skill
+    `kli-stack`).
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -376,6 +401,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`analysis`** por `analyze()` (a `Analysis` inteira: o resultado, o tipo, o desenho, o todo, cada fator com os
   níveis e o teste, e os pares examinados e os que se afastam). A tela: `L23 analyze certos over d → 83% of 24 (95%:
   64–93%) · intencao p 0.0024 · … · 4 of 25 pairs apart` (`analysisSummary`, também no `kli sessions`).
+- **`solve`** por `solve()` (o solver, o comando, a cerca, a semente, o limite, o código de saída, o tempo, o `status`,
+  o `objective`, o `error`; e, inteiros, o `input` que foi e o `output` que voltou, com o fim do `stderr` em
+  `errors`): o plano se confere e o solver se roda de novo com eles. A tela é uma linha de ferramenta: `Solve(horario)
+  ⎿ optimal · seed 1274478558 · 0.4s`.
 - **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
   apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
@@ -414,7 +443,8 @@ Kli 0.8.0). Da quinta (incerteza e sorte), as seis partes estão feitas: os sort
 pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição conjunta, o `superpose`/`collapse` e o
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
 0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
-(Kli 0.20.0), e a parte 2, a análise por nível e por par (Kli 0.21.0); falta o solver.
+(Kli 0.20.0), a parte 2, a análise por nível e por par (Kli 0.21.0), e a parte 3, o solver da configuração (Kli
+0.22.0). Com ela, a sexta fatia está completa.
 Depois: o replay, o `parallel foreach` e o voto. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 

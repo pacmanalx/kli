@@ -282,8 +282,9 @@ export { listSessions, readTrace, type NodeStatus, type RescueMode, type RescueO
 export { parseRunbook, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type DesignInfo, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";
-export { designPreview, dryArguments, listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
+export { designPreview, dryArguments, listRunbooks, mainArguments, markerStack, projectCheck, runbookChecks, RunbookRunner, solverOf, type LineMeasure, type RunbookEvent, type RunbookRescue, type RunbookResult } from "./runbook/run.ts";
 export { newSeed, SEED_FORMAT, seedOf } from "./runbook/chance.ts";
+export { readSolution, solverFence, STATUSES, type SolveInput } from "./runbook/solve.ts";
 export { EntropyError, givenTime, nistPulse, physicalHealth, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, type PhysicalPulse, type Pulse } from "./entropy.ts";
 export { preregDiffers, preregFile, PreregError, preregister, readPrereg, sha256, witness, type Prereg } from "./runbook/prereg.ts";
 export { shapeLabel } from "./runbook/shape.ts";
