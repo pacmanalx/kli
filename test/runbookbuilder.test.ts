@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildParserFile } from "@lezer/generator";
@@ -282,7 +282,30 @@ test("the compiled kli serves the runbook builder with the editor and the produc
     const script = (await (await fetch(url)).text()).match(/src="([^"]+\.js)"/)![1]!;
     const js = await (await fetch(new URL(script, url))).text();
     expect({ editor: js.includes("cm-editor"), flow: js.includes("react-flow"), developmentJsx: js.includes("jsxDEV") }).toEqual({ editor: true, flow: true, developmentJsx: false });
+    // the page follows the theme of the editor that shows it, and opens the runbook it asks for
+    expect({ theme: js.includes("kli-theme"), open: js.includes("kli-open"), file: js.includes("kli-file") }).toEqual({ theme: true, open: true, file: true });
   } finally {
     server.kill();
+  }
+
+  // for an editor (the VS Code extension): the address as JSON on the first line, no browser, and it stops when its
+  // input closes
+  writeFileSync(join(dir, "open"), `#!/bin/sh\ntouch ${JSON.stringify(join(dir, "opened"))}\n`, { mode: 0o755 });
+  const shown = Bun.spawn([bin, "runbookbuilder", "--json"], { cwd: root, env: { ...process.env, KLI_CONFIG: path, PATH: `${dir}:${process.env.PATH}` }, stdout: "pipe", stderr: "ignore", stdin: "pipe" });
+  try {
+    const reader = shown.stdout.getReader();
+    let printed = "";
+    while (!printed.includes("\n")) printed += new TextDecoder().decode((await reader.read()).value);
+    const said = JSON.parse(printed.slice(0, printed.indexOf("\n")));
+    expect(said.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?t=[0-9a-f-]{36}$/);
+    expect(realpathSync(said.root)).toBe(realpathSync(root));
+    const token = new URL(said.url).searchParams.get("t")!;
+    expect((await fetch(new URL("/api/state", said.url), { headers: { "x-kli-token": token } })).status).toBe(200);
+    expect(existsSync(join(dir, "opened"))).toBe(false);
+    shown.stdin.end();
+    const ended = await Promise.race([shown.exited, Bun.sleep(10_000).then(() => "still up")]);
+    expect(ended).toBe(0);
+  } finally {
+    shown.kill();
   }
 }, 60_000);

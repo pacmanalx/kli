@@ -609,19 +609,34 @@ async function serveBuilder(core: Core): Promise<number> {
   return EXIT.ok;
 }
 
-/** kli runbookbuilder [file]: the runbook builder in the browser, for the runbooks of this folder, until Ctrl+C. */
-async function serveRunbookBuilder(core: Core, file?: string): Promise<number> {
+/**
+ * kli runbookbuilder [file]: the runbook builder in the browser, for the runbooks of this folder, until Ctrl+C. With
+ * --json it is a program that started it (the VS Code extension, which shows the page in a panel): the address goes
+ * out as one line of JSON, no browser opens, and it stops when that program closes its input, as kli lsp does, so a
+ * crashed editor leaves no server behind.
+ */
+async function serveRunbookBuilder(core: Core, file: string | undefined, json: boolean): Promise<number> {
   const err = useColor(process.stderr);
   if (file && !existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
   if (file && !file.endsWith(".runbook")) throw new ArgsError(`kli runbookbuilder opens a .runbook file, not ${file}`);
   const builder = startRunbookBuilder(core, { root: process.cwd(), ...(file && { file }), onSave: (path) => process.stderr.write(dim(`saved ${path}`, err) + "\n") });
-  const opened = openInBrowser(builder.url);
-  console.log(`runbook builder ${opened ? "opened in your browser" : "is up"}: ${builder.url}`);
-  process.stderr.write(dim("on this machine only · the .runbook files of this folder and of ~/.kli/runbooks · Ctrl+C stops it", err) + "\n");
+  if (json) console.log(JSON.stringify({ url: builder.url, root: process.cwd() }));
+  else {
+    const opened = openInBrowser(builder.url);
+    console.log(`runbook builder ${opened ? "opened in your browser" : "is up"}: ${builder.url}`);
+    process.stderr.write(dim("on this machine only · the .runbook files of this folder and of ~/.kli/runbooks · Ctrl+C stops it", err) + "\n");
+  }
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
+    if (json) {
+      process.stdin.once("end", resolve);
+      process.stdin.once("close", resolve);
+      process.stdin.resume();
+    }
   });
+  // stopped by a signal: the input read would keep kli up
+  if (json) process.stdin.destroy();
   builder.stop();
   return EXIT.ok;
 }
@@ -705,7 +720,7 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "sessions") return showSessions(core, args.id, args.json);
   if (args.command === "stats") return showStats(core, args);
   if (args.command === "stackbuilder") return serveBuilder(core);
-  if (args.command === "runbookbuilder") return serveRunbookBuilder(core, args.id);
+  if (args.command === "runbookbuilder") return serveRunbookBuilder(core, args.id, args.json);
   if (args.command === "run") return runRunbook(core, args);
   if (args.command === "prereg") return preregRunbook(core, args);
   return prompt(core, args);

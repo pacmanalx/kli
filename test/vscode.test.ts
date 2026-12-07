@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOKEN_TYPES } from "../src/cli/lsp.ts";
+import { builderPage, frameAddress, readAddress, themeOf } from "../editors/vscode/src/builder.ts";
+import { kliCommand, SESSION_ID } from "../editors/vscode/src/command.ts";
 
 const ext = join(import.meta.dir, "..", "editors", "vscode");
 const manifest = JSON.parse(readFileSync(join(ext, "package.json"), "utf8"));
@@ -20,14 +22,54 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   expect(custom).toEqual(["question", "task"]);
   for (const t of custom) expect(TOKEN_TYPES).toContain(t);
   expect(manifest.contributes.semanticTokenScopes[0].scopes.question).toEqual(["entity.name.function.question.runbook"]);
-  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry"]);
+  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry", "kli.runbook.replay", "kli.runbook.builder"]);
+  expect(manifest.contributes.menus["editor/title"].map((m: { command: string }) => m.command)).toEqual(["kli.runbook.builder", "kli.runbook.dry", "kli.runbook.run", "kli.runbook.replay"]);
+  // a builder's panel that VS Code opens again wakes the extension up
+  expect(manifest.activationEvents).toEqual(["onWebviewPanel:kli.runbookBuilder"]);
+  expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('registerWebviewPanelSerializer(PANEL');
+  // Open builder: first on a runbook's title, on a .runbook in the explorer, and in the palette with a folder open
+  expect(manifest.contributes.menus["editor/title"][0]).toEqual({ command: "kli.runbook.builder", when: "editorLangId == runbook", group: "navigation@0" });
+  expect(manifest.contributes.menus["explorer/context"]).toEqual([{ command: "kli.runbook.builder", when: "resourceExtname == .runbook", group: "navigation@9" }]);
   // F5 and Ctrl+F5 run the runbook open (until kli dap), and only there; Run and Dry go as a task of type kli
   expect(manifest.contributes.keybindings).toEqual([
     { command: "kli.runbook.run", key: "f5", when: "editorLangId == runbook && !inDebugMode" },
     { command: "kli.runbook.run", key: "ctrl+f5", when: "editorLangId == runbook && !inDebugMode" },
   ]);
   expect(manifest.contributes.taskDefinitions[0]).toMatchObject({ type: "kli", required: ["file"] });
-  expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('new vscode.Task({ type: "kli", file, dry }');
+  expect(Object.keys(manifest.contributes.taskDefinitions[0].properties)).toEqual(["file", "dry", "replay"]);
+  expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('const definition = { type: "kli", file, dry: mode === "dry"');
+});
+
+test("the builder's panel: the address kli runbookbuilder --json says, the page in a frame of its origin, VS Code's theme", () => {
+  expect(readAddress('{"url":"http://127.0.0.1:53123/?t=0f8e-aa","root":"/w"}')).toEqual({ port: 53123, token: "0f8e-aa" });
+  // anything else is not the builder's address: another host, no key, no JSON
+  for (const line of ['{"url":"http://example.com:80/?t=x"}', '{"url":"http://127.0.0.1:5000/"}', "runbook builder is up: http://127.0.0.1:5000/?t=x", "{}"]) expect(readAddress(line)).toBeUndefined();
+  expect(frameAddress("http://localhost:61000", "k", "runbooks/a b.runbook", "dark")).toBe("http://localhost:61000/?t=k&f=runbooks%2Fa%20b.runbook&theme=dark");
+  expect(frameAddress("http://127.0.0.1:5000", "k", undefined, "light")).toBe("http://127.0.0.1:5000/?t=k&theme=light");
+  expect([1, 2, 3, 4].map(themeOf)).toEqual(["light", "dark", "dark", "light"]);
+  const page = builderPage("http://127.0.0.1:5000/?t=k&f=x.runbook&theme=dark", "http://127.0.0.1:5000", "n0nce", { folder: "/w/</script>", file: "x.runbook" });
+  // the policy lets in the page's frame and the panel's own script, nothing else
+  expect(page).toContain(`content="default-src 'none'; frame-src http://127.0.0.1:5000; style-src 'nonce-n0nce'; script-src 'nonce-n0nce';"`);
+  expect(page).toContain('<iframe src="http://127.0.0.1:5000/?t=k&amp;f=x.runbook&amp;theme=dark"');
+  // what the extension says goes on to the page's origin only, and what the page says does not come back as the extension's
+  expect(page).toContain('frame.contentWindow?.postMessage(e.data, "http://127.0.0.1:5000")');
+  expect(page).toContain("if (e.source === frame.contentWindow) {");
+  // what VS Code keeps to open the panel again, in the script without closing it; the page's next runbook updates it
+  expect(page).toContain('let state = {"folder":"/w/\\u003c/script>","file":"x.runbook"};');
+  expect(page).toContain('if (e.data?.type === "kli-file" && typeof e.data.path === "string") vscode.setState((state = { ...state, file: e.data.path }));');
+});
+
+test("Run, Dry and Replay: the kli run line each sends as a task, every name quoted for the shell", () => {
+  const base = { kli: "/opt/kli", file: "runbooks/o'la.runbook" };
+  expect(kliCommand({ ...base, mode: "dry", permissionMode: "acceptEdits" })).toBe("'/opt/kli' run --dry 'runbooks/o'\\''la.runbook'");
+  expect(kliCommand({ ...base, mode: "run", args: "quem=Ana", permissionMode: "default" })).toBe("'/opt/kli' run 'runbooks/o'\\''la.runbook' quem=Ana");
+  expect(kliCommand({ ...base, mode: "run", permissionMode: "acceptEdits" })).toBe("'/opt/kli' run 'runbooks/o'\\''la.runbook' --permission-mode acceptEdits");
+  // a replay follows the runbook's last run, or the one in a session; main's arguments come from that run
+  expect(kliCommand({ ...base, mode: "replay", args: "quem=Ana" })).toBe("'/opt/kli' run 'runbooks/o'\\''la.runbook' --replay");
+  expect(kliCommand({ ...base, mode: "replay", session: "20261206-143512-a1b2", permissionMode: "plan" })).toBe("'/opt/kli' run 'runbooks/o'\\''la.runbook' --replay '20261206-143512-a1b2' --permission-mode plan");
+  // the session's id as kli run --replay takes it (the start of one too), so what is typed never becomes main's argument
+  for (const id of ["20261206-143512-a1b2", "20261206-1435"]) expect(SESSION_ID.test(id)).toBe(true);
+  for (const id of ["ontem", "2026-12-06", "20261206-143512 x=1", "20261206"]) expect(SESSION_ID.test(id)).toBe(false);
 });
 
 /** Every expression of the grammar, with where it is. */

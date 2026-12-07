@@ -294,6 +294,7 @@ and gives back what that run got, without asking a model again, until the first 
 another value, another model, a file read that changed. From there it runs for real, and the screen marks the line.
 In the stretch given back, what changes the folder (writes, commands, `check()`, solvers, tasks) is not done again;
 only reads run. A run stopped by Esc or by an error picks up where it stopped, without paying again for what was done.
+In VS Code, it is the extension's Replay button.
 
 **Before spending.** `kli run --dry` reads the runbook and lists where it asks a model, which one and how often,
 without asking any. A one-character typo in the code never creates or deletes a question: Kli tried every one of them
@@ -306,7 +307,8 @@ flow drawn from the program, and each question tried alone in models side by sid
 
 In VS Code, the extension (`kli-runbook-<version>.vsix`, a release asset) colors the text and, through `kli lsp`,
 shows the problems as you type, who answers each marker, the completion and the last run's measures above each line;
-Run, Dry and F5 run `kli run` as a VS Code task. Any editor that speaks the language server protocol can use
+Run, Dry, Replay and F5 run `kli run` as a VS Code task, and Open runbook builder shows the same page in a panel, in
+VS Code's theme, which comes back when VS Code opens again. Any editor that speaks the language server protocol can use
 `kli lsp`. In a session, `/runbook` lists the runbooks of `runbooks/` here and of `~/.kli/runbooks/` and runs one,
 with its tree on screen (Esc stops it, Ctrl+B sends it to the background). `examples/docs-em-dia.runbook` checks
 whether the docs still say what the code does, and fixes the details. The rest comes slice by slice.

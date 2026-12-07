@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.25.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.26.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.25.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.26.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1824,7 +1824,7 @@ Hello, Ana
         <div class="feature-icon">🧩</div>
         <h3>No VS Code e em outros editores</h3>
         <p>
-          A extensão (o <code>.vsix</code> de cada release) dá as cores e, pelo <code>kli lsp</code>, os problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última rodada acima de cada linha. F5 roda o runbook aberto.
+          A extensão (o <code>.vsix</code> de cada release) dá as cores e, pelo <code>kli lsp</code>, os problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última rodada acima de cada linha. F5 roda o runbook aberto, o Replay segue uma rodada pelo rastro, e o runbookbuilder abre num painel, no tema do VS Code, que volta quando o VS Code abre de novo.
         </p>
       </div>
 
@@ -2178,8 +2178,12 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
         <p>Os itens de uma lista ao mesmo tempo, até as vagas de cada servidor (o campo <code>slots</code> da configuração, que o <code>kli init</code> lê do llama.cpp). O que os itens somam numa variável de fora entra na ordem da lista, e o replay segue cada item.</p>
       </li>
       <li>
-        <h4>Runbooks no editor: o runbookbuilder no VS Code, o depurador e o chat <span class="status designed">desenhada</span></h4>
-        <p>A página dentro do VS Code, o <code>kli dap</code> para parar numa linha e ver as variáveis, e o chat do Kli conversando com o editor.</p>
+        <h4>Runbooks: o runbookbuilder no VS Code <span class="status done">pronto</span></h4>
+        <p>A mesma página do <code>kli runbookbuilder</code> num painel da extensão, para os runbooks da pasta, no tema do VS Code: uma interface só, em dois lugares. E o botão Replay, que segue uma rodada pelo rastro.</p>
+      </li>
+      <li>
+        <h4>Runbooks no editor: o depurador e o chat <span class="status designed">desenhada</span></h4>
+        <p>O <code>kli dap</code> para parar numa linha e ver as variáveis, e o chat do Kli conversando com o editor.</p>
       </li>
       <li>
         <h4>O dia a dia <span class="status open">em discussão</span></h4>

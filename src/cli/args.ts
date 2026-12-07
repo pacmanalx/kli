@@ -179,6 +179,7 @@ Usage:
   kli stats [--days N]    charts from the traces: outcomes, latency and tokens by model, answers per day
   kli stackbuilder        a page in the browser to draw the stacks as graphs, test them and save them
   kli runbookbuilder [f]  a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried
+                          (--json: the address as JSON and no browser, for an editor that shows the page; the VS Code extension)
   kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")
   kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
   kli prereg <file> [a=b…] --pulse <time>

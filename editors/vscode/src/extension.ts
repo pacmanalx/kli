@@ -1,14 +1,27 @@
 /**
  * Kli runbooks in VS Code. The extension is thin on purpose, and the language lives in Kli: the grammar colors the
  * text, `kli lsp` gives the rest (the problems as you type, the hover, the completion, the definition, the last run's
- * measures above each line, the colors of what a model is asked), and Run and Dry call kli run as a task. F5 and
- * Ctrl+F5 run the runbook open, until Kli debugs one (kli dap).
+ * measures above each line, the colors of what a model is asked), Run, Dry and Replay call kli run as a task, and Open
+ * builder shows kli runbookbuilder's page in a panel, opened again when VS Code is. F5 and Ctrl+F5 run the runbook
+ * open, until Kli debugs one (kli dap).
  */
-import { dirname, relative } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind, type LanguageClientOptions, type ServerOptions } from "vscode-languageclient/node";
+import { builderPage, frameAddress, readAddress, themeOf, type BuilderAddress, type BuilderState } from "./builder.ts";
+import { kliCommand, SESSION_ID, type KliRun } from "./command.ts";
 
 let client: LanguageClient | undefined;
+
+/** The runbook builders open: one panel and one kli runbookbuilder per folder; and the folders whose server is starting. */
+const builders = new Map<string, { panel: vscode.WebviewPanel; server: ChildProcess }>();
+const starting = new Set<string>();
+
+/** The builder's panels: what VS Code keeps of them to open them again is the folder and the runbook (BuilderState). */
+const PANEL = "kli.runbookBuilder";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const kli = vscode.workspace.getConfiguration("kli").get<string>("path") || "kli";
@@ -20,28 +33,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   client = new LanguageClient("kli", "Kli runbooks", server, options);
   context.subscriptions.push(
-    vscode.commands.registerCommand("kli.runbook.run", (uri?: vscode.Uri) => run(uri, false)),
-    vscode.commands.registerCommand("kli.runbook.dry", (uri?: vscode.Uri) => run(uri, true)),
+    vscode.commands.registerCommand("kli.runbook.run", (uri?: vscode.Uri) => run(uri, "run")),
+    vscode.commands.registerCommand("kli.runbook.dry", (uri?: vscode.Uri) => run(uri, "dry")),
+    vscode.commands.registerCommand("kli.runbook.replay", (uri?: vscode.Uri) => run(uri, "replay")),
+    vscode.commands.registerCommand("kli.runbook.builder", (uri?: vscode.Uri) => openBuilder(uri)),
+    // VS Code opened again with a builder's panel: its folder's server starts again, on the runbook it had
+    vscode.window.registerWebviewPanelSerializer(PANEL, { deserializeWebviewPanel: (panel, state) => restoreBuilder(panel, state) }),
+    // the page follows the editor's theme, as it changes
+    vscode.window.onDidChangeActiveColorTheme((t) => {
+      for (const b of builders.values()) void b.panel.webview.postMessage({ type: "kli-theme", theme: themeOf(t.kind) });
+    }),
   );
   try {
     await client.start();
   } catch (e) {
-    void vscode.window.showErrorMessage(`Kli: "${kli} lsp" did not start (${(e as Error).message}). Install Kli, or set kli.path to the kli binary.`);
+    // the language client may reject with no message at all (a binary that is not there): then it says only what failed
+    const why = e instanceof Error && e.message ? ` (${e.message})` : typeof e === "string" && e ? ` (${e})` : "";
+    void vscode.window.showErrorMessage(`Kli: "${kli} lsp" did not start${why}. Install Kli, or set kli.path to the kli binary.`);
   }
 }
 
 export function deactivate(): Promise<void> | undefined {
+  for (const b of builders.values()) b.server.kill();
   return client?.stop();
 }
 
-/** POSIX shell quotes: Kli runs on macOS and Linux. */
-const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
 /**
- * Run or Dry: kli run as a task, from the runbook's workspace folder (the folder kli run works in and asks about), the
- * file saved first. Run asks for main's arguments, as they go on the command line.
+ * Run, Dry or Replay: kli run as a task, from the runbook's workspace folder (the folder kli run works in and asks
+ * about), the file saved first. Run asks for main's arguments, as they go on the command line; Replay, for the run to
+ * follow: its last one (Enter), or the one in a session, by its id. A replay takes main's arguments from that run.
  */
-async function run(uri: vscode.Uri | undefined, dry: boolean): Promise<void> {
+async function run(uri: vscode.Uri | undefined, mode: KliRun["mode"]): Promise<void> {
   const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
   if (!doc || doc.languageId !== "runbook") {
     void vscode.window.showWarningMessage("Kli: open a .runbook first");
@@ -50,21 +72,149 @@ async function run(uri: vscode.Uri | undefined, dry: boolean): Promise<void> {
   if (doc.isDirty) await doc.save();
   const config = vscode.workspace.getConfiguration("kli");
   let args = "";
-  if (!dry) {
+  let session: string | undefined;
+  if (mode === "run") {
     const given = await vscode.window.showInputBox({ title: "Kli: Run runbook", prompt: "main's arguments, as on the command line (name=value …), or nothing", placeHolder: "quem=Ana" });
     if (given === undefined) return;
     args = given.trim();
   }
+  if (mode === "replay") {
+    const given = await vscode.window.showInputBox({
+      title: "Kli: Replay runbook",
+      prompt: "the run to follow: Enter for this runbook's last run, or a session's id (kli sessions lists them)",
+      placeHolder: "20261206-143512-a1b2",
+      validateInput: (v) => (!v.trim() || SESSION_ID.test(v.trim()) ? undefined : "a session's id, as kli sessions lists it: 20261206-143512-a1b2"),
+    });
+    if (given === undefined) return;
+    session = given.trim() || undefined;
+  }
   const folder = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath ?? dirname(doc.uri.fsPath);
   const file = relative(folder, doc.uri.fsPath);
-  const mode = config.get<string>("runbook.permissionMode") ?? "default";
-  const kli = quote(config.get<string>("path") || "kli");
-  const command = dry ? `${kli} run --dry ${quote(file)}` : `${kli} run ${quote(file)}${args ? ` ${args}` : ""}${mode !== "default" ? ` --permission-mode ${mode}` : ""}`;
+  const command = kliCommand({ kli: config.get<string>("path") || "kli", file, mode, args, permissionMode: config.get<string>("runbook.permissionMode") ?? "default", ...(session && { session }) });
   // a task, and not text typed into a terminal: typed text joins what is left on the prompt, and two Runs once became
   // one line ("kli run 'ola.runbook'cd …"), which went to a model as a prompt (03/12/2026). A task has a terminal of
   // its own, cleared, in the folder, and says how kli ended.
   const scope = vscode.workspace.getWorkspaceFolder(doc.uri) ?? vscode.TaskScope.Workspace;
-  const task = new vscode.Task({ type: "kli", file, dry }, scope, `${dry ? "dry" : "run"} ${file}`, "kli", new vscode.ShellExecution(command, { cwd: folder }));
+  const definition = { type: "kli", file, dry: mode === "dry", ...(mode === "replay" && { replay: session ?? "" }) };
+  const task = new vscode.Task(definition, scope, `${mode} ${file}`, "kli", new vscode.ShellExecution(command, { cwd: folder }));
   task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Shared, clear: true, focus: true, echo: true, showReuseMessage: false };
   await vscode.tasks.executeTask(task);
+}
+
+/**
+ * Open builder: the runbook builder in a panel, for the runbook's folder (its workspace folder), with the runbook open
+ * in it, saved first. The folder's panel is reused: another runbook of the folder opens in it, as a click in its list
+ * would (asking first when the page has changes not saved).
+ */
+async function openBuilder(uri: vscode.Uri | undefined): Promise<void> {
+  const doc = uri?.scheme === "file" ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
+  const runbook = doc?.languageId === "runbook" && doc.uri.scheme === "file" ? doc : undefined;
+  if (runbook?.isDirty) await runbook.save();
+  const folder = runbook
+    ? (vscode.workspace.getWorkspaceFolder(runbook.uri)?.uri.fsPath ?? dirname(runbook.uri.fsPath))
+    : (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : await vscode.window.showWorkspaceFolderPick({ placeHolder: "the folder of the runbooks" }))?.uri.fsPath;
+  if (!folder) {
+    void vscode.window.showWarningMessage("Kli: open a folder or a .runbook first");
+    return;
+  }
+  const file = runbook ? relative(folder, runbook.uri.fsPath) : undefined;
+  const open = builders.get(folder);
+  if (open) {
+    open.panel.reveal();
+    if (file) void open.panel.webview.postMessage({ type: "kli-open", path: file });
+    return;
+  }
+  if (starting.has(folder)) return;
+  const started = await serve(folder);
+  if (!started) return;
+  const panel = vscode.window.createWebviewPanel(PANEL, `Runbook builder · ${basename(folder)}`, vscode.ViewColumn.Active, {
+    enableScripts: true,
+    // the page keeps what is not saved while its tab is hidden
+    retainContextWhenHidden: true,
+    localResourceRoots: [],
+  });
+  await showBuilder(panel, folder, file, started);
+}
+
+/**
+ * A builder's panel that VS Code opens again (a window reloaded, VS Code started again): the folder's server starts
+ * again, and the page opens the runbook it had. A panel of a folder that is gone, or that already has its panel, closes.
+ */
+async function restoreBuilder(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
+  const kept = state as Partial<BuilderState> | undefined;
+  const folder = typeof kept?.folder === "string" ? kept.folder : undefined;
+  if (!folder || !existsSync(folder) || builders.has(folder) || starting.has(folder)) return panel.dispose();
+  panel.webview.options = { enableScripts: true, localResourceRoots: [] };
+  const started = await serve(folder);
+  if (!started) return panel.dispose();
+  const file = typeof kept?.file === "string" && existsSync(join(folder, kept.file)) ? kept.file : undefined;
+  await showBuilder(panel, folder, file, started);
+}
+
+/** The folder's kli runbookbuilder, or nothing and the reason on screen. */
+async function serve(folder: string): Promise<{ server: ChildProcess; address: BuilderAddress } | undefined> {
+  starting.add(folder);
+  try {
+    return await startBuilder(vscode.workspace.getConfiguration("kli").get<string>("path") || "kli", folder);
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Kli: the runbook builder did not start: ${(e as Error).message}`);
+    return undefined;
+  } finally {
+    starting.delete(folder);
+  }
+}
+
+/** The page in the panel, served by the folder's server, which lives as long as the panel. */
+async function showBuilder(panel: vscode.WebviewPanel, folder: string, file: string | undefined, { server, address }: { server: ChildProcess; address: BuilderAddress }): Promise<void> {
+  builders.set(folder, { panel, server });
+  let closing = false;
+  panel.onDidDispose(() => {
+    closing = true;
+    builders.delete(folder);
+    server.kill();
+  });
+  server.once("exit", (code) => {
+    if (closing) return;
+    void vscode.window.showErrorMessage(`Kli: the runbook builder of ${basename(folder)} stopped${code ? ` (exit ${code})` : ""}`);
+    panel.dispose();
+  });
+  // the server's port as this window reaches it: the same here, a forwarded one when the folder is on another machine
+  const base = await vscode.env.asExternalUri(vscode.Uri.parse(`http://127.0.0.1:${address.port}/`));
+  const origin = `${base.scheme}://${base.authority}`;
+  panel.webview.html = builderPage(frameAddress(origin, address.token, file, themeOf(vscode.window.activeColorTheme.kind)), origin, randomBytes(16).toString("hex"), { folder, ...(file && { file }) });
+}
+
+/**
+ * kli runbookbuilder --json in the folder: it says the page's address on its first line and stops when its input
+ * closes, so a VS Code that ends or crashes leaves no server behind.
+ */
+function startBuilder(kli: string, folder: string): Promise<{ server: ChildProcess; address: BuilderAddress }> {
+  const server = spawn(kli, ["runbookbuilder", "--json"], { cwd: folder, stdio: ["pipe", "pipe", "pipe"] });
+  return new Promise((resolve, reject) => {
+    let out = "";
+    let said = "";
+    const fail = (e: Error) => {
+      clearTimeout(timer);
+      server.kill();
+      reject(e);
+    };
+    const timer = setTimeout(() => fail(new Error("it did not say its address in 30 s")), 30_000);
+    // not there: the one reason that is not kli's to say
+    server.on("error", (e: NodeJS.ErrnoException) => fail(e.code === "ENOENT" ? new Error(`"${kli}" was not found. Install Kli, or set kli.path to the kli binary.`) : e));
+    // what it says on stderr: the reason when it ends at the start (no config, say); later, the runbooks it saved
+    server.stderr!.on("data", (d: Buffer) => (said = (said + d.toString()).slice(-2000)));
+    // "close", not "exit": by then all it said on stderr is read
+    server.on("close", (code) => fail(new Error(said.trim().split("\n").pop() || `kli ended with ${code}`)));
+    server.stdout!.on("data", (d: Buffer) => {
+      out += d.toString();
+      const end = out.indexOf("\n");
+      if (end < 0) return;
+      const address = readAddress(out.slice(0, end));
+      if (!address) return fail(new Error(`it said ${out.slice(0, end).slice(0, 120)}`));
+      clearTimeout(timer);
+      server.stdout!.removeAllListeners("data");
+      server.stdout!.resume();
+      resolve({ server, address });
+    });
+  });
 }

@@ -68,6 +68,31 @@ type RunEvent = Record<string, unknown> & { type: string; line?: number; runbook
 
 const token = new URLSearchParams(location.search).get("t") ?? "";
 
+// ---------- inside an editor ----------
+
+/**
+ * The VS Code extension shows this same page in a panel (an iframe in its webview) and says its theme, in the address
+ * (`theme=dark|light`) and later in a message: the page's dark rules then hold always or never, and without it they
+ * follow the system, as in a browser. The rules are switched where they are (the media of their @media), so the dark
+ * colors are written once.
+ */
+let darkRules: CSSMediaRule[] | undefined;
+function applyTheme(theme: unknown): void {
+  darkRules ??= [...document.styleSheets].flatMap((sheet) => {
+    try {
+      return [...sheet.cssRules].filter((r): r is CSSMediaRule => r instanceof CSSMediaRule && r.media.mediaText.includes("prefers-color-scheme: dark"));
+    } catch {
+      return [];
+    }
+  });
+  const media = theme === "dark" ? "all" : theme === "light" ? "not all" : "(prefers-color-scheme: dark)";
+  for (const rule of darkRules) rule.media.mediaText = media;
+}
+const embedded = window.parent !== window;
+/** The theme the editor asked for last: kept in the address, for when the frame loads again. */
+let askedTheme = new URLSearchParams(location.search).get("theme");
+if (embedded) applyTheme(askedTheme);
+
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const r = await fetch(path, { ...init, headers: { "content-type": "application/json", "x-kli-token": token, ...init.headers } });
   const body = (await r.json()) as T & { error?: string };
@@ -566,7 +591,10 @@ function App() {
         setText(view.current, f.source);
         if (line) goTo(view.current, line);
       }
-      history.replaceState(null, "", `?t=${token}&f=${encodeURIComponent(f.path)}`);
+      history.replaceState(null, "", `?t=${token}&f=${encodeURIComponent(f.path)}${askedTheme ? `&theme=${encodeURIComponent(askedTheme)}` : ""}`);
+      // the editor's panel keeps the runbook open, to open it again when the editor is (its origin is the editor's own,
+      // which the page does not know: what goes is a path of the folder)
+      if (embedded) window.parent.postMessage({ type: "kli-file", path: f.path }, "*");
     } catch (e) {
       setNotice({ text: (e as Error).message });
     }
@@ -678,6 +706,30 @@ function App() {
     }
   };
 
+  /** Another runbook in the editor: asked first when this one has changes not saved. */
+  const choose = (f: string) =>
+    dirty && f !== path ? setNotice({ text: `${path} has changes not saved`, actions: [["Save and open", async () => (await save(), void open(f))], ["Open without saving", () => void open(f)]] }) : void open(f);
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
+
+  // the editor that shows the page: its theme changed, or it opened another runbook of the folder here
+  useEffect(() => {
+    if (!embedded) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window.parent) return;
+      const m = e.data as { type?: string; theme?: string; path?: unknown } | null;
+      if (m?.type === "kli-theme") {
+        applyTheme(m.theme);
+        askedTheme = m.theme === "dark" || m.theme === "light" ? m.theme : null;
+      } else if (m?.type === "kli-open" && typeof m.path === "string") {
+        chooseRef.current(m.path);
+        void api<State>("/api/state").then(setState);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
   const files = (state?.files ?? []).filter((f) => f.toLowerCase().includes(filter.toLowerCase()));
   const line = point?.line ?? null;
 
@@ -721,7 +773,7 @@ function App() {
           <input className="filter" placeholder="filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <ul className="files">
             {files.map((f) => (
-              <li key={f} className={f === path ? "on" : ""} onClick={() => (dirty && f !== path ? setNotice({ text: `${path} has changes not saved`, actions: [["Save and open", async () => (await save(), void open(f))], ["Open without saving", () => void open(f)]] }) : void open(f))}>
+              <li key={f} className={f === path ? "on" : ""} onClick={() => choose(f)}>
                 {f}
               </li>
             ))}
