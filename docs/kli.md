@@ -163,8 +163,8 @@ provedores:
 - **Local:** esta máquina, outra máquina (endereço; SSH `usuário@host` ou um apelido do `~/.ssh/config`; e, se
   precisar, uma máquina para passar no caminho, `ssh -J`) ou uma API (Google, Anthropic, ou qualquer serviço
   compatível com OpenAI). Ao incluir uma máquina, o Kli procura o que tem nela: as portas do Ollama (11434), do
-  llama.cpp (8080), do LM Studio (1234) e do vLLM (8000), e os CLIs que ele conhece. Numa máquina remota isso vai
-  por uma conexão SSH só. **f** procura de novo e inclui o que for novo.
+  llama.cpp (8080), do LM Studio (1234) e do vLLM (8000), e os CLIs que ele conhece; de um llama.cpp, também quantos
+  pedidos ele responde ao mesmo tempo (`"slots"`). Numa máquina remota isso vai por uma conexão SSH só. **f** procura de novo e inclui o que for novo.
 - **Provedor numa outra máquina:** um servidor que só escuta em `localhost` lá é alcançado
   por um túnel SSH que o próprio Kli abre e fecha, e que ele abre de novo sozinho se cair (o Mac dormiu, a rede
   caiu); um CLI roda lá via SSH, com o login daquela máquina, numa pasta
@@ -448,6 +448,17 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
     de responder. Um modelo de decisão pequeno e sem treino não serve aqui (decide pela posição das opções). Um erro visto depois, no `kli
     -p`: "escreva uma função soma(a, b) em Python, só o código" foi para o modelo (com "com um teste", foi para a
     stack).
+  - **Folga para quem pensa** (06/12/2026, Kli 0.25.0). Um modelo que pensa antes de responder gasta os 32 tokens no
+    raciocínio e devolve uma resposta vazia: num teste de 06/12, o lfm3 de hoje respondeu vazio às 150 mensagens, e
+    a triagem caiu na stack em todas. Agora, como nas perguntas de um runbook, uma resposta vazia que gastou o corte
+    inteiro (ou que diz ter pensado) é pedida de novo, igual, com 32 + 4.096 tokens, e a sessão lembra quem pensa:
+    daí em diante, a triagem desse modelo já vai com a folga, num pedido só. O aquecimento ao abrir já ensina isso,
+    antes da primeira mensagem. A linha da tela diz `it thought first`, e o evento `triage` do rastro ganha
+    `thought`. Quem não pensou continua com o corte de 32, porque sem ele um modelo pequeno segue falando.
+    Medido de novo nas mesmas mensagens (06/12/2026): o lfm3 voltou a decidir, com 70 das 78 escritas à mão (61 a
+    64 antes de ele passar a pensar) e 58 de 72 mensagens geradas por cenários, cada uma num pedido só depois do
+    aquecimento, com mediana de 5,9 s. Nos cenários, 9 dos 14 erros dele mandaram um comando rápido ou um push para
+    a stack, o lado caro. O qwen2.5:7b, que não pensa, ficou como estava: 72 de 78 e 66 de 72, em 0,2 s.
   - **Na tela e no rastro.** Uma linha diz o que a triagem decidiu, com o modelo e o tempo. O rastro ganha o evento
     `triage` (modelo, rota, tempo, o porquê de não decidir), e a chamada do modelo de triagem conta nas estatísticas
     dele (com as marcas da stack e do nó `triage`), não como pergunta. No `kli -p`, a mesma triagem, quando a stack
@@ -1135,7 +1146,9 @@ text main(int n = 3) {
   que `<runbook>` é o nome do arquivo sem o `.runbook`, a linha e a coluna são as do sorteio no texto e `k` conta,
   a partir de 1, as vezes que aquele lugar já sorteou na rodada. Um `pick` usa o número 0 (o item `⌊u·n⌋`); um
   `shuffle` e o `from`, um número por item menos o primeiro, de trás para a frente (Fisher–Yates). Por isso **qualquer
-  pessoa refaz os sorteios com a semente, dentro ou fora do Kli**, e o teste confere a conta com o Web Crypto.
+  pessoa refaz os sorteios com a semente, dentro ou fora do Kli**, e o teste confere a conta com o Web Crypto. Num
+  item de um `parallel foreach` (Kli 0.25.0), o lugar do item entra logo depois da coluna (ver a sétima fatia, parte
+  3).
 - **Um sorteio depende só da semente, do lugar e da vez:** um modelo que responde diferente num `if` (e sorteia, ou
   não, dentro dele) não mexe nos sorteios dos outros lugares. Com um contador só para a rodada, uma resposta diferente
   deslocaria todos os sorteios seguintes.
@@ -1633,6 +1646,14 @@ text main(text pedido = "pedido.txt") {
   { "command": "python3 ~/solvers/horario.py" } }`. O runbook o chama pelo nome, `solve("horario", problema)`, e nunca
   escreve o comando. O Kli não traz solver nenhum (o CP-SAT do OR-Tools, por exemplo, não tem versão para
   TypeScript) e não sabe qual está do outro lado.
+- **Um exemplo para ver o contrato rodando** (decisão do Alexandre, 06/12/2026): o `examples/solvers/mochila.ts`, uma
+  mochila em TypeScript, sem dependência, rodada pelo Bun (`"mochila": { "command": "bun
+  /caminho/do/kli/examples/solvers/mochila.ts" }`, com o caminho inteiro, porque o solver roda numa pasta
+  temporária). Ele escolhe os itens de mais valor que cabem na `capacidade`, sempre com os `obrigatorio`, e a semente
+  decide entre planos de mesmo valor; quando os obrigatórios sozinhos não cabem, responde `infeasible` com um
+  `conflict` que já basta. O `examples/o-que-cabe.runbook` o usa: o modelo lê as tarefas da semana num texto, o solver
+  escolhe as que cabem nas horas e o modelo explica. Um solver de verdade (o CP-SAT, em Python) fica fora do Kli, com
+  quem o usa.
 - **Não pede permissão, nem no `kli run`,** porque o comando é da pessoa, não do texto nem de um modelo. Roda numa
   pasta temporária só dele, apagada no fim, dentro de uma cerca (a do `check()`, mais fechada): grava só nas pastas
   temporárias e nos caches, não usa a rede e não lê as chaves. No `plan`, só roda dentro da cerca; num sistema sem
@@ -1674,8 +1695,11 @@ text main(text pedido = "pedido.txt") {
   - com uma restrição a mais que não cabe (uma professora com 9 aulas e uma aula livre), o solver respondeu
     `infeasible` com 4 das 13 restrições, e o modelo explicou o conflito. Ele leu só aquelas 4 e disse que a sexta
     estava livre, o que o pedido também tirava: daí a regra do conjunto que basta, acima;
-  - o qwen3:14b local, no lugar do Haiku, mandou as restrições sem os campos que o tipo não usa, e na nova tentativa
-    pensou por mais de 9 minutos: a extração é a ponta fraca, como o lab já tinha visto em 29/11.
+  - o qwen3:14b local, no lugar do Haiku, mandou as restrições sem os campos que o tipo não usa, e a nova tentativa
+    passou de 9 minutos. Não era o modelo: o computador tinha dormido no meio dela. Refeita, ela terminou em menos de
+    3 minutos, com os campos, mas com `"aulas": []` nos dias inteiros, que o solver lê como nenhuma aula proibida (4
+    fatos certos de 20, e 11 violações no horário). A extração é a ponta fraca, como o lab já tinha visto em 29/11, e
+    por isso o runbook grava as restrições antes de resolver.
 
 **A sétima fatia, parte 1** (06/12/2026, Kli 0.23.0): o replay. O `--seed` repete os sorteios, mas não as respostas:
 a mesma semente só repete um modelo no mesmo servidor, no mesmo build e sem pedidos em paralelo, e uma tarefa, a API
@@ -1803,6 +1827,86 @@ text main(text f) {
   maioria, o qwen3:14b decidiu `horario`. O voto de três levou 158 s para as quatro mensagens, com 24 inferências: o
   gpt-oss:20b pensa antes de responder e levou de 10 a 14 s em cada voto.
 
+**A sétima fatia, parte 3** (06/12/2026, Kli 0.25.0): o `parallel foreach`. Os itens de uma lista rodam ao mesmo
+tempo, cada um esperando uma vaga no servidor a que pergunta. Com a parte 3, a sétima fatia está completa.
+
+```c
+text main() {
+    env.decide = "gpubox/llamacpp/qwen2.5-7b";
+    int velhos = 0;
+    text quais = "";
+    parallel foreach (doc in glob("docs/*.md")) {
+        text guia = read(doc);
+        if (?("O guia \"$guia\" fala de uma versão antiga do programa?")) {
+            velhos++;
+            quais += "$doc ";
+            !("atualize $doc para a versão de agora");
+        }
+    }
+    return "$velhos guias velhos: $quais";
+}
+```
+
+- **`parallel foreach (x in lista) { … }`** só dentro de uma função. O `parallel` vai antes de um `foreach`; em outro
+  lugar, o parser diz onde ele vai. Cada item roda com a sua cópia das variáveis e do `env` (o que um item muda no
+  `env` fica com ele), e até 64 itens andam de uma vez. O laço acaba quando acaba o último item.
+- **As vagas** (decisão do Alexandre, 06/12/2026):
+  - um item espera a vez no servidor a que pergunta, na ordem em que chegou;
+  - quantas vagas um servidor tem vem do `"slots"` dele na configuração (`"llama.cpp": { "type": "server", "port":
+    8080, "slots": 4 }`), que é o `--parallel` do `llama-server`. Sem o campo, a conta é 1;
+  - um CLI tem 1 vaga, e uma API tem 4, contadas para tudo o que vai àquele local;
+  - uma stack num marcador não espera: os nós dela vão aos modelos dela;
+  - o `kli init` e o **f** do `/model` leem o `total_slots` do `/props` do llama.cpp e gravam o campo, e o `kli check`
+    avisa quando o servidor diz outro número. O Ollama não diz quantas vagas tem (o `OLLAMA_NUM_PARALLEL` é do
+    serviço): ali, o campo se escreve à mão.
+- **As variáveis de fora só somam** (decisão do Alexandre, 06/12/2026: acumular, na ordem):
+  - dentro dos itens, uma variável declarada antes do laço só aceita `+=`, `-=`, `*=`, `/=`, `++` e `--` (um texto e
+    uma lista crescem com `+=`);
+  - cada item guarda o que somou. Quando o último item acaba, o Kli aplica tudo na ordem da lista, como um `foreach`
+    deixaria, seja qual for o item que acabou antes;
+  - o `check` recusa `x = …` numa variável de fora (qual item ficaria?), um campo ou um índice dela, e ler dentro do
+    laço uma variável que os itens somam: ela só fica inteira depois do laço;
+  - uma variável declarada dentro do item é só dele.
+- **O que fica fora dos itens,** cada um com o porquê no `check`:
+  - o `break`, porque não há ordem de onde sair (o `continue` termina o item);
+  - o `return`: cada item soma numa variável, e a função a devolve depois do laço;
+  - o `superpose`, porque os mundos trabalham um `superpose` de cada vez, cada um numa cópia da pasta;
+  - a troca de `env.root`, `env.mode` ou `env.seed`: a pasta, a permissão e a semente são as da rodada;
+  - chamar uma função que faz algum desses ou que muda uma variável global.
+- **As tarefas valem** (decisão do Alexandre, 06/12/2026):
+  - uma `!("…")` num item ocupa uma vaga do servidor do modelo dela (um CLI tem uma) e trabalha na mesma pasta, com a
+    mesma permissão;
+  - duas tarefas que mexem no mesmo arquivo se atropelam: o runbook dá a cada item o seu arquivo;
+  - na tela cheia, as permissões que os itens pedem ao mesmo tempo aparecem uma de cada vez, na ordem, e um "always"
+    já vale para as que estão esperando.
+- **Um item que falha para os outros:** o laço para na linha dele, com o erro dele, e o que os outros somaram não
+  entra.
+- **Um runbook incluído** que vários itens chamam ao mesmo tempo prepara as globais dele uma vez, e cada chamada tem
+  o seu `env`.
+- **Cada item sorteia como sortearia sozinho.** A mensagem do HMAC dos sorteios e das sementes ganha o lugar do item
+  logo depois da coluna: `draw:<runbook>:<linha>:<coluna>@<runbook>:<linha do laço>:<coluna do laço>:<k>:<j>:<k>:<i>`,
+  em que `j` é o item, a partir de 1 (num laço dentro de outro, os lugares se somam). A mesma semente sorteia o mesmo
+  em qualquer ordem em que os itens acabem. Fora de um `parallel foreach` a mensagem não muda, e as rodadas antigas se
+  repetem iguais.
+- **O replay vai por item** (decisão do Alexandre, 06/12/2026): o rastro marca o item de cada passo, e cada item segue
+  os passos dele. Um item que difere roda de verdade dali em diante, e os outros continuam sendo devolvidos.
+- **Na tela:**
+  - o laço tem uma linha no começo (`L7 parallel foreach n · 8 items`) e uma no fim (`→ 8 items · at most 2 requests
+    at once · 3.6s`);
+  - cada linha de um item diz qual é (`L8 [3/8] ?("…") → yes`), e as ferramentas das tarefas também (`● [2/3]
+    Write(owl.txt)`);
+  - na árvore do `/runbook` aparece `├ parallel foreach n 5/8 ended · 2 running`;
+  - o `--dry` diz `per n, in parallel`.
+- **Rastro:** cada evento de um item leva `item`, o lugar dele (`@t:4:5:1:3`), e no fim vem o evento `parallel` (o
+  nome, os itens, o máximo de pedidos de uma vez e o tempo). O `kli sessions` mostra `[item 3]` (e `3.2` num laço
+  dentro de outro).
+- **Conferido em 06/12/2026** num Mac, com um Ollama com `OLLAMA_NUM_PARALLEL=2` servindo o qwen2.5:7b:
+  - seis textos de três frases levaram 10,6 s com `"slots": 1` e de 5,8 a 6,0 s com `"slots": 2`;
+  - três tarefas `!("…")`, cada uma criando um arquivo, terminaram em 10 s, duas de cada vez, e o replay delas fez 0
+    inferências;
+  - o Ollama do dia a dia, com uma vaga (`-np 1` no executor), levou o mesmo tempo com 1 e com 2, porque as vagas da
+    configuração têm de ser as do servidor. O lfm3, que o Ollama roda no executor MLX, também não ganhou nada com 2.
+
 **Fora destas fatias, por enquanto:**
 
 - **Modelo de 2B ou menos sem exemplos e sem skill:** o lab mediu que os dois derrubam esse modelo, mas o Kli ainda
@@ -1814,7 +1918,8 @@ text main(text f) {
 O código está em `src/core/runbook/`: `parser.ts`, `check.ts`, `ask.ts`, `run.ts`, `shape.ts` (a forma JSON),
 `skills.ts`, `chance.ts` (a semente e os sorteios), `uncertainty.ts` (o `p()`, a entropia e o χ²), `prereg.ts` (o
 pré-registro), `design.ts` (os casos de um desenho), `analysis.ts` (a análise dos resultados) e `solve.ts` (o
-contrato do solver e a cerca em que ele roda) e `replay.ts` (o rastro que um replay segue); as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
+contrato do solver e a cerca em que ele roda) e `replay.ts` (o rastro que um replay segue); as vagas do `parallel
+foreach` estão em `src/core/slots.ts`; as cópias dos mundos são as das stacks (`src/core/copies.ts`); o farol do NIST e a fonte física estão em `src/core/entropy.ts`. A tela do `kli run` e do `/runbook` está em `src/cli/runbook-view.ts` (e o `/runbook` na `tui.ts`), e as
 regras na skill `kli-runbooks`.
 
 ### Runbooks no editor: `kli lsp` e a extensão do VS Code
@@ -2005,12 +2110,17 @@ e configurações prontas em `examples/`). Um local de cada tipo:
               "ollama": { "type": "server", "port": 11434, "model": "qwen3:4b" },
               "claude": { "type": "cli", "command": "claude", "model": "sonnet" } } },
   "lab":    { "type": "machine", "ssh": "admin@192.168.10.231", "jump": "gpubox", "providers": {
-              "ollama": { "type": "server", "port": 11434, "tunnel": true, "model": "gemma3:12b" } } },
+              "ollama": { "type": "server", "port": 11434, "tunnel": true, "model": "gemma3:12b" },
+              "llama.cpp": { "type": "server", "port": 8080, "tunnel": true, "slots": 4 } } },
   "vertex": { "type": "google", "project": "my-gcp-project", "model": "gemini-3.5-flash-lite" },
   "anthropic": { "type": "anthropic", "model": "claude-sonnet-5-5" },
   "openrouter": { "type": "api", "url": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY" }
 }
 ```
+
+Um servidor pode levar `"slots"`, quantos pedidos ele responde ao mesmo tempo (o `--parallel` do `llama-server`): é
+quanto um `parallel foreach` manda a ele de uma vez. Sem o campo, vale 1. O `kli init` e o **f** do `/model` o leem do
+`/props` do llama.cpp (`total_slots`), e o `kli check` avisa quando o servidor diz outro número.
 
 Um CLI que o Kli conhece pode levar `"agentArgs"`, argumentos que só entram quando ele trabalha como agente
 (`["--chrome"]` liga o Claude in Chrome no Claude Code; ver Ferramentas).
@@ -2039,8 +2149,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
-   Da sétima fatia, o replay e o voto estão feitos (Kli 0.23.0 e 0.24.0); depois vem o `parallel foreach`. Na interface, depois do `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a
-   página no VS Code, o `kli dap` e o chat com o editor.
+   A sétima fatia está feita: o replay, o voto e o `parallel foreach` (Kli 0.23.0 a 0.25.0). Na interface, depois do
+   `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
 ## Balizamento (`ground`): desenho
 

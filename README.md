@@ -275,11 +275,19 @@ numbers for the runbook to decide with. `solve("horario", problem)` hands a prob
 its command in the config's `"solvers"`: the model turns a request in text into constraints, the solver (CP-SAT, for
 instance) finds the plan, and the model explains it. JSON goes in and out, with a seed from the run's for the ties, and
 the solver runs without asking, in a fence (it writes only in the temporary folders, with no network and no keys).
+`examples/solvers/mochila.ts`, a knapsack in TypeScript run by Bun, shows the contract running, and
+`examples/o-que-cabe.runbook` uses it to choose what fits in a week.
 
 **Votes.** `?[a, b, c]("…")` asks the same question of several models, one after another, and keeps the answer more
 than half of them gave: for yes or no, a case, a number or an item of a list. With no majority, the `??` value
 decides: `?? ?strong("…")` asks a stronger model only when the others disagree. A vote helps among models of similar
 accuracy; voting the same model again mostly repeats its mistakes.
+
+**At once.** `parallel foreach (f in files) { … }` runs a list's items at the same time, each waiting for a slot on
+the server it asks: `"slots": 4` on a server in the config (llama.cpp's `--parallel`, which `kli init` and `kli check`
+read from `/props`), 1 without it, 1 for a CLI and 4 for an API. A variable from outside only takes what adds to it
+(`n++`, `found += [f]`), applied in the list's order when the last item ends, as a `foreach` would leave it; tasks
+run in the items too, and a replay follows each item's steps.
 
 **Replay.** `kli run x.runbook --replay` follows the trace of its last run (or of a session: `--replay 20261206-1828`)
 and gives back what that run got, without asking a model again, until the first step that differs: a question with

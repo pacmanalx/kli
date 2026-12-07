@@ -1,6 +1,7 @@
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage } from "./config.ts";
+import { serverSlots } from "./discover.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
 import { createProvider, describeProvider, type ProviderFactory, type ProviderInfo } from "./providers/index.ts";
@@ -59,7 +60,7 @@ export class Core {
    * Sends a fixed one-word prompt to a model: is it configured, reachable and answering? With `config`, tests one
    * that is not saved yet (the editor's Test).
    */
-  async check(ref: string, config = this.config): Promise<{ ok: boolean; skipped?: boolean; ms?: number; reply?: string; error?: string; target?: Target; serves?: string }> {
+  async check(ref: string, config = this.config): Promise<{ ok: boolean; skipped?: boolean; ms?: number; reply?: string; error?: string; target?: Target; serves?: string; slots?: { server: number; config: number } }> {
     let target: Target;
     let info: ProviderInfo;
     try {
@@ -72,8 +73,8 @@ export class Core {
     try {
       const provider = config === this.config ? await this.router.connect(target) : createProvider(target.label, await this.connection(target, config));
       const r = await provider.chat({ messages: [{ role: "user", content: "Reply with just the word: ok" }], signal: AbortSignal.timeout(45_000) });
-      const serves = await this.servesOther(target, config);
-      return { ok: true, ms: Math.round(performance.now() - started), reply: r.text.trim(), target, ...(serves && { serves }) };
+      const [serves, slots] = await Promise.all([this.servesOther(target, config), this.slotsOff(target, config)]);
+      return { ok: true, ms: Math.round(performance.now() - started), reply: r.text.trim(), target, ...(serves && { serves }), ...(slots && { slots }) };
     } catch (e) {
       return { ok: false, ms: Math.round(performance.now() - started), error: (e as Error).message, target };
     }
@@ -91,6 +92,23 @@ export class Core {
       const models = await this.models(`${target.location}/${target.provider}`, config, AbortSignal.timeout(10_000));
       const only = models.length === 1 && models[0]!.anyName ? models[0]!.id : undefined;
       return only && only !== fileModelName(target.model) ? only : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * How many requests a server answers at once (llama.cpp's total_slots, in /props) when the config says another
+   * number ("slots", 1 without it): a runbook's parallel foreach sends it only as many at once as the config says.
+   */
+  private async slotsOff(target: Target, config: Config): Promise<{ server: number; config: number } | undefined> {
+    const l = config.locations[target.location];
+    const p = l && isMachine(l) && target.provider ? l.providers[target.provider] : undefined;
+    if (p?.type !== "server") return undefined;
+    try {
+      const c = await this.connection(target, config);
+      const server = c.type === "openai" ? await serverSlots(c.url.replace(/\/v1\/?$/, "")) : undefined;
+      return server && server !== (p.slots ?? 1) ? { server, config: p.slots ?? 1 } : undefined;
     } catch {
       return undefined;
     }

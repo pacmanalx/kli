@@ -179,10 +179,19 @@ export function shownValue(v: Value | undefined, max = 60): string {
  * this one calls says which: achar-codigo:L4.
  */
 export function runbookLine(e: RunbookEvent, color: boolean): string | undefined {
-  const at = (line: number) => dim(`${e.runbook ? `${e.runbook}:` : ""}L${line}`, color);
+  // in an item of a parallel foreach, which: L7 [3/10]
+  const at = (line: number) => dim(`${e.runbook ? `${e.runbook}:` : ""}L${line}${e.inItem ? ` [${e.inItem[0]}/${e.inItem[1]}]` : ""}`, color);
   switch (e.type) {
     case "loop":
       return undefined;
+    case "parallel": {
+      const items = `${e.total} item${e.total === 1 ? "" : "s"}`;
+      if (e.phase === "start") return `  ${at(e.line)} parallel foreach ${e.name} ${dim(`· ${items}`, color)}`;
+      if (e.phase === "item") return undefined;
+      if (e.error) return `  ${at(e.line)} parallel foreach ${e.name} → ${red("✕", color)} ${dim(`· ${e.done} of ${items} ended`, color)}`;
+      const most = e.most ? ` · at most ${e.most} request${e.most === 1 ? "" : "s"} at once` : "";
+      return `  ${at(e.line)} parallel foreach ${e.name} → ${dim(`${items}${most} · ${((e.ms ?? 0) / 1000).toFixed(1)}s`, color)}`;
+    }
     case "call":
       if (e.phase === "start") return `  ${at(e.line)} ${e.name}() ${dim("· runbook", color)}`;
       return `  ${at(e.line)} ${e.name}() → ${e.error ? red("✕", color) : dim(`${((e.ms ?? 0) / 1000).toFixed(1)}s`, color)}`;
@@ -213,7 +222,8 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       return `  ${at(e.line)} ${task} → ${e.steps ? done : red("✕", color)}${e.error ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "tool":
-      return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.label} ${dim(`⎿ ${e.summary}${e.replayed ? " · ↺ replayed" : ""}`, color)}`;
+      // in a parallel foreach the items' tools come mixed: each says its item
+      return `${e.inTask ? "    " : "  "}${e.ok ? green("●", color) : red("●", color)} ${e.inItem ? dim(`[${e.inItem[0]}/${e.inItem[1]}] `, color) : ""}${e.label} ${dim(`⎿ ${e.summary}${e.replayed ? " · ↺ replayed" : ""}`, color)}`;
     case "replay":
       // where the replay stopped following the run: what came before was given back, what comes after runs
       return `  ${at(e.line)} ${yellow(`↺ the replay ends after ${e.replayed} step${e.replayed === 1 ? "" : "s"}: ${e.why}`, color)}${dim(" · from here on it runs", color)}`;
@@ -348,8 +358,8 @@ export interface RunbookView {
   started: number;
   /** What it did, in order (a loop's rounds are not here: the loops are). */
   events: RunbookEvent[];
-  /** The loops it is in now, by runbook and line: the last round of each. */
-  loops: Map<string, Extract<RunbookEvent, { type: "loop" }>>;
+  /** The loops it is in now, by runbook and line: the last round of each, or how far a parallel foreach is. */
+  loops: Map<string, Extract<RunbookEvent, { type: "loop" | "parallel" }>>;
   inferences: number;
   result?: RunbookResult;
   /** Sent to the background (Ctrl+B): its id there. */
@@ -368,6 +378,13 @@ export function applyRunbookEvent(view: RunbookView, e: RunbookEvent): void {
     view.loops.set(`${who}:${e.line}`, e);
     return;
   }
+  // a parallel foreach is in the tree while it runs, with how many items ended; its start and end are lines
+  if (e.type === "parallel") {
+    const key = `${e.runbook ?? ""}:${e.line}${e.inItem ? `:${e.inItem[0]}` : ""}`;
+    if (e.phase === "end") view.loops.delete(key);
+    else view.loops.set(key, e);
+    if (e.phase === "item") return;
+  }
   // what a replay gave back asked no model
   if (e.type === "decide" && !e.replayed) view.inferences++;
   if (e.type === "task" && e.phase === "end" && !e.replayed) view.inferences += e.steps ?? 0;
@@ -385,7 +402,10 @@ export function runbookRows(view: RunbookView, cols: number, now: number, color:
   const mark = !r ? (view.background ? dim("●", color) : yellow("●", color)) : r.ok ? green("●", color) : r.interrupted ? yellow("●", color) : red("●", color);
   const state = view.background && !r ? ` · in the background as ${view.background} · /jobs` : r?.interrupted ? " · interrupted" : r && !r.ok ? ` · stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""}` : "";
   const head = `${mark} runbook ${view.name}${view.args ? ` (${view.args})` : ""}${dim(` · ${(ms / 1000).toFixed(1)}s · ${n} inference${n === 1 ? "" : "s"}${state}`, color)}`;
-  const loops = r ? [] : [...view.loops.values()].map((l) => `  ${dim(`├ ${l.runbook ? `${l.runbook}:` : ""}foreach ${l.name} ${l.index}/${l.total}`, color)}  ${l.item}`);
+  const loops = r ? [] : [...view.loops.values()].map((l) =>
+    l.type === "parallel"
+      ? `  ${dim(`├ ${l.runbook ? `${l.runbook}:` : ""}parallel foreach ${l.name} ${l.done}/${l.total} ended · ${l.running} running`, color)}`
+      : `  ${dim(`├ ${l.runbook ? `${l.runbook}:` : ""}foreach ${l.name} ${l.index}/${l.total}`, color)}  ${l.item}`);
   const body = view.events.map((e) => runbookLine(e, color)).filter((l): l is string => l !== undefined).flatMap((l) => l.split("\n"));
   const fit = (l: string) => clip(l, cols);
   const kept = room !== undefined && !r ? body.slice(Math.max(0, body.length - Math.max(1, room - 1 - loops.length))) : body;

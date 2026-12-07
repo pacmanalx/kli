@@ -279,11 +279,19 @@ texto, ou em números para o runbook decidir com eles. O `solve("horario", probl
 seu, que a configuração nomeia com o comando em `"solvers"`: o modelo transforma o pedido em texto em restrições, o
 solver (o CP-SAT, por exemplo) acha o plano, e o modelo o explica. Vai e volta JSON, com uma semente tirada da rodada
 para os empates, e o solver roda sem pedir, numa cerca (grava só nas pastas temporárias, sem rede e sem as chaves).
+O `examples/solvers/mochila.ts`, uma mochila em TypeScript rodada pelo Bun, mostra o contrato rodando, e o
+`examples/o-que-cabe.runbook` o usa para escolher o que cabe numa semana.
 
 **Voto.** O `?[a, b, c]("…")` faz a mesma pergunta a vários modelos, um depois do outro, e fica com a resposta que mais
 da metade deles deu: num sim ou não, num `case`, num número ou num item de uma lista. Sem maioria, decide o `??`: o
 `?? ?forte("…")` pergunta a um modelo mais forte só quando os outros discordam. O voto ajuda entre modelos de acerto
 parecido; votar de novo no mesmo modelo quase só repete os erros dele.
+
+**Ao mesmo tempo.** O `parallel foreach (f in arquivos) { … }` roda os itens de uma lista ao mesmo tempo, cada um
+esperando uma vaga no servidor a que pergunta: `"slots": 4` num servidor da configuração (o `--parallel` do
+llama.cpp, que o `kli init` e o `kli check` leem do `/props`), 1 sem o campo, 1 num CLI e 4 numa API. Uma variável de
+fora só recebe o que soma a ela (`n++`, `achados += [f]`), aplicado na ordem da lista quando o último item acaba, como
+um `foreach` deixaria; as tarefas também rodam nos itens, e o replay segue os passos de cada item.
 
 **Replay.** O `kli run x.runbook --replay` segue o rastro da última rodada dele (ou o de uma sessão: `--replay
 20261206-1828`) e devolve o que aquela rodada recebeu, sem perguntar a um modelo de novo, até o primeiro passo que

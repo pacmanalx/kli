@@ -151,6 +151,10 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
 
 - **Configuração:** se ela tiver um erro, o `kli locations` diz qual é e onde está.
 - **Tempo:** um CLI leva alguns segundos para responder ao `kli check` (o Antigravity, de 10 a 25).
+- **Vagas:** um llama.cpp que responde vários pedidos ao mesmo tempo (`--parallel`) e cujo `"slots"` na configuração
+  diz outro número ganha uma linha amarela no `kli check`. Ela diz o número do servidor; ponha-o no `"slots"` daquele
+  provedor para que um `parallel foreach` de um runbook use as vagas. O `kli init` já grava o campo quando acha o
+  servidor.
 - **Uso de verdade:** a pessoa abre `kli`, sem argumentos, na pasta de um projeto.
 
 ## 5. O que a pessoa precisa saber

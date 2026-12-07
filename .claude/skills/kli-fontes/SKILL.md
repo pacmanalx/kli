@@ -21,7 +21,7 @@ description: As regras das fontes de inferência do Kli, em três níveis (local
 
 | Tipo | Campos | Provedores |
 |---|---|---|
-| `machine` | sem `host`/`ssh` é esta máquina; `ssh` ou `host`, `jump` (`ssh -J`), `sshOptions` | `server` {`port`, `tunnel?`, `model?`, `extra?`} ou `cli` {`command`, `args?`, `agentArgs?`, `model?`} |
+| `machine` | sem `host`/`ssh` é esta máquina; `ssh` ou `host`, `jump` (`ssh -J`), `sshOptions` | `server` {`port`, `tunnel?`, `model?`, `extra?`, `slots?`} ou `cli` {`command`, `args?`, `agentArgs?`, `model?`} |
 | `google` | `project`, `region?` (`global` por padrão), `apiKeyEnv?` (sem chave, vale o login do `gcloud`) | quem fez o modelo (`google`, `deepseek-ai`...) |
 | `anthropic` | `apiKeyEnv?` | `anthropic` |
 | `api` | `url`, `apiKeyEnv?` (qualquer serviço compatível com OpenAI) | quem fez o modelo |
@@ -40,6 +40,12 @@ Por baixo, há quatro protocolos:
 - **Numa máquina remota:** uma conexão SSH só, com `bash -lc`. O script termina com `true`, para que uma porta
   fechada no fim não pareça falha do ssh.
 - **Servidor visto só no localhost de lá:** entra com `tunnel: true`.
+- **As vagas** (`slots`, Kli 0.25.0, decisão do Alexandre em 06/12/2026): quantos pedidos um servidor responde ao
+  mesmo tempo, o `--parallel` do llama.cpp, que um `parallel foreach` respeita (skill `kli-runbooks`). A descoberta
+  lê o `total_slots` do `/props` (`serverSlots`, 1,5 s; numa máquina remota, um `curl` no mesmo ssh, no
+  `discoveryScript`) e grava o campo; o `kli check` avisa quando o servidor diz outro número (`Core.slotsOff`). Sem o
+  campo, 1; um CLI, 1; uma API, 4 (`API_SLOTS`, `src/core/slots.ts`). O Ollama não tem `/props`: o campo se escreve à
+  mão, igual ao `OLLAMA_NUM_PARALLEL` do serviço (o Kli não muda o servidor).
 - **O que o `OpenAIProvider` conserta de um servidor local** (`providers/openai.ts`, 23/11/2026):
   - **chamada escrita como texto** (`callsInText`): a resposta inteira `{"name", "arguments"}`, cada chamada entre
     `<tool_call>`, ou cada uma num bloco ``` quando todo bloco da resposta é chamada, com o nome de uma ferramenta

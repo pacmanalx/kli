@@ -122,7 +122,7 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.runbook", "match": "(?<![\\p{L}\\p{N}_])(if|else|while|do|for|foreach|in|switch|case|default|break|continue|return|superpose|collapse)(?![\\p{L}\\p{N}_])" },
+        { "name": "keyword.control.runbook", "match": "(?<![\\p{L}\\p{N}_])(if|else|while|do|for|foreach|parallel|in|switch|case|default|break|continue|return|superpose|collapse)(?![\\p{L}\\p{N}_])" },
         { "name": "keyword.operator.logical.runbook", "match": "(?<![\\p{L}\\p{N}_])(and|or|not)(?![\\p{L}\\p{N}_])" },
         { "name": "keyword.other.marker.runbook", "match": "(?<![\\p{L}\\p{N}_])(think|from)(?![\\p{L}\\p{N}_])|(?<![\\p{L}\\p{N}_])orders(?=\\s+\\d)" },
         { "name": "storage.type.runbook", "match": "(?<![\\p{L}\\p{N}_])(bool|int|num|text|list|model|void|struct|factor|design)(?![\\p{L}\\p{N}_])" },

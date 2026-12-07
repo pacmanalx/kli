@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discover } from "../src/core/discover.ts";
+import { discover, discoveryScript, serverSlots } from "../src/core/discover.ts";
 import { HarnessProvider, harnessArgs } from "../src/core/providers/harness.ts";
 import type { Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
@@ -111,14 +111,36 @@ test("a CLI on another machine runs over ssh, the prompt quoted for the shell th
 });
 
 test("finding what another machine has: its CLIs, and its localhost ports through a tunnel", async () => {
-  process.env.KLI_SSH = script("ssh-discover", 'printf "cli claude\\ncli kimi\\nport 11434\\nport 9\\n"');
+  process.env.KLI_SSH = script("ssh-discover", 'printf "cli claude\\ncli kimi\\nport 11434\\nport 9\\nport 8080\\nslots 8080 4\\nslots 11434 x\\n"');
   try {
     expect(await discover({ type: "machine", ssh: "user@box", providers: {} })).toEqual({
       claude: { type: "cli", command: "claude" },
       kimi: { type: "cli", command: "kimi" },
       ollama: { type: "server", port: 11434, tunnel: true },
+      // llama.cpp says in /props how many requests it answers at once
+      "llama.cpp": { type: "server", port: 8080, tunnel: true, slots: 4 },
     });
   } finally {
     delete process.env.KLI_SSH;
+  }
+});
+
+test("the script of the ssh round trip, in a real bash: the open ports, and the slots of the one that says them", async () => {
+  const llama = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (new URL(req.url).pathname === "/props" ? Response.json({ total_slots: 3 }) : new Response("nope", { status: 404 })) });
+  const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("nope", { status: 404 }) });
+  const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const shut = closed.port!;
+  closed.stop(true);
+  try {
+    const proc = Bun.spawn(["bash", "-c", discoveryScript(["kli-no-such-cli"], [llama.port!, other.port!, shut])], { stdout: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect(out.trim().split("\n")).toEqual([`port ${llama.port}`, `slots ${llama.port} 3`, `port ${other.port}`]);
+    expect(await serverSlots(`http://127.0.0.1:${llama.port}`)).toBe(3);
+    expect(await serverSlots(`http://127.0.0.1:${other.port}`)).toBeUndefined();
+    expect(await serverSlots(`http://127.0.0.1:${shut}`)).toBeUndefined();
+  } finally {
+    llama.stop(true);
+    other.stop(true);
   }
 });

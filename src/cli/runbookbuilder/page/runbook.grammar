@@ -15,7 +15,7 @@ thing {
   Task |
   String |
   Number |
-  kw<"if" | "else" | "while" | "do" | "for" | "foreach" | "in" | "switch" | "case" | "default" | "break" | "continue" | "return" | "superpose" | "collapse"> |
+  kw<"if" | "else" | "while" | "do" | "for" | "foreach" | "parallel" | "in" | "switch" | "case" | "default" | "break" | "continue" | "return" | "superpose" | "collapse"> |
   @specialize[@name=Logical]<Identifier, "and" | "or" | "not"> |
   @specialize[@name=TypeName]<Identifier, "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct" | "factor" | "design"> |
   @specialize[@name=Bool]<Identifier, "true" | "false"> |

@@ -7,7 +7,7 @@ import type { Config, LocationConfig, MachineProvider, StackConfig, StackNode } 
 /** What `kli init` found on this machine: the servers with their chat models, the CLIs, the API keys already set. */
 export interface Found {
   /** Servers on their usual ports, with the chat models they serve (first = the default). */
-  servers: { name: string; port: number; models: string[] }[];
+  servers: { name: string; port: number; models: string[]; slots?: number }[];
   /** CLIs on the PATH that Kli knows ("claude", "agy"…), in the order of CLI_PRESETS. */
   clis: string[];
   /** The API keys set in the environment or in ~/.kli/.env, by the variable's name. */
@@ -45,7 +45,9 @@ export async function lookAround(): Promise<Found> {
   const servers = await Promise.all(
     SERVER_PORTS.filter((s) => providers[s.name]?.type === "server").map(async (s) => {
       const models = await listModels({ type: "openai", url: `http://localhost:${s.port}/v1`, model: "" }).catch(() => []);
-      return { name: s.name, port: s.port, models: models.map((m) => m.id).filter((id) => !NOT_CHAT.test(id)) };
+      const p = providers[s.name];
+      const slots = p?.type === "server" ? p.slots : undefined;
+      return { name: s.name, port: s.port, models: models.map((m) => m.id).filter((id) => !NOT_CHAT.test(id)), ...(slots && { slots }) };
     }),
   );
   const clis = Object.keys(CLI_PRESETS).filter((c) => providers[c]?.type === "cli");
@@ -163,7 +165,7 @@ export function starterConfig(found: Found): Config {
     const model = CLI_MODELS[c]?.[0];
     providers[c] = { type: "cli", command: c, ...(model && { model }) };
   }
-  for (const s of found.servers) providers[s.name] = { type: "server", port: s.port, ...(s.models[0] && { model: s.models[0] }) };
+  for (const s of found.servers) providers[s.name] = { type: "server", port: s.port, ...(s.models[0] && { model: s.models[0] }), ...(s.slots && { slots: s.slots }) };
   const locations: Record<string, LocationConfig> = {};
   if (Object.keys(providers).length) locations[HERE] = { type: "machine", providers };
   for (const api of STARTER_APIS) if (found.keys.includes(api.env)) locations[api.name] = api.location;

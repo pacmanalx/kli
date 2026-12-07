@@ -72,6 +72,30 @@ test("kli check: a llama.cpp that serves another model than the config's name sa
   expect(r.serves).toBeUndefined();
 });
 
+test("kli check: a llama.cpp that answers more requests at once than the config's slots says so (total_slots, in /props)", async () => {
+  const llama = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/props") return Response.json({ total_slots: 4, default_generation_settings: { n_ctx: 8192 } });
+      if (path === "/v1/models") return Response.json({ data: [{ id: "qwen2.5-7b", owned_by: "llamacpp" }, { id: "other", owned_by: "llamacpp" }] });
+      if (path === "/v1/chat/completions") return Response.json({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+      return new Response("nope", { status: 404 });
+    },
+  });
+  try {
+    const at = (slots?: number): Config => ({ locations: { box: { type: "machine", providers: { "llama.cpp": { type: "server", port: llama.port!, model: "qwen2.5-7b", ...(slots && { slots }) } } } }, model: "box/llama.cpp" });
+    expect(await new Core(at()).check("box/llama.cpp")).toMatchObject({ ok: true, slots: { server: 4, config: 1 } });
+    expect(await new Core(at(2)).check("box/llama.cpp")).toMatchObject({ ok: true, slots: { server: 4, config: 2 } });
+    expect((await new Core(at(4)).check("box/llama.cpp")).slots).toBeUndefined();
+  } finally {
+    llama.stop();
+  }
+  // Ollama has no /props: nothing to say
+  const ollama: Config = { locations: { box: { type: "machine", providers: { ollama: { type: "server", port: server.port!, model: "lfm3:latest" } } } }, model: "box/ollama" };
+  expect((await new Core(ollama).check("box/ollama")).slots).toBeUndefined();
+});
+
 test("CLIs: Claude Code's aliases, `agy models` parsed, and a CLI without a list says so", async () => {
   expect((await listModels({ type: "harness", command: "claude", model: "sonnet" })).map((m) => m.id)).toEqual(["sonnet", "opus", "haiku", "fable"]);
   const dir = mkdtempSync(join(tmpdir(), "kli-agy-"));

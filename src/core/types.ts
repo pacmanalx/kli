@@ -107,6 +107,11 @@ export interface ServerProvider {
   path?: string;
   /** It only listens on localhost there: Kli reaches it through an SSH tunnel (needs the location's ssh). */
   tunnel?: boolean;
+  /**
+   * How many requests it answers at once: llama.cpp's --parallel (total_slots in its /props, which kli init and kli
+   * check read). A runbook's parallel foreach sends it at most this many; 1 without it.
+   */
+  slots?: number;
   /** Name of the variable with the key, when the server asks for one (the key goes in ~/.kli/.env). */
   apiKeyEnv?: string;
   /** The model used when none is named. */

@@ -28,6 +28,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | O solver: rodar o comando da configuração na cerca, a entrada e a saída em JSON, o contrato | `src/core/runbook/solve.ts` (`runSolver`, `readSolution`, `solverFence`, `STATUSES`, `SOMETIMES`); o nome no `check.ts` (`solve`, `CheckOptions.solver`, `Checked.solvers`, `Checked.solves`) e a chamada no `run.ts` (`solve`, `solverOf`); o `"solvers"` no `config.ts` (`solverProblems`); o solver falso dos testes em `test/fixtures/fake-solver.ts` |
 | O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
 | O voto `?[a, b, c]("…")`: ler, conferir, perguntar a cada modelo, contar a maioria | o léxico e o `Ask.voters` no `parser.ts` (`voteEnd`, `markerSign`); `vote` no `check.ts` (`Point.voters`); `vote` no `run.ts` (e o `voting` do `decideSeeded`); a tela no `runbook-view.ts` e no `main.ts` (o evento `vote`); `pointModels` no `lang.ts`; testes em `test/runbook-vote.test.ts` |
+| O `parallel foreach`: ler, conferir, rodar os itens, as vagas, o que os itens somam | `parallel` no `parser.ts` (`foreach.parallel`); `parallel`, `changes`, `outside` e `unparallel` no `check.ts`; no `run.ts`, `parallel`, `item`, `add`, o `Item` e o `current` (o `AsyncLocalStorage` de cada item: `Local`, `localIn`), o `Tally` das chamadas e o `inSlot`; as vagas em `src/core/slots.ts` (`Slots`, `slotsOf`, `API_SLOTS`); o lugar do item no `chance.ts` (`scope`, `visit`) e no `replay.ts` (`Step.item`, `following`, `endedFor`); o `/props` no `discover.ts` (`serverSlots`, `discoveryScript`) e no `Core.check` (`slotsOff`); a fila das permissões no `Workspace.allowed`; testes em `test/runbook-parallel.test.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -73,6 +74,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`?[a, b, c]("…")`, o voto** (fatia 7, parte 2; Kli 0.24.0): as variáveis `model` entre colchetes no lugar do
   modelo, num token `ask` só (`?[a, b, c]`, com `voters` e onde cada nome está), e o texto volta igual. A forma antiga
   `?[a,b,c]{ … }` é recusada com a nova, e um `![a, b](…)` diz que o voto é de uma pergunta.
+- **`parallel foreach (x in lista) { … }`** (fatia 7, parte 3; Kli 0.25.0): `parallel` é palavra da linguagem e vai
+  só antes de um `foreach` dentro de uma função; em outro lugar, o parser diz onde ele vai. O texto volta igual.
 - **A linha livre** (fatia 4, Kli 0.8.0): **um texto sozinho** numa condição (`if`, `while`, `do`, `for`, os lados de
   `and` e `or`, o `not`) ou no `switch` é o `?("…")` daquele lugar, e sozinho numa linha (`"…";`) é o `!("…")`. O
   parser troca o nó (`asked`, `told`, com `free: true` no `Ask` e no `Task`): o `check`, o pedido, o modelo e o rastro
@@ -208,6 +211,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     seguintes; pelo lugar e pela vez, só o lugar que sorteou a mais muda;
   - **a mensagem é contrato:** o `docs/kli.md` a publica para quem refaz os sorteios fora do Kli, e o teste a refaz pelo
     Web Crypto. Mudar a mensagem ou o jeito de tirar o número quebra o `--seed` das rodadas antigas;
+  - **num item de um `parallel foreach`** (Kli 0.25.0), o lugar do item entra logo depois da coluna
+    (`draw:t:5:15@t:3:5:1:2:<k>:<i>`, o mesmo no `seed:`), e `k` conta as vezes daquele lugar naquele item: cada item
+    sorteia como sortearia sozinho, em qualquer ordem em que acabem. Fora dos itens o escopo é vazio, e a mensagem é a
+    de antes;
   - o `pick` de uma lista vazia para na linha; o `check` dá ao `pick` o tipo do item (um `struct` também) e ao
     `shuffle` o da lista, e um marcador dentro deles é pedido como lista.
 - **A semente de cada pedido** (fatia 5, parte 2; Kli 0.14.0): com `env.temperature` acima de 0, cada pedido de uma
@@ -365,8 +372,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   - **O `conflict` é um conjunto que basta** (as suposições do CP-SAT), não todas as restrições: no lab, o modelo que
     explicou só com ele disse que a sexta estava livre, e o pedido também a tirava. Os exemplos pedem que se explique
     por que essas, sozinhas, já não fecham.
-  - **Nenhum solver no produto:** os exemplos (o horário com o CP-SAT) ficam no lab, porque são Python (skill
-    `kli-stack`).
+  - **Um solver de exemplo no produto, em TypeScript** (decisão do Alexandre, 06/12/2026): o
+    `examples/solvers/mochila.ts` (a mochila, sem dependência, rodada pelo Bun; os obrigatórios, o `infeasible` com o
+    `conflict` que basta, a semente nos empates), usado pelo `examples/o-que-cabe.runbook`; o `test/examples.test.ts`
+    roda os dois, o runbook pelo contrato e na cerca. Python não entra (skill `kli-stack`): o horário com o CP-SAT fica
+    no lab.
 - **O replay** (fatia 7, parte 1; Kli 0.23.0; `replay.ts`): `kli run x.runbook --replay [sessão]` e `/runbook x
   --replay [sessão]` seguem o rastro de uma rodada. Decisões do Alexandre (06/12/2026):
   - **o que muda a pasta não roda de novo no trecho devolvido:** `write`, `append`, `bash()`, `check()`, `solve()`, as
@@ -393,8 +403,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   - **Recusas** (`readTape`): uma rodada sem `tape` (de antes da 0.23.0) ou com um maior; um rastro sem conteúdo
     (`"content": false`: o `Trace.write` tira o `replay` junto com o `content`); uma sessão com dois runbooks ao mesmo
     tempo (`overlaps`). A sessão vale pelo id ou pelo começo dele.
+  - **Por item** (Kli 0.25.0, decisão do Alexandre): cada passo de um item de um `parallel foreach` leva o lugar dele
+    (`Step.item`, da marca `item`), e cada item segue a própria fila (`take(…, item)`); um item que difere acaba só o
+    replay dele (`endedFor`: o vazio acaba todos, um lugar acaba os itens dentro dele), e os outros seguem devolvidos.
 - **O voto** (fatia 7, parte 2; Kli 0.24.0): cada modelo responde uma vez, **um depois do outro** (como as ordens e as
-  amostras; o `parallel foreach` da parte 3 traz as vagas de cada servidor), e vale a resposta de **mais da metade dos
+  amostras; as vagas da parte 3 servem ao `parallel foreach`, e o voto segue em série), e vale a resposta de **mais da metade dos
   modelos**, não dos que responderam: quem não responde no formato não vota e conta contra. Decisões do Alexandre
   (06/12/2026): sem maioria, vale o `??` do marcador, e sem ele o runbook para na linha com os votos; `?? ?forte("…")`
   é o "discordou, sobe", e a pergunta do `??` recebe o mesmo `want` da do voto (num `switch`, uma opção).
@@ -405,6 +418,32 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   - **O `p()`** é a parcela dos votos (`shares`, como nas ordens), e os `logprobs` não vão (`spreads` falso).
   - **A ordem do lab:** o voto só ajuda entre modelos de acerto parecido (experimento 4: os mais fracos puxaram o
     Flash Lite de 69 para 64 em 70), e votar no mesmo modelo quase não ajuda. Não troque isso por um voto de amostras.
+- **O `parallel foreach`** (fatia 7, parte 3; Kli 0.25.0): os itens rodam ao mesmo tempo, até `PARALLEL_MAX` = 64, e
+  o laço acaba quando o último acaba. Decisões do Alexandre (06/12/2026), as três recomendadas:
+  - **as vagas** (`Slots.in`, uma fila por ordem de chegada): o `"slots"` do servidor na configuração (o `--parallel`
+    do llama.cpp), 1 sem ele; um CLI, 1; uma API, `API_SLOTS` = 4, contadas por local (`slotsOf`: a chave é
+    `local/provedor` numa máquina e o local numa API). Cada pedido de uma pergunta (`decideSeeded`) e cada `send` de
+    uma tarefa entra pelo `inSlot`; uma stack num marcador não espera (os nós vão aos modelos dela). O `kli init` e o
+    **f** leem o `total_slots` do `/props` (`serverSlots`; por ssh, o `curl` do `discoveryScript`), e o `kli check`
+    avisa quando difere (`slotsOff`). O Ollama não diz: medido em 06/12, o do dia a dia roda com `-np 1` e não ganhou
+    nada com 2, e um com `OLLAMA_NUM_PARALLEL=2` foi de 10,6 s para 5,8 s com `"slots": 2` (o executor MLX, do lfm3,
+    não ganhou);
+  - **acumular, na ordem:** uma variável de fora só aceita `+=`, `-=`, `*=`, `/=`, `++` e `--`. Cada item guarda o que
+    somou (`Item.added`, decidido pelo `Frame.item` de quem é a variável) e o Kli aplica na ordem da lista no fim, como
+    um `foreach` deixaria; um item que falha para os outros (o primeiro erro aborta o `AbortSignal` dos itens), e nada
+    entra. O `check` recusa `=`, um campo ou um índice de fora, ler dentro do laço o que os itens somam, `break`
+    (`continue` termina o item), `return`, `superpose`, a troca de `env.root`, `env.mode` e `env.seed`, e chamar uma
+    função que faz um desses ou muda uma global (`unparallel`), cada um com o porquê; a execução confere de novo;
+  - **as tarefas valem,** na mesma pasta e com a mesma permissão, ocupando a vaga do modelo delas. As permissões que
+    os itens pedem ao mesmo tempo vão uma de cada vez (`Workspace.allowed`, a fila `asking`), e um "always" já vale
+    para as que esperam;
+  - **o estado de cada item** (`line`, `answered`, `env`, o `Workspace`, o modo dado, o mundo, a profundidade) mora no
+    `Local` do item, achado pelo `AsyncLocalStorage` (`current`), copiado do de quem o abriu na primeira vez. Não
+    guarde estado da rodada num campo do runner sem passar por ele: dois itens o trocariam um do outro. As globais de
+    um runbook incluído se preparam uma vez, fora dos itens (`preparing`), e as inferências de uma chamada contam pelo
+    `Tally` dela (a diferença de antes e depois contava as dos outros itens);
+  - **o lugar do item** (`scope`: `@<runbook>:<linha>:<coluna>:<k>:<j>`, e num laço dentro de outro, somados) entra nos
+    sorteios e nas sementes, no replay e na marca `item` do rastro (abaixo).
 - **Uma stack num marcador** (`markerStack`) só com uma resposta; a que dá várias para comparar é recusada no `check`
   e na execução. Cada marcador é uma stack nova (cada um é uma inferência própria); o pedido vai numa mensagem só.
 - **`grep()` procura o texto como escrito** (`rg -F`): um termo de um modelo (`bash()`) não é um padrão.
@@ -459,6 +498,11 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   lugar de um que falhou), o que cada um disse (`null`: nada no formato), o `value` e a `share`; sem `value`, não houve
   maioria, e `default` quando o `??` decidiu (a pergunta do `??` vem depois, no rastro e na tela). A tela: `→ yes · the
   3 votes agreed`, `→ horario · 2 of 3 votes`, `→ no majority of 2 (atendimento 1, horario 1) · the ?? decides`.
+- **`item`** em cada evento de um item de um `parallel foreach` (o lugar dele, `@t:4:5:1:3`), e **`parallel`** no fim
+  do laço (`name`, `items`, `most`, o máximo de pedidos de uma vez que o `Slots.watch` viu, e `ms`). A tela: `L7
+  parallel foreach n · 8 items`, `L8 [3/8] ?("…") → yes` (o `inItem` do evento), `● [2/3] Write(owl.txt)` e `→ 8 items
+  · at most 2 requests at once · 3.6s`; a árvore do `/runbook`, `├ parallel foreach n 5/8 ended · 2 running`; o `kli
+  sessions`, `[item 3]` (`3.2` num laço dentro de outro).
 - **`world`** por mundo de um `superpose` (o caso, `ok`, o tempo, as variáveis, os arquivos mudados, acrescentados e
   apagados, o `.patch`, o erro) e **`collapse`** (os mundos, o escolhido, `by: "judge" | "alone"`, os aplicados).
 - **A incerteza no `decide`:** `p`, `spread` (cada resposta, seis casas) e `mass` (quanto da primeira palavra foi para
@@ -498,10 +542,9 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 `chi2()` (Kli 0.17.0); a parte 6, a fonte física (`rfentropy`), declarada na configuração (`"entropy": { … }`; Kli
 0.18.0). Com ela, a quinta fatia está completa. Da sexta (o motor combinatório), a parte 1, os fatores e os desenhos
 (Kli 0.20.0), a parte 2, a análise por nível e por par (Kli 0.21.0), e a parte 3, o solver da configuração (Kli
-0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), e a parte 2, o voto (Kli
-0.24.0). Depois: o `parallel foreach` (até as vagas de cada servidor, o campo `slots` da
-configuração: o `kli init` e o `kli check` leem o `total_slots` do `/props` do llama.cpp; sem o campo, 1 num servidor
-local e num CLI, 4 numa API), decididos pelo Alexandre em 06/12/2026. Na interface, o editor (Kli 0.9.0, seção 7) e o
+0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), a parte 2, o voto (Kli
+0.24.0), e a parte 3, o `parallel foreach` com as vagas de cada servidor (Kli 0.25.0). Com ela, a sétima fatia está
+completa. Na interface, o editor (Kli 0.9.0, seção 7) e o
 runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e

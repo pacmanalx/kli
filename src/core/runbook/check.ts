@@ -248,6 +248,19 @@ class Scope {
   }
 }
 
+/**
+ * A parallel foreach being walked: the scope outside it, the loop and switch it is the body of (where a break would
+ * leave it), and what its body adds to and reads of the variables from outside.
+ */
+interface Parallel {
+  outer: Scope;
+  line: number;
+  loops: number;
+  switches: number;
+  added: Map<string, Span>;
+  read: Map<string, Span>;
+}
+
 // a factor is a list of levels, and a design a list of cases (records)
 /** The variables a body changes: what an assignment, a ++, a -- or a joint measurement writes (a field or an item, its variable). */
 function changedNames(body: Stmt): Set<string> {
@@ -262,6 +275,20 @@ function changedNames(body: Stmt): Set<string> {
       if (b) out.add(b);
     }
     if (n.kind === "joint") for (const t of n.targets ?? []) out.add(t.name);
+    for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+  };
+  walk(body);
+  return out;
+}
+
+/** The variables a body declares (with a type, or by its first assignment): its own, whatever the names outside it. */
+function declaredIn(body: Stmt): Set<string> {
+  const out = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const n = node as { kind?: string; name?: string };
+    if ((n.kind === "var" || n.kind === "foreach" || n.kind === "design") && n.name) out.add(n.name);
     for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
   };
   walk(body);
@@ -320,6 +347,8 @@ class Checker {
   private switches = 0;
   /** Inside a superpose's world: a world ends at its case's end, and does not split again. */
   private worlds = 0;
+  /** The parallel foreaches being walked, the innermost last. */
+  private readonly parallels: Parallel[] = [];
   private func?: Func;
 
   constructor(
@@ -563,6 +592,7 @@ class Checker {
       case "assign":
         return this.assign(s, scope);
       case "step": {
+        this.changes(s.target, s.op, scope);
         const t = this.target(s.target, scope);
         if (t && !numeric(t.type)) this.err(`${s.op} counts: ${this.shown(s.target)} is ${t.type}`, s.span);
         return;
@@ -612,7 +642,9 @@ class Checker {
         inner.set(s.name, s.type ? typeOf(s.type) : { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }), ...(list.fields && { fields: list.fields }) });
         // the points in a loop over a design's cases run once per run of it: --dry multiplies
         if (list.design) this.designLoops.push(list.design);
-        this.loop(`per ${s.name}${list.design ? ` of ${list.design.name}` : ""}`, () => this.stmt(s.body, inner));
+        const per = `per ${s.name}${list.design ? ` of ${list.design.name}` : ""}`;
+        if (s.parallel) this.parallel(s, per, () => this.stmt(s.body, inner), scope);
+        else this.loop(per, () => this.stmt(s.body, inner));
         if (list.design) this.designLoops.pop();
         return;
       }
@@ -640,9 +672,13 @@ class Checker {
         return this.superpose(s, scope);
       case "design":
         return this.design(s, scope);
-      case "break":
+      case "break": {
         if (!this.loops && !this.switches) this.err("break goes inside a loop or a switch", s.span);
+        const par = this.parallels.at(-1);
+        if (par && this.loops === par.loops && this.switches === par.switches)
+          this.err(`the items of the parallel foreach at L${par.line} run at the same time, with no order to break out of: continue ends this item`, s.span);
         return;
+      }
       case "continue":
         if (!this.loops) this.err("continue goes inside a loop", s.span);
         return;
@@ -650,6 +686,8 @@ class Checker {
         const f = this.func;
         if (!f) return this.err("return goes inside a function", s.span);
         if (this.worlds) this.err("a world ends at the end of its case: return goes after collapse, with what the chosen world left", s.span);
+        const par = this.parallels[0];
+        if (par) this.err(`return inside the parallel foreach at L${par.line}: its items run at the same time, and a function returns once; add each item's to a variable (+=) and return it after the loop`, s.span);
         if (f.returns.name === "void" && s.value) this.err(`${f.name}() is void: it returns no value`, s.span);
         if (f.returns.name !== "void" && !s.value) this.err(`${f.name}() returns ${f.returns.name}: return needs a value`, s.span);
         if (s.value) this.expr(s.value, scope, wantOf(f.returns));
@@ -666,6 +704,7 @@ class Checker {
 
   private assign(s: Extract<Stmt, { kind: "assign" }>, scope: Scope): void {
     const t = s.target;
+    this.changes(t, s.op, scope);
     if (t.kind === "name" && !scope.find(t.name)) {
       if (s.op !== "=") return this.err(`${t.name} is not declared`, t.span);
       // x = 3 declares x here, with the value's type
@@ -747,7 +786,10 @@ class Checker {
       }
       case "name": {
         const v = scope.find(e.name);
-        if (v) return v;
+        if (v) {
+          for (const par of this.outside(e.name, scope)) if (!par.read.has(e.name)) par.read.set(e.name, e.span);
+          return v;
+        }
         if (e.name === "env") this.err("env is used by its fields: env.model, env.decide, env.root…", e.span);
         else if (this.functions.has(e.name) || BUILTINS[e.name]) this.err(`${e.name} is a function: call it with ${e.name}(…)`, e.span);
         else this.err(`${e.name} is not declared`, e.span);
@@ -1047,6 +1089,8 @@ class Checker {
       if (seen.has(t.name)) this.err(`${t.name} is measured twice here`, t.span);
       seen.add(t.name);
       const v = scope.find(t.name);
+      const par = this.outside(t.name, scope)[0];
+      if (par) this.err(`${t.name} is from outside the parallel foreach at L${par.line}, whose items run at the same time: measure into a variable of the item, and add it to ${t.name} (+=)`, t.span);
       if (!v) this.err(`${t.name} is not declared: declare each variable first (bool ${t.name};), its type says what it holds`, t.span);
       else if (!v.ref) this.err(`${t.name} has no type written: declare it with one (bool ${t.name};) before measuring it`, t.span);
       else if (!["bool", "int", "num", "text"].includes(v.type)) this.err(`${t.name} is ${v.type}: a joint measurement gives each variable one value, a bool, an int, a num or a text`, t.span);
@@ -1075,12 +1119,95 @@ class Checker {
   }
 
   /**
+   * parallel foreach: its items run at the same time. A variable from outside takes only +=, -=, *=, /=, ++ and --,
+   * applied in the list's order after the loop, and is not read inside (its value is whole only after); a break, a
+   * return and a superpose have no place in it, nor env.root, env.mode and env.seed, in its body or in a function it
+   * calls.
+   */
+  private parallel(s: Extract<Stmt, { kind: "foreach" }>, per: string, body: () => void, scope: Scope): void {
+    const par: Parallel = { outer: scope, line: s.span.line, loops: this.loops + 1, switches: this.switches, added: new Map(), read: new Map() };
+    this.parallels.push(par);
+    this.loop(`${per}, in parallel`, body);
+    this.parallels.pop();
+    for (const [name, at] of par.read)
+      if (par.added.has(name)) this.err(`each item of the parallel foreach at L${par.line} adds to ${name}, and the items run at the same time: ${name} is whole only after the loop, so read it there`, at);
+    // the functions it calls run in each item too
+    const seen = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as { kind?: string; callee?: string; span?: Span };
+      if (n.kind === "call" && n.callee && this.functions.has(n.callee) && !seen.has(n.callee)) {
+        seen.add(n.callee);
+        const why = this.unparallel(n.callee, new Set());
+        if (why) this.err(`${why}, and the parallel foreach at L${par.line} runs its items at the same time`, n.span!);
+      }
+      for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+    };
+    walk(s.body);
+  }
+
+  /** The parallel foreaches a variable is from outside of (not a variable of their items). */
+  private outside(name: string, scope: Scope): Parallel[] {
+    const v = this.parallels.length ? scope.find(name) : undefined;
+    return v ? this.parallels.filter((p) => p.outer.find(name) === v) : [];
+  }
+
+  /**
+   * What an assignment, a ++ or a -- does inside a parallel foreach: a variable from outside takes only what adds to it
+   * (+=, -=, *=, /=, ++, --), and neither a field nor an item of it; env's root, mode and seed are the run's.
+   */
+  private changes(t: Expr, op: string, scope: Scope): void {
+    if (!this.parallels.length) return;
+    const line = this.parallels[0]!.line;
+    if (t.kind === "member" && t.object.kind === "name" && t.object.name === "env" && !scope.find("env")) {
+      if (["root", "mode", "seed"].includes(t.field)) this.err(`each item of the parallel foreach at L${line} runs with the run's folder, permission and seed: env.${t.field} goes before the loop`, t.span);
+      return;
+    }
+    const base = (e: Expr): Expr => (e.kind === "member" || e.kind === "index" ? base(e.object) : e);
+    const b = base(t);
+    if (b.kind !== "name") return;
+    const pars = this.outside(b.name, scope);
+    if (!pars.length) return;
+    if (b !== t) return this.err(`${this.shown(t)} changes ${b.name}, from outside the parallel foreach at L${pars[0]!.line}, whose items run at the same time: a variable from outside only takes +=, -=, *=, /=, ++ and --`, t.span);
+    if (op === "=") return this.err(`${b.name} is from outside the parallel foreach at L${pars[0]!.line}, whose items run at the same time: which item's value would stay? Each one may add to it (${b.name} += …, ${b.name}++), in the list's order after the loop`, t.span);
+    for (const p of pars) if (!p.added.has(b.name)) p.added.set(b.name, t.span);
+  }
+
+  /** Why a function cannot run in the items of a parallel foreach (or one it calls): undefined when it can. */
+  private unparallel(name: string, seen: Set<string>): string | undefined {
+    const f = this.functions.get(name);
+    if (!f || seen.has(name)) return undefined;
+    seen.add(name);
+    const globals = new Set(this.program.globals.flatMap((g) => (g.kind === "var" ? [g.name] : [])));
+    const own = new Set([...f.params.map((p) => p.name), ...declaredIn(f.body)]);
+    let why: string | undefined;
+    const walk = (node: unknown): void => {
+      if (why || !node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as { kind?: string; span: Span; target?: Expr; callee?: string };
+      const t = n.target;
+      if (n.kind === "superpose") why = `${name}() has a superpose (L${n.span.line}), whose worlds work one superpose at a time`;
+      else if ((n.kind === "assign" || n.kind === "step") && t?.kind === "member" && t.object.kind === "name" && t.object.name === "env" && ["root", "mode", "seed"].includes(t.field))
+        why = `${name}() changes env.${t.field} (L${n.span.line}), the run's for every item`;
+      else if (n.kind === "assign" || n.kind === "step" || n.kind === "joint") {
+        const g = [...changedNames(n as Stmt)].find((x) => globals.has(x) && !own.has(x));
+        if (g) why = `${name}() changes ${g} (L${n.span.line}), a variable of the whole runbook`;
+      } else if (n.kind === "call" && n.callee) why = this.unparallel(n.callee, seen);
+      if (!why) for (const [k, v] of Object.entries(n)) if (k !== "span") walk(v);
+    };
+    walk(f.body);
+    return why;
+  }
+
+  /**
    * superpose (?("…")) { case "a": … } collapse ?("…");: every case runs, as a world of its own, and the question after
    * collapse chooses one. Its own question is not asked: it tells the one that chooses what was decided. A world
    * ends at its case's end (break ends it sooner); one that may change the folder works in a copy of it.
    */
   private superpose(s: Extract<Stmt, { kind: "superpose" }>, scope: Scope): void {
     if (this.worlds) this.err("a superpose inside a world: the worlds do not split again", s.span);
+    if (this.parallels.length) this.err(`a superpose inside the parallel foreach at L${this.parallels[0]!.line}: its worlds work one superpose at a time, each in a copy of the folder, and one is chosen; superpose before or after the loop`, s.span);
     if (this.loops) this.looped.set(s, this.designLoops.at(-1));
     const q = s.subject;
     for (const p of q.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);

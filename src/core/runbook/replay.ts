@@ -24,6 +24,8 @@ export interface Step {
   key: string;
   /** The run stopped here, on this step (a model that gave no answer, a task that failed, a refused command): why. */
   failed?: string;
+  /** The item of a parallel foreach it was taken in (its place, as the trace tags it): each item follows its own steps. */
+  item?: string;
   /** The event the step left, with what the replay gives back. */
   event: StoredEvent;
 }
@@ -71,7 +73,7 @@ export function readTape(dir: string, o: { session?: string; file?: string }): T
   const steps: Step[] = [];
   for (const e of events.slice(run.start + 1, run.end)) {
     if (!e.runbook || e.rescue) continue;
-    const at = { runbook: e.runbook, line: e.line ?? 0, event: e };
+    const at = { runbook: e.runbook, line: e.line ?? 0, event: e, ...(e.item && { item: e.item }) };
     switch (e.type) {
       case "decide":
         if (e.content === undefined || !e.replay) return { problem: noContent(session) };
@@ -99,6 +101,11 @@ export function readTape(dir: string, o: { session?: string; file?: string }): T
   if (last && end?.error) {
     const why = failure(last.event);
     if (why) last.failed = why;
+    // in a parallel foreach, the step that stopped the run is the one that failed, wherever it is (the others stopped)
+    for (const s of steps) if (s.item && !s.failed) {
+      const failed = failure(s.event);
+      if (failed) s.failed = failed;
+    }
   }
   return { session, name: start.name, ...(start.file && { file: start.file }), args: start.args ?? {}, seed: start.seed ?? "", given: !!start.given, ...(start.model && { model: start.model }), steps };
 }
@@ -106,52 +113,71 @@ export function readTape(dir: string, o: { session?: string; file?: string }): T
 /**
  * Where a replay is in the run it follows. Each step the runbook takes is looked for as the next one of the run: the
  * same gives it back, without doing it again; anything else ends the replay there, once, and from there on the run
- * runs. The runbooks it calls follow the same one.
+ * runs. The runbooks it calls follow the same one. Each item of a parallel foreach follows its own steps (the items
+ * left them in the trace as they ended, one among the others): one that differs ends the replay of that item (and of
+ * the items inside it), and the others go on.
  */
 export class Replay {
   /** How many steps it gave back. */
   replayed = 0;
-  private next = 0;
-  private stopped?: string;
+  /** The steps of the run, by the item they were taken in ("" outside any), and how far each is. */
+  private readonly lists = new Map<string, Step[]>();
+  private readonly next = new Map<string, number>();
+  /** The items where the replay ended ("": the run's own line, and with it everything after). */
+  private readonly stopped = new Map<string, string>();
 
   constructor(
     readonly tape: Tape,
-    private readonly onEnd: (why: string, runbook: string, line: number) => void,
-  ) {}
-
-  /** Still following the run, with steps of it ahead: what the runbook does now, the run did and went past. */
-  get following(): boolean {
-    return !this.stopped && this.next < this.tape.steps.length;
+    private readonly onEnd: (why: string, runbook: string, line: number, item: string) => void,
+  ) {
+    for (const s of tape.steps) {
+      const key = s.item ?? "";
+      const list = this.lists.get(key);
+      if (list) list.push(s);
+      else this.lists.set(key, [s]);
+    }
   }
 
-  /** Why it stopped following the run, once it has. */
+  /** Why the replay ended where an item is (it, or one it is inside), when it has. */
+  private endedFor(item: string): string | undefined {
+    for (const [at, why] of this.stopped) if (at === "" || at === item || item.startsWith(`${at}@`)) return why;
+    return undefined;
+  }
+
+  /** Still following the run here, with steps of it ahead: what the runbook does now, the run did and went past. */
+  following(item = ""): boolean {
+    return !this.endedFor(item) && (this.next.get(item) ?? 0) < (this.lists.get(item)?.length ?? 0);
+  }
+
+  /** Why it stopped following the run, once it has, on the run's own line. */
   get ended(): string | undefined {
-    return this.stopped;
+    return this.stopped.get("");
   }
 
   /** The run's step here, given back when it is the same as this one; else the replay ends here, and undefined. */
-  take(kind: StepKind, runbook: string, line: number, key: string): Step | undefined {
-    if (this.stopped) return undefined;
-    const step = this.tape.steps[this.next];
+  take(kind: StepKind, runbook: string, line: number, key: string, item = ""): Step | undefined {
+    if (this.endedFor(item)) return undefined;
+    const at = this.next.get(item) ?? 0;
+    const step = this.lists.get(item)?.[at];
     const why = !step ? "the trace ends here: the run it replays stopped before"
       : step.failed ? `the run it replays stopped here: ${step.failed}`
       : step.kind !== kind || step.runbook !== runbook ? `the run it replays ${did(step)} here, and this one ${does(kind, key)}`
       : step.key !== key ? differs(step, key)
       : undefined;
     if (why) {
-      this.end(why, runbook, line);
+      this.end(why, runbook, line, item);
       return undefined;
     }
-    this.next++;
+    this.next.set(item, at + 1);
     this.replayed++;
     return step;
   }
 
   /** Stops following the run here (a superpose whose worlds change the folder, which the trace cannot give back). */
-  end(why: string, runbook: string, line: number): void {
-    if (this.stopped) return;
-    this.stopped = why;
-    this.onEnd(why, runbook, line);
+  end(why: string, runbook: string, line: number, item = ""): void {
+    if (this.endedFor(item)) return;
+    this.stopped.set(item, why);
+    this.onEnd(why, runbook, line, item);
   }
 }
 

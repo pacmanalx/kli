@@ -198,6 +198,8 @@ export class StackRunner {
 
   /** What one model answered outside the stack: every node gets it with its next prompt, so the conversation is one. */
   private readonly heard: string[] = [];
+  /** The triage models seen thinking before they answer: their next triages go with room to think at once. */
+  private readonly thinkers = new Set<string>();
 
   /** Whether a triage reads each message before the stack runs: the config names its model, and the stack its purpose. */
   get triages(): boolean {
@@ -210,8 +212,8 @@ export class StackRunner {
    */
   async triage(text: string, before?: Exchange, signal?: AbortSignal): Promise<TriageResult | undefined> {
     if (!this.triages) return undefined;
-    const r = await triage(this.router, this.options.triage!()!, this.stack.purpose!, text, before, this.trace.tagged({ stack: this.name, node: "triage" }), signal);
-    this.trace.record({ type: "triage", model: r.model, route: r.route, ms: r.ms, ...(r.why && { why: r.why }), ...(r.error && { error: r.error }), content: text }, { stack: this.name });
+    const r = await triage(this.router, this.options.triage!()!, this.stack.purpose!, text, before, this.trace.tagged({ stack: this.name, node: "triage" }), signal, this.thinkers);
+    this.trace.record({ type: "triage", model: r.model, route: r.route, ms: r.ms, ...(r.why && { why: r.why }), ...(r.error && { error: r.error }), ...(r.thought && { thought: true }), content: text }, { stack: this.name });
     return r;
   }
 
@@ -223,7 +225,8 @@ export class StackRunner {
    */
   warmTriage(): void {
     const quiet = { id: this.trace.id, file: this.trace.file, record: () => {} };
-    if (this.triages) void triage(this.router, this.options.triage!()!, this.stack.purpose!, "hi", undefined, quiet).catch(() => {});
+    // a model that thinks shows it here, and the person's first message already goes with room to think
+    if (this.triages) void triage(this.router, this.options.triage!()!, this.stack.purpose!, "hi", undefined, quiet, undefined, this.thinkers).catch(() => {});
   }
 
   /** One model answered the person outside the stack (the triage sent the message there): the nodes hear of it. */

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -14,6 +15,7 @@ import { Session, type ToolEvent } from "../session.ts";
 import { stackOutputs } from "../stack.ts";
 import { StackRunner } from "../stack-run.ts";
 import type { ReplayEffect, RescueMode, StoredEvent, TaggedTrace, TraceEvent } from "../trace.ts";
+import { Slots, slotsOf } from "../slots.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, EntropyConfig, SolverConfig, StackConfig } from "../types.ts";
@@ -105,6 +107,11 @@ export type RunbookEvent = (
   | { type: "print"; line: number; text: string }
   /** A loop's round: foreach x in a list of total (index from 1), and the item. */
   | { type: "loop"; line: number; name: string; index: number; total: number; item: string }
+  /**
+   * A parallel foreach starts, an item of it ends (how many ended, how many run now) and it ends: how long, and the
+   * most requests to models that went at once (the slots of their servers say how many can).
+   */
+  | { type: "parallel"; phase: "start" | "item" | "end"; line: number; name: string; total: number; done: number; running: number; most?: number; ms?: number; error?: string }
   /** A design made its cases: how, how many (and of how many combinations), the repeats and the runs. */
   | { type: "design"; line: number; name: string; how: string; factors: string[]; cases: number; product: number; repeat: number; runs: number }
   | { type: "analysis"; line: number; result: string; design?: string; kind: "rate" | "mean"; runs: number; value: number; lo?: number; hi?: number; tests: [string, number][]; apart: number; examined: number }
@@ -113,6 +120,8 @@ export type RunbookEvent = (
 ) & {
   /** The runbook it happens in, when it is not the first one (an included runbook, or one run() runs). */
   runbook?: string;
+  /** The item of a parallel foreach it happens in: which (from 1), of how many. */
+  inItem?: [number, number];
 };
 
 /** What one line of a runbook cost and answered over a run: what shows which decision is dear, unsteady or never changes. */
@@ -227,6 +236,51 @@ interface Asking {
 /** Why a joint measurement's answer has no distribution in its first word. */
 const JOINT_UNSPREAD = "it is a joint measurement: its options all begin alike, so the first word says nothing; asked in several orders (orders 4), p() is the share of the orders";
 
+/** How many items of a parallel foreach start at once, at most; the slots of the servers they ask say how many go on. */
+const PARALLEL_MAX = 64;
+
+/**
+ * What a run of a runbook's code has of its own, apart from the variables: the line it is on, the last answer and its
+ * distribution, env, the folder and the mode, the world of a superpose it is in, how deep its calls go. The run has one,
+ * and each item of a parallel foreach one of its own, from what was there when the item started.
+ */
+interface Local {
+  line: number;
+  answered?: { from: Ask; spread: Spread | Unread; answers?: (Value | undefined)[] };
+  env: Env;
+  ws: Workspace;
+  given: PermissionMode;
+  world?: World;
+  depth: number;
+}
+
+/**
+ * An item of a parallel foreach: its place in the run ("@<runbook>:<line>:<column>:<k>:<j>", the k-th run of the loop,
+ * the j-th item, after the place of the one it is in), which steps of a replay are its own and which draws; what it
+ * adds to the variables from outside, applied in the list's order when the loop ends; its stop.
+ */
+class Item {
+  readonly locals = new Map<RunbookRunner, Local>();
+  readonly added: { runner: RunbookRunner; where: Frame; name: string; op: "+" | "-" | "*" | "/"; value: Value; at: Span }[] = [];
+  constructor(
+    readonly parent: Item | undefined,
+    readonly scope: string,
+    readonly signal: AbortSignal,
+    readonly index: number,
+    readonly total: number,
+  ) {}
+}
+
+/** The item of a parallel foreach the code runs in, through every await; none outside one. */
+const current = new AsyncLocalStorage<Item>();
+
+/** The inferences a call to another runbook made (and the call it is in): items of a parallel foreach call at once. */
+interface Tally {
+  n: number;
+  parent?: Tally;
+}
+const tallies = new AsyncLocalStorage<Tally>();
+
 interface Slot {
   value: Value;
   type?: TypeRef;
@@ -236,9 +290,15 @@ interface Slot {
 
 class Frame {
   private readonly vars = new Map<string, Slot>();
+  /** The item of a parallel foreach it was made in: a variable of another one's frame is from outside the item. */
+  readonly item = current.getStore();
   constructor(readonly parent?: Frame) {}
   find(name: string): Slot | undefined {
     return this.vars.get(name) ?? this.parent?.find(name);
+  }
+  /** The frame that has the variable, seen from here. */
+  where(name: string): Frame | undefined {
+    return this.vars.has(name) ? this : this.parent?.where(name);
   }
   define(name: string, slot: Slot): void {
     this.vars.set(name, slot);
@@ -406,11 +466,12 @@ type Env = { model?: string; decide?: string; fallback?: string[]; temperature?:
 
 export class RunbookRunner {
   readonly name: string;
-  private ws: Workspace;
   /** The folder the person gave: env.root can only go inside it. */
   private home: string;
-  /** The mode the person gave (or, in an included runbook, the caller's): env.mode can only be stricter. */
-  private given: PermissionMode;
+  /** What the run's code has of its own outside a parallel foreach: its items have theirs (Local). */
+  private readonly root: Local;
+  /** The slots of the servers the run asks, shared with the runbooks it calls. */
+  private slots = new Slots();
   /** The run's master seed and its draws, shared with the runbooks it calls. */
   private chance = new Chance();
   /** The run a replay follows, shared with the runbooks it calls. */
@@ -419,23 +480,18 @@ export class RunbookRunner {
   private readonly children = new Map<string, RunbookRunner>();
   /** The cases of each design made in this run (the list itself), with what analyze shows of it: its levels in order. */
   private readonly designed = new WeakMap<object, { name: string; how: string; cases: number; repeat: number; factors: { name: string; levels: string[] }[] }>();
-  private prepared = false;
+  /** The globals, run once, before the first call: a promise, as two items of a parallel foreach may call at once. */
+  private preparing?: Promise<void>;
   /** The measures of each line, shared with the runbooks it calls. */
   private measures = new Map<string, LineMeasure>();
-  private env: Env = {};
-  private globals = new Frame();
+  /** The whole runbook's variables: made outside any item, they are from outside every one. */
+  private globals = current.exit(() => new Frame());
   private readonly functions = new Map<string, Func>();
   /** The models seen reasoning by themselves in this run (thinking tokens, or an empty answer that spent the cut): their short answers get room from the start, and `think` gives them only that. */
   private reasoners = new Set<string>();
-  /** The world of a superpose running now: what its tasks say and it prints goes to the question that chooses. */
-  private world?: World;
   /** How many superposes this run has split: each one's copies have a folder of their own. */
   private superposed = 0;
-  /** The last question answered and the distribution behind its answer: what a variable it goes into keeps for p(). */
-  private answered?: { from: Ask; spread: Spread | Unread; answers?: (Value | undefined)[] };
-  private depth = 0;
   private ticks = { n: 0 };
-  private line = 0;
   private totals = { inferences: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, fallbacks: 0 };
   /** What the run did, one line each, as the fallback reads it when the run stops: the last DONE_KEPT. */
   private done: string[] = [];
@@ -448,13 +504,21 @@ export class RunbookRunner {
     private readonly o: RunbookOptions,
   ) {
     if (checked.errors.length) throw checked.errors[0]!;
-    // what the run does goes to the surface and, one line each, to what the fallback reads if it stops
+    // what the run does goes to the surface and, one line each, to what the fallback reads if it stops; in an item of
+    // a parallel foreach, with which
     const shown = o.onEvent;
-    this.o = { ...o, onEvent: (e) => (this.log(e), shown?.(e)) };
+    this.o = {
+      ...o,
+      onEvent: (e) => {
+        const item = current.getStore();
+        const it = item && !e.inItem ? { ...e, inItem: [item.index, item.total] as [number, number] } : e;
+        this.log(it);
+        shown?.(it);
+      },
+    };
     this.name = basename(checked.program.file).replace(/\.runbook$/, "");
-    this.ws = o.workspace;
+    this.root = { line: 0, env: {}, ws: o.workspace, given: o.workspace.mode, depth: 0 };
     this.home = o.workspace.root;
-    this.given = o.workspace.mode;
     for (const f of checked.program.functions) this.functions.set(f.name, f);
   }
 
@@ -468,7 +532,73 @@ export class RunbookRunner {
     c.measures = this.measures;
     c.reasoners = this.reasoners;
     c.ticks = this.ticks;
+    c.slots = this.slots;
     return c;
+  }
+
+  /** What the code running now has of its own: the run's, or an item's, made from what its parent had when it started. */
+  private local(): Local {
+    return this.localIn(current.getStore());
+  }
+  private localIn(item: Item | undefined): Local {
+    if (!item) return this.root;
+    let l = item.locals.get(this);
+    if (!l) {
+      const from = this.localIn(item.parent);
+      l = { ...from, env: { ...from.env }, answered: undefined };
+      item.locals.set(this, l);
+    }
+    return l;
+  }
+  private get line(): number {
+    return this.local().line;
+  }
+  private set line(n: number) {
+    this.local().line = n;
+  }
+  private get answered(): Local["answered"] {
+    return this.local().answered;
+  }
+  private set answered(a: Local["answered"]) {
+    this.local().answered = a;
+  }
+  private get env(): Env {
+    return this.local().env;
+  }
+  private set env(e: Env) {
+    this.local().env = e;
+  }
+  private get ws(): Workspace {
+    return this.local().ws;
+  }
+  private set ws(ws: Workspace) {
+    this.local().ws = ws;
+  }
+  private get given(): PermissionMode {
+    return this.local().given;
+  }
+  private set given(m: PermissionMode) {
+    this.local().given = m;
+  }
+  private get world(): World | undefined {
+    return this.local().world;
+  }
+  private set world(w: World | undefined) {
+    this.local().world = w;
+  }
+  private get depth(): number {
+    return this.local().depth;
+  }
+  private set depth(n: number) {
+    this.local().depth = n;
+  }
+  /** What stops the code running now: the Esc, and in an item of a parallel foreach, another item that failed. */
+  private get signal(): AbortSignal | undefined {
+    return current.getStore()?.signal ?? this.o.signal;
+  }
+  /** The item's place, for the draws and the replay: empty outside a parallel foreach. */
+  private get scope(): string {
+    return current.getStore()?.scope ?? "";
   }
 
   /**
@@ -477,10 +607,11 @@ export class RunbookRunner {
    * in this runbook's file.
    */
   private async invoke(name: string, args: Value[], env: Env, ws: Workspace, at: Span): Promise<Value> {
-    if (!this.prepared) {
-      this.prepared = true;
+    // the globals run outside any item: their frame is the whole runbook's
+    this.preparing ??= current.exit(async () => {
       for (const s of this.checked.program.globals) await this.exec(s, this.globals);
-    }
+    });
+    await this.preparing;
     const mode = ws.mode;
     this.env = { ...env };
     this.ws = ws;
@@ -497,7 +628,8 @@ export class RunbookRunner {
 
   /** The trace, with this runbook's tags and the line being run. */
   private sink(line = this.line): TaggedTrace {
-    return this.o.trace.tagged({ runbook: this.name, line });
+    const item = this.scope;
+    return this.o.trace.tagged({ runbook: this.name, line, ...(item && { item }) });
   }
 
   async run(args: Map<string, Value>, raw: Record<string, string> = {}): Promise<RunbookResult> {
@@ -508,10 +640,11 @@ export class RunbookRunner {
     this.chance = tape ? new Chance(tape.seed, tape.given) : new Chance(this.o.seed ?? newSeed(), this.o.seed !== undefined);
     const seed = this.chance.seed;
     let ended: { runbook?: string; line: number; why: string } | undefined;
-    this.replay = tape && new Replay(tape, (why, runbook, line) => {
+    this.replay = tape && new Replay(tape, (why, runbook, line, item) => {
       const replayed = this.replay!.replayed;
-      ended = { ...(runbook !== this.name && { runbook }), line, why };
-      this.o.trace.record({ type: "replay", of: tape.session, replayed, why }, { runbook, line });
+      // the run's own line ended, or the first item that did
+      if (!item || !ended) ended = { ...(runbook !== this.name && { runbook }), line, why };
+      this.o.trace.record({ type: "replay", of: tape.session, replayed, why }, { runbook, line, ...(item && { item }) });
       this.o.onEvent?.({ type: "replay", line, replayed, why, ...(runbook !== this.name && { runbook }) });
     });
     this.raw = raw;
@@ -526,8 +659,10 @@ export class RunbookRunner {
     if (this.o.pulse) this.o.trace.record({ type: "pulse", ...this.o.pulse }, { runbook: this.name });
     const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, seeded: 0, ...this.totals, lines: [] };
     try {
-      this.prepared = true;
-      for (const s of this.checked.program.globals) await this.exec(s, this.globals);
+      this.preparing = (async () => {
+        for (const s of this.checked.program.globals) await this.exec(s, this.globals);
+      })();
+      await this.preparing;
       const main = this.checked.main!;
       result.value = await this.call(main, main.params.map((p) => args.get(p.name)), main.span, args);
       result.ok = true;
@@ -677,7 +812,7 @@ export class RunbookRunner {
 
   /** Lets the person's Esc in, now and then, even in a loop that never asks a model. */
   private async tick(): Promise<void> {
-    this.o.signal?.throwIfAborted();
+    this.signal?.throwIfAborted();
     if (++this.ticks.n % 256 === 0) await new Promise((r) => setImmediate(r));
   }
 
@@ -697,9 +832,16 @@ export class RunbookRunner {
         await this.assign(s, frame);
         return;
       case "step": {
-        const old = await this.eval(s.target, frame);
+        const t = s.target;
+        const old = await this.eval(t, frame);
         if (typeof old !== "number") this.fail(`${s.op} counts: this is ${kindOf(old)}`, s.span);
-        await this.store(s.target, (old as number) + (s.op === "++" ? 1 : -1), frame);
+        // a variable: added now, or at the end of the parallel foreach whose item this is, when it is from outside
+        const where = t.kind === "name" ? frame.where(t.name) : undefined;
+        if (where) {
+          this.add(where, (t as { name: string }).name, s.op === "++" ? "+" : "-", 1, s.span);
+          return;
+        }
+        await this.store(t, (old as number) + (s.op === "++" ? 1 : -1), frame);
         return;
       }
       case "expr":
@@ -744,6 +886,7 @@ export class RunbookRunner {
       case "foreach": {
         const list = await this.eval(s.list, frame);
         if (!Array.isArray(list)) this.fail(`foreach goes over a list, and this is ${kindOf(list)}`, s.list.span);
+        if (s.parallel) return this.parallel(s, list as Value[], frame);
         for (const [i, item] of (list as Value[]).entries()) {
           const shown = show(item);
           this.o.onEvent?.({ type: "loop", line: s.span.line, name: s.name, index: i + 1, total: (list as Value[]).length, item: shown.length > 60 ? shown.slice(0, 59) + "…" : shown });
@@ -789,6 +932,94 @@ export class RunbookRunner {
   }
 
   /**
+   * parallel foreach (x in list): every item runs at the same time (up to PARALLEL_MAX start at once; the slots of the
+   * servers they ask say how many go on), each with its own line, env and draws (Item). What an item adds to a variable
+   * from outside waits, and is added in the list's order when every item ended: the same as a foreach would leave. An
+   * item that fails stops the others, and the loop fails with it.
+   */
+  private async parallel(s: Extract<Stmt, { kind: "foreach" }>, list: Value[], frame: Frame): Promise<Completion> {
+    const line = s.span.line;
+    const parent = current.getStore();
+    const k = this.chance.visit(this.name, s.span, this.scope);
+    const stop = new AbortController();
+    const signal = this.signal ? AbortSignal.any([this.signal, stop.signal]) : stop.signal;
+    const made = list.map((_, j) => new Item(parent, `${this.scope}@${this.name}:${line}:${s.span.col}:${k}:${j + 1}`, signal, j + 1, list.length));
+    const started = performance.now();
+    const total = list.length;
+    let next = 0;
+    let done = 0;
+    let running = 0;
+    const requests = this.slots.watch();
+    let failed: { error: unknown } | undefined;
+    // at the start, the workers that begin right after it, each with an item (some will wait for a slot)
+    const event = (phase: "start" | "item" | "end", more: { ms?: number; error?: string } = {}) =>
+      this.o.onEvent?.({ type: "parallel", phase, line, name: s.name, total, done, running: phase === "start" ? Math.min(PARALLEL_MAX, total) : running, ...(phase === "end" && { most: requests.most }), ...more });
+    event("start");
+    const worker = async () => {
+      while (next < total && !failed) {
+        const j = next++;
+        running++;
+        try {
+          await current.run(made[j]!, () => this.item(s, list[j]!, frame));
+        } catch (e) {
+          // the first that failed stops the others; theirs are only the stop
+          if (!failed) {
+            failed = { error: e };
+            stop.abort(e);
+          }
+        }
+        running--;
+        done++;
+        event("item");
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL_MAX, total) }, worker));
+    requests.stop();
+    const ms = Math.round(performance.now() - started);
+    if (failed) {
+      event("end", { ms, error: failed.error instanceof Error ? failed.error.message : String(failed.error) });
+      throw failed.error;
+    }
+    // what each item added, in the list's order: as the items of a foreach would have, one after the other
+    for (const item of made) for (const a of item.added) a.runner.add(a.where, a.name, a.op, a.value, a.at);
+    this.sink(line).record({ type: "parallel", name: s.name, items: total, most: requests.most, ms });
+    event("end", { ms });
+    return undefined;
+  }
+
+  /** One item of a parallel foreach, in its own Item: the body, with the item in its variable. */
+  private async item(s: Extract<Stmt, { kind: "foreach" }>, item: Value, frame: Frame): Promise<void> {
+    const inner = new Frame(frame);
+    inner.define(s.name, { value: s.type ? this.fit(item, s.type, s.list.span) : item, ...(s.type && { type: s.type }) });
+    const c = await this.exec(s.body, inner);
+    // the check refuses them in the body; one that comes anyway has no place to go
+    if (c?.kind === "break" || c?.kind === "return") this.fail(`${c.kind} inside a parallel foreach: its items run at the same time`, s.span);
+  }
+
+  /**
+   * x += v, x++ on a variable: done now, or, when the variable is from outside the item of a parallel foreach running
+   * this, kept for when the loop ends (and added then, in the list's order).
+   */
+  private add(where: Frame, name: string, op: "+" | "-" | "*" | "/", value: Value, at: Span): void {
+    const item = current.getStore();
+    if (item && where.item !== item) {
+      item.added.push({ runner: this, where, name, op, value, at });
+      return;
+    }
+    const slot = where.find(name)!;
+    const v = arithmetic(op, slot.value, value, at);
+    slot.value = slot.type ? this.fit(v, slot.type, at) : v;
+    delete slot.spread;
+  }
+
+  /** A variable from outside the item of a parallel foreach that runs this: it only takes what adds to it. */
+  private outside(name: string, frame: Frame, at: Span): void {
+    const item = current.getStore();
+    const where = item && frame.where(name);
+    if (where && where.item !== item) this.fail(`${name} is from outside the parallel foreach, whose items run at the same time: each one may only add to it (${name} += …, ${name}++)`, at);
+  }
+
+  /**
    * design d = how(…) exclude (…) repeat k: the cases, from the factors' levels and the run's draws (the generator's
    * ties and the order of the runs), as records with a field per factor, case (its number, in the order generated) and
    * repeat. The trace keeps how many and each case's levels; the seed makes them again.
@@ -802,12 +1033,12 @@ export class RunbookRunner {
     const read = (name: string, span: Span): Value => (frame.find(name) ?? this.globals.find(name) ?? this.fail(`${name} is not declared`, span)).value;
     let cases: number[][];
     try {
-      cases = designCases(s, factors, size, read, this.chance.draw(this.name, at));
+      cases = designCases(s, factors, size, read, this.chance.draw(this.name, at, this.scope));
     } catch (e) {
       if (e instanceof RunbookError) throw e;
       return this.fail((e as Error).message, at);
     }
-    const order = runs(cases.length, repeat as number, this.chance.draw(this.name, at));
+    const order = runs(cases.length, repeat as number, this.chance.draw(this.name, at, this.scope));
     const records: Value[] = order.map((r) => {
       const c = cases[r.case - 1]!;
       const record: { [field: string]: Value } = {};
@@ -865,6 +1096,7 @@ export class RunbookRunner {
    */
   private async superpose(s: Extract<Stmt, { kind: "superpose" }>, frame: Frame): Promise<void> {
     if (this.world) this.fail("a superpose inside a world: the worlds do not split again", s.span);
+    if (current.getStore()) this.fail("a superpose inside a parallel foreach: its worlds work one superpose at a time, each in a copy of the folder; superpose before or after the loop", s.span);
     const line = s.span.line;
     const decision = await this.cite(s.subject.parts, frame);
     const slots = frame.all();
@@ -912,7 +1144,7 @@ export class RunbookRunner {
           // break ends the world
           for (const x of c.body) if (await this.exec(x, inner)) break;
         } catch (err) {
-          if (this.o.signal?.aborted || !(err instanceof Error)) throw err;
+          if (this.signal?.aborted || !(err instanceof Error)) throw err;
           w.ok = false;
           w.error = err instanceof RunbookError && err.at ? `line ${err.at.line}: ${err.message}` : err.message;
         } finally {
@@ -1002,12 +1234,17 @@ export class RunbookRunner {
       if (t.kind === "name" && spread) frame.find(t.name)!.spread = spread;
       return;
     }
+    const where = t.kind === "name" ? frame.where(t.name) : undefined;
+    if (where) return this.add(where, (t as { name: string }).name, s.op[0] as "+", value, s.span);
     const old = await this.eval(t, frame);
     await this.store(t, arithmetic(s.op[0] as "+", old, value, s.span), frame);
   }
 
   /** Puts a value where an assignment says: a variable (fitted to its type), a list's item or a struct's field. */
   private async store(t: Expr, value: Value, frame: Frame): Promise<void> {
+    const base = (e: Expr): Expr => (e.kind === "member" || e.kind === "index" ? base(e.object) : e);
+    const b = base(t);
+    if (b.kind === "name") this.outside(b.name, frame, t.span);
     if (t.kind === "name") {
       const slot = frame.find(t.name);
       if (!slot) return this.fail(`${t.name} is not declared`, t.span);
@@ -1110,6 +1347,8 @@ export class RunbookRunner {
   }
 
   private setEnv(field: string, v: Value, at: Span): void {
+    if (current.getStore() && ["mode", "seed", "root"].includes(field))
+      this.fail(`each item of a parallel foreach runs with the run's folder, permission and seed: env.${field} goes before the loop`, at);
     switch (field) {
       case "model":
       case "decide":
@@ -1298,19 +1537,19 @@ export class RunbookRunner {
   private async another(c: RunbookRunner, args: Value[], at: Span, name = c.name): Promise<Value> {
     const line = at.line;
     this.line = line;
-    const before = this.totals.inferences;
+    const tally: Tally = { n: 0, parent: tallies.getStore() };
     const started = performance.now();
     this.o.onEvent?.({ type: "call", phase: "start", line, name });
     try {
-      const value = await c.invoke("main", args, this.env, this.ws, at);
+      const value = await tallies.run(tally, () => c.invoke("main", args, this.env, this.ws, at));
       this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started) });
       return value;
     } catch (e) {
-      if (!this.o.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started), error: (e as Error).message });
+      if (!this.signal?.aborted) this.o.onEvent?.({ type: "call", phase: "end", line, name, ms: Math.round(performance.now() - started), error: (e as Error).message });
       throw e;
     } finally {
       // the inferences it made, added up: as an answer counted by runs, one call with none read "0 inferences 1"
-      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), inferences: this.totals.inferences - before });
+      this.measure(line, "runbook", `${name}()`, { ms: Math.round(performance.now() - started), inferences: tally.n });
     }
   }
 
@@ -1377,13 +1616,13 @@ export class RunbookRunner {
     // choice with no right answer: the lab saw a model choose by position); a joint measurement's combinations too
     let items: Value[] = [];
     if (o.joint) {
-      const order = shuffled(o.joint.items.map((_, i) => i), this.chance.draw(this.name, e.span));
+      const order = shuffled(o.joint.items.map((_, i) => i), this.chance.draw(this.name, e.span, this.scope));
       items = order.map((i) => o.joint!.items[i]!);
       token = { kind: "choice", options: order.map((i) => o.joint!.labels[i]!), joint: o.joint.names };
     } else if (e.from) {
       const list = await this.eval(e.from, frame);
       if (!Array.isArray(list) || !list.length) return this.fail(`from takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list)}`, e.from.span);
-      items = shuffled(list as Value[], this.chance.draw(this.name, e.span));
+      items = shuffled(list as Value[], this.chance.draw(this.name, e.span, this.scope));
       token = { kind: "choice", options: items.map(show) };
     } else if (o.judge) token = { kind: "option", labels: o.judge.labels };
     // an ex: line puts its value where the question cites one, in quotes, as the lab measured
@@ -1447,7 +1686,7 @@ export class RunbookRunner {
     if (replayed) return replayed;
     const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads, a.vote?.voters);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(a.model);
-    this.totals.inferences++;
+    this.inferred(1);
     if (d.fallbackOf) this.totals.fallbacks++;
     this.totals.inputTokens += d.inputTokens;
     this.totals.outputTokens += d.outputTokens;
@@ -1462,11 +1701,11 @@ export class RunbookRunner {
   private replayedAnswer(a: Asking, request: AskRequest): Decision | undefined {
     const stack = a.model.startsWith(STACK);
     const asked = stack ? stackPrompt(request) : askMessages(request).at(-1)!.content;
-    const step = this.replay!.take("decide", this.name, a.line, `${a.model}\n${asked}`);
+    const step = this.replay!.take("decide", this.name, a.line, `${a.model}\n${asked}`, this.scope);
     if (step?.event.type !== "decide") return undefined;
     const e = step.event;
     const r = e.replay!;
-    if (a.temperature > 0 && !stack) this.chance.seeds(this.name, a.e.span);
+    if (a.temperature > 0 && !stack) this.chance.seeds(this.name, a.e.span, this.scope);
     this.chance.seeded += e.seeds?.length ?? 0;
     if (r.reasoned) this.reasoners.add(a.model);
     return {
@@ -1599,7 +1838,7 @@ export class RunbookRunner {
       const top = [...counts.values()].filter((c) => c.n === most);
       tie = top.length > 1;
       // a tie is drawn from the seed, in a place of its own: the from list's order does not move with it
-      value = (tie ? top[below(top.length, this.chance.tie(this.name, e.span))]! : top[0]!).v;
+      value = (tie ? top[below(top.length, this.chance.tie(this.name, e.span, this.scope))]! : top[0]!).v;
     }
     const share = value === undefined ? 0 : answered.filter((v) => keyOf(v) === keyOf(value!)).length / k;
     const kept = value === undefined ? undefined : said[answers.findIndex((v) => v !== undefined && keyOf(v) === keyOf(value!))] ?? show(value);
@@ -1667,12 +1906,27 @@ export class RunbookRunner {
    * answer, and kli run --seed asks the same again. At 0 the answer does not depend on a seed, and none is sent.
    */
   private async decideSeeded(request: AskRequest, model: string, at: Span, temperature: number, logprobs: boolean, voting?: string[]): Promise<Decision> {
-    const seeds = temperature > 0 ? this.chance.seeds(this.name, at) : undefined;
+    const seeds = temperature > 0 ? this.chance.seeds(this.name, at, this.scope) : undefined;
     // in a vote, a model that is voting does not answer for another: it would vote twice
     const fallback = (this.env.fallback ?? cascade(this.o.config)).filter((m) => !voting?.includes(m));
-    const d = await decide(this.o.router, this.sink(at.line), request, { model, fallback, temperature, ...(seeds && { seeds }), ...(logprobs && { logprobs }), signal: this.o.signal });
+    const d = await this.inSlot(model, () => decide(this.o.router, this.sink(at.line), request, { model, fallback, temperature, ...(seeds && { seeds }), ...(logprobs && { logprobs }), signal: this.signal }));
     this.chance.seeded += d.seeds?.length ?? 0;
     return d;
+  }
+
+  /** Inferences made: the run's, and those of the calls to other runbooks this one is in. */
+  private inferred(n: number): void {
+    this.totals.inferences += n;
+    for (let t = tallies.getStore(); t; t = t.parent) t.n += n;
+  }
+
+  /**
+   * A request to a model in a slot of its server: in a parallel foreach, it waits for one when the server answers as
+   * many as it can at once (its "slots" in the config; 1 for a server without them and for a CLI, 4 for an API).
+   */
+  private inSlot<T>(model: string, work: () => Promise<T>): Promise<T> {
+    const s = slotsOf(this.o.config, model);
+    return s ? this.slots.in(s.server, s.slots, work, this.signal) : work();
   }
 
   /**
@@ -1687,7 +1941,7 @@ export class RunbookRunner {
     const d: Decision = { asked: prompt, raw: "", model: `stack ${name}`, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
     const read = r.think === "cot" ? readReasoned : readAnswer;
     const send = async (text: string) => {
-      const res = await runner.send(text, { signal: this.o.signal });
+      const res = await runner.send(text, { signal: this.signal });
       d.ms += res.ms;
       d.inputTokens += res.inputTokens ?? 0;
       d.outputTokens += res.outputTokens ?? 0;
@@ -1705,7 +1959,7 @@ export class RunbookRunner {
       }
       if (value !== undefined) d.value = value;
     } catch (e) {
-      if (this.o.signal?.aborted) throw e;
+      if (this.signal?.aborted) throw e;
       d.error = (e as Error).message;
     } finally {
       await runner.close();
@@ -1727,7 +1981,7 @@ export class RunbookRunner {
     const message = [...vars.map(([k, v]) => `<var name="${k}">${cutMiddle(v, VALUE_MAX)}</var>`), text].join("\n");
     // the run a replay follows gave the same model the same task here: its last message comes back, and what it
     // changed is in the folder already (the replay does not do it again)
-    const step = this.replay?.take("task", this.name, line, `${model}\n${message}`);
+    const step = this.replay?.take("task", this.name, line, `${model}\n${message}`, this.scope);
     if (step?.event.type === "task" && step.event.replay) {
       const t = step.event;
       const back = t.replay!;
@@ -1745,8 +1999,8 @@ export class RunbookRunner {
     this.o.onEvent?.({ type: "task", phase: "start", line, text, model });
     let r;
     try {
-      r = await session.send(message, {
-        signal: this.o.signal,
+      r = await this.inSlot(model, () => session.send(message, {
+        signal: this.signal,
         fallback: this.env.fallback ?? cascade(this.o.config),
         onTool: (t) => {
           if (t.phase !== "end") return;
@@ -1754,9 +2008,9 @@ export class RunbookRunner {
           if (ok && WRITES.has(t.call.name)) changed.add(/^\w+\((.*)\)$/.exec(t.label)?.[1] ?? t.label);
           this.o.onEvent?.({ type: "tool", line, label: t.label, ok, summary: t.result!.summary, inTask: true });
         },
-      });
+      }));
     } catch (err) {
-      if (this.o.signal?.aborted) throw err;
+      if (this.signal?.aborted) throw err;
       const ms = Math.round(performance.now() - started);
       const why = (err as Error).message;
       this.sink(line).record({ type: "task", model, ms, steps: 0, error: why, content: message });
@@ -1766,7 +2020,7 @@ export class RunbookRunner {
     }
     const ms = Math.round(performance.now() - started);
     this.measure(line, "task", text, { ms, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, answer: changed.size ? "changed files" : "no change" });
-    this.totals.inferences += r.steps;
+    this.inferred(r.steps);
     this.totals.inputTokens += r.inputTokens ?? 0;
     this.totals.outputTokens += r.outputTokens ?? 0;
     this.totals.costUsd += r.costUsd ?? 0;
@@ -1801,7 +2055,7 @@ export class RunbookRunner {
    * it with the same (`key`): what it gave back, without doing it again; undefined to do it now.
    */
   private replayedEffect(name: string, label: string, key: string, at: Span): ReplayEffect | undefined {
-    const step = this.replay?.take("tool", this.name, at.line, `${name}\n${key}`);
+    const step = this.replay?.take("tool", this.name, at.line, `${name}\n${key}`, this.scope);
     if (step?.event.type !== "tool" || !step.event.replay) return undefined;
     const t = step.event;
     this.sink(at.line).record({ type: "tool", name, detail: label, ok: true, ms: 0, summary: t.summary, replay: t.replay!, replayed: true });
@@ -1811,7 +2065,7 @@ export class RunbookRunner {
 
   /** The pulse the run a replay follows took here, of the same source and time: given back, without fetching it again. */
   private replayedPulse(source: string, asked: string | undefined, at: Span): Extract<StoredEvent, { type: "pulse" }> | undefined {
-    const step = this.replay?.take("pulse", this.name, at.line, `${source}\n${asked ?? ""}`);
+    const step = this.replay?.take("pulse", this.name, at.line, `${source}\n${asked ?? ""}`, this.scope);
     if (step?.event.type !== "pulse") return undefined;
     const { ts: _ts, session: _session, stack: _stack, node: _node, runbook: _runbook, line: _line, rescue: _rescue, ...pulse } = step.event;
     this.sink(at.line).record({ ...(pulse as TraceEvent), ms: 0, replayed: true } as TraceEvent);
@@ -1868,7 +2122,7 @@ export class RunbookRunner {
         const where = args[1] === undefined ? "." : text(1, "place");
         const max = args[2] === undefined ? 100 : args[2];
         if (typeof max !== "number" || max < 1) return this.fail("grep()'s third argument is how many lines, at most", at);
-        const r = await this.ws.search(pattern, where, max, this.o.signal);
+        const r = await this.ws.search(pattern, where, max, this.signal);
         this.tool("Grep", `Grep(${pattern})`, r.result, ms(), at);
         return r.lines!;
       }
@@ -1908,8 +2162,8 @@ export class RunbookRunner {
         const wait = args[0];
         if (typeof wait !== "number" || wait < 0) return this.fail("sleep() takes a duration: sleep(10s), sleep(5min)", at);
         // the run a replay follows waited here and went on: the wait happened already
-        if (this.replay?.following) return null;
-        const signal = this.o.signal;
+        if (this.replay?.following(this.scope)) return null;
+        const signal = this.signal;
         await new Promise<void>((done, stop) => {
           const abort = () => {
             clearTimeout(timer);
@@ -1937,16 +2191,16 @@ export class RunbookRunner {
         return this.runFile(text(0, "path"), args.slice(1), at);
       // the draws: each from the run's master seed, by its place in the runbook and how many times the place drew
       case "random":
-        return this.chance.draw(this.name, at)();
+        return this.chance.draw(this.name, at, this.scope)();
       case "pick": {
         const list = args[0];
         if (!Array.isArray(list) || !list.length) return this.fail(`pick() takes a list with something in it, and this is ${Array.isArray(list) ? "an empty list" : kindOf(list ?? null)}`, e.args[0]?.span ?? at);
-        return list[below(list.length, this.chance.draw(this.name, at))]!;
+        return list[below(list.length, this.chance.draw(this.name, at, this.scope))]!;
       }
       case "shuffle": {
         const list = args[0];
         if (!Array.isArray(list)) return this.fail(`shuffle() takes a list, and this is ${kindOf(list ?? null)}`, e.args[0]?.span ?? at);
-        return shuffled(list, this.chance.draw(this.name, at));
+        return shuffled(list, this.chance.draw(this.name, at, this.scope));
       }
       case "chi2":
         return this.chi2(args, e);
@@ -1975,9 +2229,9 @@ export class RunbookRunner {
           const label = `Pulse(${source})`;
           let p: PhysicalPulse;
           try {
-            p = await physicalPulse(source, url, { signal: this.o.signal });
+            p = await physicalPulse(source, url, { signal: this.signal });
           } catch (err) {
-            if (this.o.signal?.aborted) throw err;
+            if (this.signal?.aborted) throw err;
             return this.fail(`pulse(): ${(err as Error).message}`, at);
           }
           this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
@@ -1996,9 +2250,9 @@ export class RunbookRunner {
         const label = "Pulse(nist)";
         let p: Pulse;
         try {
-          p = await nistPulse(from, { signal: this.o.signal, onWait: (f) => this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `waits for the pulse of ${shownTime(f)}: NIST gives it about a minute later` }) });
+          p = await nistPulse(from, { signal: this.signal, onWait: (f) => this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `waits for the pulse of ${shownTime(f)}: NIST gives it about a minute later` }) });
         } catch (err) {
-          if (this.o.signal?.aborted) throw err;
+          if (this.signal?.aborted) throw err;
           return this.fail(`pulse(): ${(err as Error).message}`, at);
         }
         this.sink(at.line).record({ type: "pulse", ...p, ms: ms(), ...(asked !== undefined && { asked }) });
@@ -2173,7 +2427,7 @@ export class RunbookRunner {
     const label = `Check(${found.command.length > 80 ? found.command.slice(0, 79) + "…" : found.command})`;
     const back = this.replayedEffect("Check", label, found.command, at);
     if (back) return { code: back.code ?? null, out: back.out ?? "" };
-    const r = await runIn(found.root, found.command, this.o.signal, found.fence instanceof Fence ? found.fence : undefined);
+    const r = await runIn(found.root, found.command, this.signal, found.fence instanceof Fence ? found.fence : undefined);
     const n = r.output ? r.output.split("\n").length : 0;
     const summary = `${r.code === null ? "stopped" : `exit ${r.code}`} · ${n} line${n === 1 ? "" : "s"}`;
     this.tool("Check", label, { ok: true, output: "", summary }, r.ms, at, { key: found.command, code: r.code, out: r.output });
@@ -2201,15 +2455,15 @@ export class RunbookRunner {
     if (limit !== undefined && (typeof limit !== "number" || limit <= 0)) return this.fail("solve()'s third argument is the solver's time limit, as 30s or 5min", e.args[2]!.span);
     const fence = solverFence();
     if (this.ws.mode === "plan" && !(fence instanceof Fence)) return this.fail(`solve() would run ${name} without a fence here (${fence.none}), and plan mode only runs what cannot write`, at);
-    const seed = this.chance.seeds(this.name, at)();
+    const seed = this.chance.seeds(this.name, at, this.scope)();
     this.chance.seeded++;
     const input: SolveInput = { problem: args[1] ?? null, seed, ...(limit !== undefined && { limit: Math.round(limit) }) };
     const sent = JSON.stringify(input);
     // the run a replay follows sent the same to the same solver here: what it answered comes back
-    const step = this.replay?.take("solve", this.name, at.line, `${name}\n${sent}`);
+    const step = this.replay?.take("solve", this.name, at.line, `${name}\n${sent}`, this.scope);
     const back = step?.event.type === "solve" ? step.event : undefined;
-    const r: SolverRun = back ? { code: back.code, out: back.output, err: back.errors ?? "", ms: 0 } : await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.o.signal);
-    if (this.o.signal?.aborted) throw new Error("interrupted");
+    const r: SolverRun = back ? { code: back.code, out: back.output, err: back.errors ?? "", ms: 0 } : await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.signal);
+    if (this.signal?.aborted) throw new Error("interrupted");
     const read = r.code === 0 ? readSolution(r.out) : { problem: `${name} ${solverFailed(r)}` };
     const value = "value" in read ? read.value : undefined;
     const objective = typeof value?.objective === "number" ? value.objective : undefined;
@@ -2245,7 +2499,7 @@ export class RunbookRunner {
     const back = this.replayedEffect("Bash", label, command, at);
     if (back) return { code: back.code ?? null, out: back.out ?? "" };
     const started = performance.now();
-    const r = await this.ws.command(command, this.o.signal);
+    const r = await this.ws.command(command, this.signal);
     this.tool("Bash", label, r.result, Math.round(performance.now() - started), at, { key: command, code: r.code, out: r.out });
     return { code: r.code, out: r.out };
   }
