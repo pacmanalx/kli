@@ -46,6 +46,9 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   - **Yes**;
   - **Yes, allow all edits** (num comando, **don't ask again … for**);
   - **No, and tell Kli what to do differently** (Esc), que para o turno.
+- **Uma pergunta de cada vez** (`Workspace.allowed`, Kli 0.25.0): as que chegam juntas (as tarefas dos itens de um
+  `parallel foreach` de um runbook) esperam na ordem em que vieram, e cada uma confere de novo, depois da espera, se
+  um "always" de antes já a cobre. A fila é do `Workspace`, não da tela: vale para qualquer tela que ponha o `ask`.
 - **"Não perguntar de novo" num comando:** a regra é o comando com até duas palavras simples (`npm run build`). Ela
   cobre o que começa igual, nunca outro subcomando. Cada parte da linha (`&&`, `||`, `;`, `|`, `&`) precisa estar
   coberta.

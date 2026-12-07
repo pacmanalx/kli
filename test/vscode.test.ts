@@ -69,6 +69,7 @@ test("the grammar's expressions compile, and each one takes what it should and l
   expect(keywords.some((k: RegExp) => k.test("foreach (x in l)"))).toBe(true);
   expect(keywords.some((k: RegExp) => k.test("ifá = 1"))).toBe(false);
   expect(keywords.some((k: RegExp) => k.test("} collapse ?(\"qual?\");"))).toBe(true);
+  expect(keywords.some((k: RegExp) => k.test("parallel foreach (f in files)"))).toBe(true);
   // orders is a marker's word before its number; a variable of that name is a variable
   expect(keywords.some((k: RegExp) => k.test('?("x") from l orders 4'))).toBe(true);
   expect(keywords.some((k: RegExp) => k.test("orders = 2;"))).toBe(false);

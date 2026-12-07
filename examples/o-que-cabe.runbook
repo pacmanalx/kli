@@ -1,0 +1,25 @@
+// O que cabe na semana: o modelo lê as tarefas de um texto, o solver escolhe as que dão mais valor nas horas que
+// há, e o modelo explica. O solver é o examples/solvers/mochila.ts, que a configuração nomeia (com o caminho
+// inteiro, porque o solver roda numa pasta temporária):
+//
+//   "solvers": { "mochila": { "command": "bun /caminho/do/kli/examples/solvers/mochila.ts" } }
+//
+//   kli run o-que-cabe.runbook pedido=semana.txt horas=30
+
+struct Item { text nome; int(1..80) tamanho; int(1..10) valor; bool obrigatorio; };
+struct Problema { int capacidade; list<Item> itens; };
+struct Plano { text status; list<text> solution; int objective; list<text> conflict; };
+
+text main(text pedido = "semana.txt", int horas = 30) {
+    text texto = read(pedido);
+    Problema p;
+    p.capacidade = horas;
+    p.itens = ?("Quais tarefas o texto \"$texto\" pede? Para cada uma: o nome curto, as horas que ela leva "
+                "(tamanho), o valor dela de 1 a 10 e se ela é obrigatória.");
+    Plano h = solve("mochila", p, 30s);
+    if (h.status == "infeasible")
+        return ?("Explique em poucas linhas por que estas tarefas obrigatórias, sozinhas, já não cabem em $horas "
+                 "horas: $h.conflict");
+    return ?("Explique em poucas linhas por que fazer $h.solution, de valor $h.objective, é o melhor que cabe em "
+             "$horas horas, dado o pedido \"$texto\".");
+}

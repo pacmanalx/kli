@@ -147,7 +147,7 @@ export function flowOf(a: Analysis): { nodes: FlowNode[]; edges: FlowEdge[] } {
       case "for":
       case "foreach": {
         const span = s.kind === "foreach" ? s.list.span : s.kind === "while" ? s.cond.span : (s.cond?.span ?? s.span);
-        const label = s.kind === "foreach" ? `foreach (${s.name} in ${text(s.list.span, 28)})` : s.kind === "while" ? `while (${text(s.cond.span, 32)})` : `for (${text(s.cond?.span ?? s.span, 32)})`;
+        const label = s.kind === "foreach" ? `${s.parallel ? "parallel " : ""}foreach (${s.name} in ${text(s.list.span, s.parallel ? 19 : 28)})` : s.kind === "while" ? `while (${text(s.cond.span, 32)})` : `for (${text(s.cond?.span ?? s.span, 32)})`;
         const h = head("loop", label, span, s.span.line, col, row);
         link(incoming, h.id);
         around.push({ id: h.id, loop: true, breaks: [] });

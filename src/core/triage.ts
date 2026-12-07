@@ -1,4 +1,5 @@
 import type { Router } from "./router.ts";
+import { THINKING_ROOM } from "./runbook/ask.ts";
 import type { TraceSink } from "./trace.ts";
 import type { Message } from "./types.ts";
 
@@ -26,6 +27,8 @@ export interface TriageResult {
   why?: string;
   /** Why the triage did not decide (it failed, or its answer could not be read): the stack runs. */
   error?: string;
+  /** The model thought through the cut and said nothing: it was asked the same again, with room to think. */
+  thought?: boolean;
 }
 
 /** How much of the last exchange the triage reads: what was proposed is usually at the end of the answer. */
@@ -112,17 +115,37 @@ export function readTriage(text: string): { route: Route; why?: string } | undef
  * Asks `model` (no tools, temperature 0, no fallback: another model in its place would decide differently) whether
  * `message` asks for the stack's work. A failure or an answer that cannot be read sends the message to the stack;
  * only the person stopping it (Esc) throws.
+ *
+ * A model that thinks before it answers spends the cut on thinking and says nothing (the lfm3 of 06/12/2026, 1,737
+ * tokens of thought for a one-line message, empty in all 150 triages): it is asked the same again with room to think,
+ * as a runbook's decision is (`THINKING_ROOM`), and `thinkers`, kept by the session, remembers it, so that its next
+ * triages go with the room at once, in one request.
  */
-export async function triage(router: Router, model: string, purpose: string, message: string, before: Exchange | undefined, trace: TraceSink, signal?: AbortSignal): Promise<TriageResult> {
+export async function triage(router: Router, model: string, purpose: string, message: string, before: Exchange | undefined, trace: TraceSink, signal?: AbortSignal, thinkers?: Set<string>): Promise<TriageResult> {
   const started = performance.now();
   const ms = () => Math.round(performance.now() - started);
-  try {
-    const r = await router.chat(triageMessages(purpose, message, before), { model, fallback: [], temperature: 0, maxTokens: ANSWER_TOKENS, signal }, trace);
+  const messages = triageMessages(purpose, message, before);
+  let room = thinkers?.has(model) ? ANSWER_TOKENS + THINKING_ROOM : ANSWER_TOKENS;
+  const ask = async () => {
+    const r = await router.chat(messages, { model, fallback: [], temperature: 0, maxTokens: room, signal }, trace);
     // a provider that did not hear the stop in time: the person stopped it all the same
     signal?.throwIfAborted();
-    const read = readTriage(r.text);
-    if (!read) return { route: "stack", model, ms: ms(), error: `could not read its answer: ${r.text.trim().slice(0, 80) || "(empty)"}` };
-    return { route: read.route, model, ms: ms(), ...(read.why && { why: read.why }) };
+    return r;
+  };
+  try {
+    let r = await ask();
+    let read = readTriage(r.text);
+    let thought = false;
+    if (!read && room === ANSWER_TOKENS && !r.text.trim() && ((r.outputTokens ?? 0) >= ANSWER_TOKENS || (r.thinkingTokens ?? 0) > 0)) {
+      thought = true;
+      room += THINKING_ROOM;
+      r = await ask();
+      read = readTriage(r.text);
+    }
+    if (thought || (r.thinkingTokens ?? 0) > 0) thinkers?.add(model);
+    const more = { ...(thought && { thought }) };
+    if (!read) return { route: "stack", model, ms: ms(), error: `could not read its answer: ${r.text.trim().slice(0, 80) || "(empty)"}`, ...more };
+    return { route: read.route, model, ms: ms(), ...(read.why && { why: read.why }), ...more };
   } catch (e) {
     if (signal?.aborted) throw e;
     return { route: "stack", model, ms: ms(), error: (e as Error).message };

@@ -55,7 +55,7 @@ export type TraceEvent =
    * The triage read a message before a stack (with the stack's tag): `one` = one model answers it, `stack` = the stack
    * runs. `error` = the triage failed or its answer could not be read, so the stack runs; `content` is the message.
    */
-  | { type: "triage"; model: string; route: "one" | "stack"; ms: number; why?: string; error?: string; content?: string }
+  | { type: "triage"; model: string; route: "one" | "stack"; ms: number; why?: string; error?: string; thought?: boolean; content?: string }
   /** A stack took a prompt, and when it ended: `ok` = at least one of its outputs answered. */
   | { type: "stack"; name: string; phase: "start" | "end"; nodes?: string[]; ms?: number; ok?: boolean; interrupted?: boolean }
   /** One node of a stack ended; it goes with the node's tags, like the node's own requests, responses and tools. */
@@ -236,6 +236,8 @@ export type TraceEvent =
    * choice the options' place decided in some orders.
    */
   | { type: "orders"; orders: number; answers: (string | null)[]; positions: (number | null)[]; value?: string; share: number; tie?: boolean; default?: boolean }
+  /** A parallel foreach that ended: how many items, the most requests to models at once, how long. Each item's events carry its place (item). */
+  | { type: "parallel"; name: string; items: number; most: number; ms: number }
   /**
    * A vote (`?[a, b, c]("…")`), after its decide events: the model that answered each vote (a fallback's, in its
    * place), what each said (null: no answer), the answer more than half of them gave and its share. No value: no
@@ -307,6 +309,11 @@ export interface EventTags {
   node?: string;
   runbook?: string;
   line?: number;
+  /**
+   * The item of a parallel foreach it happened in: its place ("@<runbook>:<line>:<column>:<k>:<j>", the k-th run of
+   * the loop at that line and column, its j-th item; an item inside another after it). A replay follows each item's.
+   */
+  item?: string;
   /** The config's fallback took something that failed: its requests and answers measure the model, not how a prompt ended. */
   rescue?: RescueMode;
 }

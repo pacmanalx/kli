@@ -55,6 +55,7 @@ export function validateConfig(raw: unknown, source = "config"): Config {
       if (p.type === "server") {
         if (!Number.isInteger(p.port) || p.port < 1 || p.port > 65535) problems.push(`provider "${where}": missing "port"`);
         if (p.tunnel && !l.host && !l.ssh) problems.push(`provider "${where}": a tunnel needs the location's "ssh"`);
+        if (p.slots !== undefined && (!Number.isInteger(p.slots) || p.slots < 1)) problems.push(`provider "${where}": "slots" is how many requests it answers at once, a whole number from 1 (llama.cpp's --parallel)`);
       } else if (p.type === "cli") {
         if (!p.command) problems.push(`provider "${where}": missing "command"`);
         if (p.agentArgs !== undefined) {

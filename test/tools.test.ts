@@ -138,6 +138,32 @@ test("Bash runs in the folder; 'always' covers what starts like each part of the
   expect(existsSync(join(root, "h.txt"))).toBe(true);
 });
 
+test("questions asked at once go one at a time, in order, and an 'always' covers the ones still waiting", async () => {
+  const root = join(base, `w${n++}`);
+  mkdirSync(root);
+  const ws = new Workspace(root);
+  let open = 0;
+  let most = 0;
+  const asked: string[] = [];
+  ws.ask = async (r) => {
+    asked.push(r.title);
+    most = Math.max(most, ++open);
+    await Bun.sleep(20);
+    open--;
+    return r.tool === "Write" ? "always" : "yes";
+  };
+  const runs = await Promise.all([
+    ws.run(call("Write", { file_path: "a.txt", content: "a\n" })),
+    ws.run(call("Bash", { command: "touch c.txt" })),
+    ws.run(call("Write", { file_path: "b.txt", content: "b\n" })),
+    ws.run(call("Bash", { command: "touch c.txt" })),
+  ]);
+  expect(runs.map((r) => r.ok)).toEqual([true, true, true, true]);
+  // one question on screen at a time; the second Write came under the first's "always", and each touch was asked
+  expect(most).toBe(1);
+  expect(asked).toEqual(["Create a.txt", "Run touch c.txt", "Run touch c.txt"]);
+});
+
 test("a command that writes outside the folder asks every time", async () => {
   const { ws, asked } = workspace(["yes"]);
   ws.rules.push({ words: ["echo"], exact: false });

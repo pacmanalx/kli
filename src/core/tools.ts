@@ -149,6 +149,8 @@ export class Workspace {
   fence?: { wrap(argv: string[]): string[] };
   private readonly read = new Set<string>();
   private edits = false;
+  /** The question on screen, which the next one waits for. */
+  private asking: Promise<void> = Promise.resolve();
   /** The commands allowed for the session ("don't ask again"). */
   readonly rules: CommandRule[] = [];
   private reader: InstructionReader;
@@ -207,11 +209,23 @@ export class Workspace {
     if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
     if (!this.ask)
       return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively, or with --permission-mode acceptEdits for file edits)"}.`, summary: "needs permission" };
-    const answer = await this.ask(request);
-    if (answer === "no") return { ok: false, refused: true, output: "The person refused this action. Stop and wait for their instructions.", summary: "refused" };
-    if (answer === "always") {
-      if (s.kind === "edits") this.edits = true;
-      if (s.kind === "command") this.rules.push(...s.rules.filter((r) => !this.rules.some((had) => sameRule(had, r))));
+    // one question at a time, in the order they came (the tasks in the items of a runbook's parallel foreach ask at
+    // once); an "always" to the one before may already cover this one
+    const before = this.asking;
+    let done!: () => void;
+    this.asking = new Promise<void>((resolve) => (done = resolve));
+    try {
+      await before;
+      if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
+      if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
+      const answer = await this.ask(request);
+      if (answer === "no") return { ok: false, refused: true, output: "The person refused this action. Stop and wait for their instructions.", summary: "refused" };
+      if (answer === "always") {
+        if (s.kind === "edits") this.edits = true;
+        if (s.kind === "command") this.rules.push(...s.rules.filter((r) => !this.rules.some((had) => sameRule(had, r))));
+      }
+    } finally {
+      done();
     }
   }
 

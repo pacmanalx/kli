@@ -350,6 +350,15 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   abrir, ao trocar de stack e ao trocar o modelo (6,6 s → 1,7 s na primeira mensagem). Essa chamada fica **fora do
   rastro**: com ela lá, cada Kli que abre deixaria uma sessão vazia. A triagem que falha cai para a stack e diz por
   quê.
+- **Folga para quem pensa** (06/12/2026, Kli 0.25.0): o espelho do `decide` dos runbooks (skill `kli-runbooks`,
+  "Folga para pensar"). Uma resposta vazia que gastou o corte (`outputTokens >= ANSWER_TOKENS`) ou com
+  `thinkingTokens` é pedida de novo, igual, com `ANSWER_TOKENS + THINKING_ROOM` (o de `runbook/ask.ts`), e o
+  `TriageResult` ganha `thought`. O `StackRunner.thinkers` (um `Set` por sessão, passado ao `triage()`) guarda quem
+  pensou ou disse `thinkingTokens`: daí em diante, a triagem desse modelo já vai com a folga, num pedido só, e o
+  `warmTriage` também ensina. O evento `triage` leva `thought` só no pedido de novo; a tela diz `it thought first`.
+  Não tire o corte de 32 de quem não pensou (o lfm3 de 03/11 falava por 2 mil tokens).
+  Medido em 06/12: o lfm3 foi de nenhuma decidida (150 respostas vazias) a 70/78 nas escritas à mão e 58/72 nos
+  cenários, mediana 5,9 s; o qwen2.5:7b, que não pensa, ficou igual (72/78, 66/72, 0,2 s).
 
 ## 3. Na tela
 

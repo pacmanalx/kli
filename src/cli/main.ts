@@ -107,7 +107,7 @@ async function prompt(core: Core, args: Args): Promise<number> {
       process.stderr.write(yellow("interrupted", err) + "\n");
       return EXIT.interrupted;
     }
-    if (r) process.stderr.write(dim(`triage (${r.model}, ${(r.ms / 1000).toFixed(1)}s): ${r.error ? `did not decide, so the stack runs: ${r.error}` : r.route === "one" ? "not the stack's work, the model answers alone" : "the stack's work"}`, err) + "\n");
+    if (r) process.stderr.write(dim(`triage (${r.model}, ${(r.ms / 1000).toFixed(1)}s${r.thought ? ", it thought first" : ""}): ${r.error ? `did not decide, so the stack runs: ${r.error}` : r.route === "one" ? "not the stack's work, the model answers alone" : "the stack's work"}`, err) + "\n");
     if (r?.route !== "one") return promptStack(core, trace, args, runner, text, controller);
     await runner.close();
   }
@@ -423,6 +423,11 @@ async function showCheck(core: Core, where: string | undefined, json: boolean): 
         console.log(`${green("✓", color)} ${name} ${(r.ms! / 1000).toFixed(1)}s · ${JSON.stringify(r.reply)}`);
         // llama.cpp answers to any name: the config's is then only a label, and the screen and the trace repeat it
         if (r.serves) console.log(yellow(`  the server serves ${r.serves}, and answers to any name: "${r.target!.model}" here is only a label (rename it in the config, or choose it with /model)`, color));
+        // a parallel foreach sends a server only as many requests at once as the config says
+        if (r.slots) {
+          const [location, provider] = [r.target!.location, r.target!.provider];
+          console.log(yellow(`  the server answers ${r.slots.server} requests at once (total_slots), and the config says ${r.slots.config}: "slots": ${r.slots.server} in ${location}/${provider} lets a parallel foreach use them`, color));
+        }
       }
       else if (r.skipped) console.log(`${yellow("–", color)} ${name} skipped: ${r.error}`);
       else console.log(`${red("✕", color)} ${name} ${r.error}`);
@@ -432,12 +437,14 @@ async function showCheck(core: Core, where: string | undefined, json: boolean): 
 
 function describeEvent(e: StoredEvent): string {
   // a stack's node: its name before what it did
-  const time = new Date(e.ts).toTimeString().slice(0, 8) + (e.node ? `  [${e.node}]` : "") + (e.rescue ? "  [fallback]" : "");
+  // an item of a parallel foreach: which (3; 3.2 for the second of a loop inside the third)
+  const item = e.item ? `  [item ${e.item.split("@").filter(Boolean).map((p) => p.split(":").at(-1)).join(".")}]` : "";
+  const time = new Date(e.ts).toTimeString().slice(0, 8) + (e.node ? `  [${e.node}]` : "") + item + (e.rescue ? "  [fallback]" : "");
   const short = (t?: string) => (t === undefined ? "" : JSON.stringify(t.length > 100 ? t.slice(0, 100) + "…" : t));
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
   switch (e.type) {
     case "triage":
-      return `${time}  triage       ${e.model} · ${secs(e.ms)} · ${e.route === "one" ? "one model answers" : "the stack runs"}${e.error ? ` (${e.error})` : ""}${e.why ? ` · ${short(e.why)}` : ""}`;
+      return `${time}  triage       ${e.model} · ${secs(e.ms)}${e.thought ? " · thought first" : ""} · ${e.route === "one" ? "one model answers" : "the stack runs"}${e.error ? ` (${e.error})` : ""}${e.why ? ` · ${short(e.why)}` : ""}`;
     case "stack":
       return e.phase === "start"
         ? `${time}  stack        ${e.name} · ${e.nodes?.join(", ")}`
@@ -523,6 +530,8 @@ function describeEvent(e: StoredEvent): string {
       const agreed = e.value === undefined ? `no majority${e.default ? " · the ?? decides" : ""}` : e.share === 1 ? `the ${e.models.length} votes agreed` : `${Math.round(e.share * e.models.length)} of ${e.models.length} votes`;
       return `${time}  vote         L${e.line ?? "?"} · ${e.value === undefined ? "—" : short(e.value)} · ${agreed} · ${votes}`;
     }
+    case "parallel":
+      return `${time}  parallel     L${e.line ?? "?"} foreach ${e.name} · ${e.items} item${e.items === 1 ? "" : "s"}${e.most ? ` · at most ${e.most} request${e.most === 1 ? "" : "s"} at once` : ""} · ${secs(e.ms)}`;
     case "world":
       return `${time}  world        L${e.line ?? "?"} ${short(e.case)} · ${secs(e.ms)} · ${e.ok ? [e.vars?.length ? `changed ${e.vars.join(", ")}` : "changed no variable", e.changed?.length ? `files ${e.changed.join(", ")}${e.patch ? ` (${e.patch})` : ""}` : ""].filter(Boolean).join(" · ") : `failed: ${e.error}`}`;
     case "collapse":

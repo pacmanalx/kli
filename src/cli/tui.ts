@@ -814,7 +814,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     ticker = setInterval(schedule, 100);
     try {
       const r = (await stackRunner.triage(text, lastExchange, controller.signal))!;
-      const took = `${r.model}, ${(r.ms / 1000).toFixed(1)}s`;
+      const took = `${r.model}, ${(r.ms / 1000).toFixed(1)}s${r.thought ? ", it thought first" : ""}`;
       entries.push({
         kind: "info",
         text: r.error

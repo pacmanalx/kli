@@ -82,6 +82,12 @@ text main(text pasta = "docs") {
   ]);
 });
 
+test("the flow of a parallel foreach says so in its loop", () => {
+  const a = analyze('int main() {\n    list<text> fs = ["a", "b"];\n    int n = 0;\n    parallel foreach (f in fs) {\n        if (?("$f?")) n++;\n    }\n    return n;\n}\n', join(dir, "p.runbook"), { defaults: { model: "laptop/o/big" } });
+  expect(a.problems).toEqual([]);
+  expect(flowOf(a).nodes.find((n) => n.kind === "loop")).toMatchObject({ line: 4, label: "parallel foreach (f in fs)" });
+});
+
 // ---------- the grammar of the editor ----------
 
 test("the editor's grammar: the parser in the repository is the one the grammar makes, and it reads the examples whole", () => {
@@ -105,6 +111,11 @@ test("the editor's grammar: the parser in the repository is the one the grammar 
   const words: string[] = [];
   parser.parse(worlds).iterate({ enter: (n) => void (["Keyword", "MarkerWord"].includes(n.name) && words.push(`${n.name}:${worlds.slice(n.from, n.to)}`)) });
   expect(words).toEqual(["Keyword:superpose", "Keyword:case", "Keyword:break", "Keyword:collapse", "MarkerWord:from", "MarkerWord:orders"]);
+  // the items of a parallel foreach at once
+  const parallel = 'parallel foreach (f in files) { n += 1; }';
+  const each: string[] = [];
+  parser.parse(parallel).iterate({ enter: (n) => void (n.name === "Keyword" && each.push(parallel.slice(n.from, n.to))) });
+  expect(each).toEqual(["parallel", "foreach", "in"]);
   // a vote's sign is one, with its models
   const vote = 'bool ok = ?[a, b, c]("ok?") ?? ?forte("ok?");';
   const signs: string[] = [];

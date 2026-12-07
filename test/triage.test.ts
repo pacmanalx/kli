@@ -33,6 +33,11 @@ function fakes() {
       const m = cfg.model;
       if (m === "triage-fail") throw new ProviderError(name, "cannot connect");
       if (m === "triage-slow") await new Promise((resolve) => setTimeout(resolve, 2000));
+      // thinks before it answers, as the lfm3 of 06/12/2026: within 32 tokens it only thought, and said nothing
+      if (m === "triage-thinks") {
+        const text = (request.maxTokens ?? Infinity) > 1000 ? "one" : "";
+        return { text, inputTokens: 10, outputTokens: text ? 900 : request.maxTokens };
+      }
       const text = m === "triage-one" ? "Asks to push what was applied.\none" : m === "triage-stack" ? "Stack" : m === "triage-mumble" ? "I am not sure." : `${m}: ok`;
       request.onDelta?.(text);
       return { text, inputTokens: 10, outputTokens: 2 };
@@ -87,6 +92,29 @@ test("the triage model answers with no tools, at temperature 0 and with no fallb
   const before = calls.length;
   expect(await triage(router, "mac/o/triage-fail", "code", "hi", undefined, trace)).toMatchObject({ route: "stack", error: "cannot connect" });
   expect(calls.slice(before).map((c) => c.model)).toEqual(["triage-fail"]);
+});
+
+test("a triage model that thinks through the cut is asked again with room to think, and the session remembers it", async () => {
+  const { router, calls } = fakes();
+  const trace = new Trace(dir, { user: "t", surface: "test" });
+  const runner = new StackRunner(router, trace, "code", coding, { triage: () => "mac/o/triage-thinks" });
+  // the warm-up already shows it thinks: the person's first message goes with the room at once
+  runner.warmTriage();
+  await Bun.sleep(50);
+  expect(calls.map((c) => c.request.maxTokens)).toEqual([32, 32 + 4096]);
+  expect(await runner.triage("ok para push")).toMatchObject({ route: "one" });
+  expect(calls.map((c) => c.request.maxTokens)).toEqual([32, 32 + 4096, 32 + 4096]);
+  // without a session's memory: each triage pays the cut first, and says it thought
+  const alone = await triage(router, "mac/o/triage-thinks", "code", "ok", undefined, trace);
+  expect(alone).toMatchObject({ route: "one", thought: true });
+  expect(calls.slice(3).map((c) => c.request.maxTokens)).toEqual([32, 32 + 4096]);
+  // a model that answers within the cut is not asked again: an answer that cannot be read goes to the stack, as before
+  const before = calls.length;
+  expect(await triage(router, "mac/o/triage-mumble", "code", "hi", undefined, trace, undefined, new Set())).toMatchObject({ route: "stack" });
+  expect(calls.length - before).toBe(1);
+  const thoughtIn = readTrace(dir, trace.id).filter((e) => e.type === "triage");
+  expect(thoughtIn).toEqual([expect.objectContaining({ route: "one", model: "mac/o/triage-thinks" })]);
+  expect((thoughtIn[0] as { thought?: boolean }).thought).toBeUndefined();
 });
 
 test("Esc stops the triage: it throws instead of sending the message anywhere", async () => {

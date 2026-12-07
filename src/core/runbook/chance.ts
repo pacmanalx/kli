@@ -81,11 +81,13 @@ export class Chance {
 
   /**
    * The next draw at a place of a runbook (its name, and the line and column where the draw is written): its
-   * numbers. The draw's message is "draw:<runbook>:<line>:<column>:<k>", k counting the place's draws from 1.
+   * numbers. The draw's message is "draw:<runbook>:<line>:<column>:<k>", k counting the place's draws from 1. In an
+   * item of a parallel foreach, the item's place goes after the column (`scope`, "@<runbook>:<line>:<column>:<k>:<j>"),
+   * and k counts the place's draws in that item: the items run at the same time, and each draws the same as alone.
    */
-  draw(runbook: string, at: { line: number; col: number }): () => number {
+  draw(runbook: string, at: { line: number; col: number }, scope = ""): () => number {
     this.draws++;
-    return this.next("draw", runbook, at);
+    return this.next("draw", runbook, at, scope);
   }
 
   /**
@@ -93,9 +95,9 @@ export class Chance {
    * with the first 31 bits of HMAC-SHA-256(seed, "seed:<runbook>:<line>:<column>:<k>:<i>"), k counting the place's
    * questions from 1.
    */
-  seeds(runbook: string, at: { line: number; col: number }): () => number {
+  seeds(runbook: string, at: { line: number; col: number }, scope = ""): () => number {
     this.asked++;
-    const next = this.next("seed", runbook, at);
+    const next = this.next("seed", runbook, at, scope);
     return () => below(REQUEST_SEEDS, next);
   }
 
@@ -103,9 +105,17 @@ export class Chance {
    * The draw that breaks a tie between the orders of a question (`orders n`): one of its own, "tie:<runbook>:<line>:
    * <column>:<k>", so the draws of the question's place (a from list's order) do not move with what the model answered.
    */
-  tie(runbook: string, at: { line: number; col: number }): () => number {
+  tie(runbook: string, at: { line: number; col: number }, scope = ""): () => number {
     this.draws++;
-    return this.next("tie", runbook, at);
+    return this.next("tie", runbook, at, scope);
+  }
+
+  /** The time a parallel foreach runs, from 1, in its place: what tells apart the items of two runs of one loop. */
+  visit(runbook: string, at: { line: number; col: number }, scope = ""): number {
+    const place = `parallel:${runbook}:${at.line}:${at.col}${scope}`;
+    const k = (this.places.get(place) ?? 0) + 1;
+    this.places.set(place, k);
+    return k;
   }
 
   /** How many times the run used its seed: env.seed may only change it before the first. */
@@ -113,8 +123,8 @@ export class Chance {
     return this.draws + this.asked;
   }
 
-  private next(kind: "draw" | "seed" | "tie", runbook: string, at: { line: number; col: number }): () => number {
-    const place = `${kind}:${runbook}:${at.line}:${at.col}`;
+  private next(kind: "draw" | "seed" | "tie", runbook: string, at: { line: number; col: number }, scope: string): () => number {
+    const place = `${kind}:${runbook}:${at.line}:${at.col}${scope}`;
     const k = (this.places.get(place) ?? 0) + 1;
     this.places.set(place, k);
     return numbers(this.seed, `${place}:${k}`);

@@ -152,7 +152,11 @@ export type Stmt =
   | { kind: "while"; cond: Expr; body: Stmt; span: Span }
   | { kind: "do"; body: Stmt; cond: Expr; span: Span }
   | { kind: "for"; init?: Stmt; cond?: Expr; step?: Stmt; body: Stmt; span: Span }
-  | { kind: "foreach"; name: string; type?: TypeRef; list: Expr; body: Stmt; span: Span }
+  /**
+   * `parallel foreach (x in list)`: the items run at the same time, as many as the slots of the servers they ask; a
+   * variable from outside only takes `+=`, `-=`, `*=`, `/=`, `++` and `--`, applied in the list's order at the end.
+   */
+  | { kind: "foreach"; name: string; type?: TypeRef; list: Expr; body: Stmt; parallel?: boolean; span: Span }
   | { kind: "switch"; subject: Expr; cases: Case[]; span: Span }
   /** `(tipo, urgente) = ?("…");`: one answer, chosen among the combinations, gives each variable its value. */
   | { kind: "joint"; targets: { name: string; span: Span }[]; value: Ask; span: Span }
@@ -376,7 +380,7 @@ function isMarker(source: string, at: number): boolean {
 
 /** The language's types and words: a name is never one of them (the editor colors and completes them too). */
 export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void", "factor", "design"]);
-export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not", "superpose", "collapse"]);
+export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not", "superpose", "collapse", "parallel"]);
 /** Parts of the language that come in later slices: said by name, not as a syntax error. */
 const LATER: Record<string, string> = {
   thread: "a thread between markers is still an open decision",
@@ -405,6 +409,7 @@ export function parseRunbook(source: string, file = "runbook"): Program {
     }
     if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
     if (p.at("superpose")) p.fail("superpose goes inside a function", t);
+    if (p.at("parallel")) p.fail("parallel foreach goes inside a function", t);
     if (!p.declares()) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
     const type = p.type();
     const name = p.name("a name");
@@ -684,6 +689,8 @@ class Parser {
       this.expect(")");
       return { kind: "for", ...(init && { init }), ...(cond && { cond }), ...(step && { step }), body: this.statement(), span: this.spanFrom(start) };
     }
+    const parallel = this.eat("parallel");
+    if (parallel && !this.at("foreach")) this.fail("parallel goes before a foreach: parallel foreach (x in list) { … }", t);
     if (this.eat("foreach")) {
       this.expect("(");
       const type = this.declares() ? this.type() : undefined;
@@ -691,7 +698,7 @@ class Parser {
       this.expect("in");
       const list = this.expr();
       this.expect(")");
-      return { kind: "foreach", name, ...(type && { type }), list, body: this.statement(), span: this.spanFrom(start) };
+      return { kind: "foreach", name, ...(type && { type }), list, body: this.statement(), ...(parallel && { parallel }), span: this.spanFrom(start) };
     }
     if (this.eat("switch")) return this.switchBody(start);
     if (this.eat("superpose")) return this.superpose(start);

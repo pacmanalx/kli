@@ -368,7 +368,7 @@ async function testLocation(host: BrowserHost, draft: Draft<LocationConfig>): Pr
     say("busy", `looking at ${d.name}…`);
     try {
       const found = await discover(l);
-      const list = Object.entries(found).map(([k, p]) => (p.type === "server" ? `${k} :${p.port}${p.tunnel ? " (tunnel)" : ""}` : k));
+      const list = Object.entries(found).map(([k, p]) => (p.type === "server" ? `${k} :${p.port}${p.tunnel ? " (tunnel)" : ""}${p.slots ? ` · ${p.slots} at once` : ""}` : k));
       return say("ok", list.length ? `found ${list.join(", ")}` : "reachable, but no server or CLI that Kli knows");
     } catch (e) {
       return say("error", (e as Error).message);

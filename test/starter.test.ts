@@ -31,6 +31,12 @@ test("an rfentropy on this machine becomes the config's physical source of entro
   expect(valid(found({ servers: [{ name: "ollama", port: 11434, models: ["qwen3:4b"] }] })).entropy).toBeUndefined();
 });
 
+test("a llama.cpp that says in /props how many requests it answers at once gets them as its slots", () => {
+  const c = valid(found({ servers: [{ name: "llama.cpp", port: 8080, models: ["qwen2.5-7b"], slots: 4 }, { name: "ollama", port: 11434, models: ["qwen3:4b"] }] }));
+  expect(c.locations.local).toMatchObject({ providers: { "llama.cpp": { type: "server", port: 8080, model: "qwen2.5-7b", slots: 4 }, ollama: { type: "server", port: 11434, model: "qwen3:4b" } } });
+  expect((c.locations.local as { providers: Record<string, { slots?: number }> }).providers.ollama!.slots).toBeUndefined();
+});
+
 test("two CLIs make the agents stack: each writes in its own copy and the strongest judges", () => {
   const c = valid(found({ clis: ["claude", "agy"] }));
   expect(c.stacks!.agents!.nodes).toEqual({
