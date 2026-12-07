@@ -298,7 +298,7 @@ um `foreach` deixaria; as tarefas também rodam nos itens, e o replay segue os p
 difere: uma pergunta com outro valor, outro modelo, um arquivo lido que mudou. Dali em diante roda de verdade, e a tela
 marca a linha. No trecho devolvido, o que muda a pasta (gravações, comandos, `check()`, solvers, tarefas) não roda de
 novo; só as leituras rodam. Uma rodada que parou no Esc ou num erro continua de onde parou, sem pagar de novo pelo que
-ficou feito.
+ficou feito. No VS Code, é o botão Replay da extensão.
 
 **Antes de gastar.** O `kli run --dry` lê o runbook e lista onde ele pergunta a um modelo, a qual e quantas vezes,
 sem perguntar a nenhum. Um erro de digitação de um caractere no código nunca cria nem apaga uma pergunta: o Kli
@@ -311,7 +311,9 @@ tirado do programa e cada pergunta experimentada sozinha em modelos lado a lado,
 
 No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o texto e, pelo `kli lsp`, mostra os
 problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última rodada acima de cada
-linha; o Run, o Dry e o F5 rodam o `kli run` como uma tarefa do VS Code. Qualquer editor que fale o protocolo de
+linha; o Run, o Dry, o Replay e o F5 rodam o `kli run` como uma tarefa do VS Code, e o Open runbook builder mostra a
+mesma página num painel, no tema do VS Code, que volta quando o VS Code abre de novo. Qualquer editor que fale o
+protocolo de
 linguagem pode usar o `kli lsp`. Na sessão, o `/runbook` lista os runbooks de `runbooks/` daqui e de
 `~/.kli/runbooks/` e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
 `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. O resto vem

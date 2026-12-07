@@ -26,7 +26,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Os desenhos de experimento: gerar os casos (`product`, IPOG-C do `pairwise` e do `cover`, `latin`, `stratified`), as restrições do `exclude`, a ordem das rodadas | `src/core/runbook/design.ts` (puro, em índices: `Validity`, `cover`, `stratified`, `latin`, `runs`, `uncovered` para os testes); o `factor` e o `design` no `check.ts` (`factor`, `design`, `pure`, `DesignInfo`, `Checked.designs`, `Checked.looped`) e no `run.ts` (`design`, `designCases`, `pureValue`, `designPreview`, `dryArguments`) |
 | A análise dos resultados de um desenho: as taxas e as médias com o intervalo, os testes de cada fator, os pares que se afastam, o relatório | `src/core/runbook/analysis.ts` (puro: `analyse`, `report`, `wilson`, `independence`, `variance`, `tQuantile`, `betaI`; o `lnGamma` e o `gammaQ` vêm do `uncertainty.ts`); o lugar no `check.ts` (`analyze`, `Checked.analyses`) e a chamada no `run.ts` (`analyze`, `designed`, `levelText`) |
 | O solver: rodar o comando da configuração na cerca, a entrada e a saída em JSON, o contrato | `src/core/runbook/solve.ts` (`runSolver`, `readSolution`, `solverFence`, `STATUSES`, `SOMETIMES`); o nome no `check.ts` (`solve`, `CheckOptions.solver`, `Checked.solvers`, `Checked.solves`) e a chamada no `run.ts` (`solve`, `solverOf`); o `"solvers"` no `config.ts` (`solverProblems`); o solver falso dos testes em `test/fixtures/fake-solver.ts` |
-| O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
+| O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; o botão Replay da extensão (`kliCommand` e `SESSION_ID` no `editors/vscode/src/command.ts`); a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
 | O voto `?[a, b, c]("…")`: ler, conferir, perguntar a cada modelo, contar a maioria | o léxico e o `Ask.voters` no `parser.ts` (`voteEnd`, `markerSign`); `vote` no `check.ts` (`Point.voters`); `vote` no `run.ts` (e o `voting` do `decideSeeded`); a tela no `runbook-view.ts` e no `main.ts` (o evento `vote`); `pointModels` no `lang.ts`; testes em `test/runbook-vote.test.ts` |
 | O `parallel foreach`: ler, conferir, rodar os itens, as vagas, o que os itens somam | `parallel` no `parser.ts` (`foreach.parallel`); `parallel`, `changes`, `outside` e `unparallel` no `check.ts`; no `run.ts`, `parallel`, `item`, `add`, o `Item` e o `current` (o `AsyncLocalStorage` de cada item: `Local`, `localIn`), o `Tally` das chamadas e o `inSlot`; as vagas em `src/core/slots.ts` (`Slots`, `slotsOf`, `API_SLOTS`); o lugar do item no `chance.ts` (`scope`, `visit`) e no `replay.ts` (`Step.item`, `following`, `endedFor`); o `/props` no `discover.ts` (`serverSlots`, `discoveryScript`) e no `Core.check` (`slotsOff`); a fila das permissões no `Workspace.allowed`; testes em `test/runbook-parallel.test.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
@@ -36,7 +36,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Os runbooks que se rodam pelo nome (`runbooks/`, `~/.kli/runbooks/`) | `listRunbooks` (`run.ts`) |
 | O que um editor pergunta: problemas, hover, completar, definição, lentes, cores | `src/core/runbook/lang.ts` (seção 7) |
 | `kli lsp`, o servidor de linguagem | `src/cli/lsp.ts` (`LspServer`, `serveLsp`, `langContext`) |
-| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`) e `scripts/vsix.ts` |
+| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`; sem `vscode`, a linha do `kli run` de cada botão em `src/command.ts` e o painel do runbookbuilder em `src/builder.ts`) e `scripts/vsix.ts` |
 | O runbookbuilder (`kli runbookbuilder`, `/runbookbuilder`) | `src/cli/runbookbuilder/` (`server.ts`, `flow.ts`, `page/`: `main.tsx`, `editor.ts`, `language.ts`, `runbook.grammar` e o `runbook-parser.ts` gerado) (seção 8) |
 | Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `vscode.test.ts` (o manifesto e a gramática), `runbookbuilder.test.ts` (o fluxo, a gramática Lezer, a API e a página no binário compilado); o `examples/*.runbook` passa no `test/examples.test.ts` |
 
@@ -545,7 +545,8 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), a parte 2, o voto (Kli
 0.24.0), e a parte 3, o `parallel foreach` com as vagas de cada servidor (Kli 0.25.0). Com ela, a sétima fatia está
 completa. Na interface, o editor (Kli 0.9.0, seção 7) e o
-runbookbuilder (Kli 0.10.0, seção 8) estão feitos; depois vêm a página no VS Code, o `kli dap` e o chat com o editor.
+runbookbuilder (Kli 0.10.0, seção 8) estão feitos, e a página dele no VS Code (Kli 0.26.0, seção 8); depois vêm o
+`kli dap` e o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.
@@ -585,10 +586,17 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   Na gramática, fronteira de palavra é `(?<![\p{L}\p{N}_])…(?![\p{L}\p{N}_])`, não `\b`, que no JavaScript é só
   ASCII. O voto tem a regra `vote`, antes da `question`: o `?[`, os modelos (variáveis) e as vírgulas, e o texto
   pintado como o de uma pergunta. O hover de um voto diz os modelos e a regra da maioria (`pointModels`).
-- **Run e Dry são uma task** (`vscode.Task` com `ShellExecution`, tipo `kli` nos `taskDefinitions`), nunca texto
-  digitado num terminal (`sendText`): o texto se juntava ao que estava no prompt, e duas linhas viraram uma que foi a
-  um modelo como pedido (03/12/2026). **F5 e Ctrl+F5** são o Run num runbook aberto (`editorLangId == runbook &&
-  !inDebugMode`) até o `kli dap` (#13).
+- **Run, Dry e Replay são uma task** (`vscode.Task` com `ShellExecution`, tipo `kli` nos `taskDefinitions`), nunca
+  texto digitado num terminal (`sendText`): o texto se juntava ao que estava no prompt, e duas linhas viraram uma que
+  foi a um modelo como pedido (03/12/2026). A linha de cada um sai do `kliCommand` (`command.ts`, puro e testado no
+  `test/vscode.test.ts`), com cada valor entre aspas de shell. **F5 e Ctrl+F5** são o Run num runbook aberto
+  (`editorLangId == runbook && !inDebugMode`) até o `kli dap` (#13).
+- **Replay** (`kli.runbook.replay`, Kli 0.26.0): uma caixa pede a sessão (vazia, a última rodada do runbook) e só
+  aceita o que começa como um id (`SESSION_ID`, como o `SESSION` do `args.ts`); a linha é `kli run <arquivo> --replay
+  [sessão]` com o `--permission-mode` do Run, porque depois do primeiro passo diferente o runbook roda de verdade. Os
+  argumentos vêm do rastro: não se perguntam. Mudou o formato do id ou do `--replay`? Mude o `command.ts` junto.
+- **Open runbook builder** (`kli.runbook.builder`, Kli 0.26.0) abre a página do runbookbuilder num painel (seção 8,
+  "No VS Code"): o botão no título de um runbook, o menu do Explorer sobre um `.runbook` e a paleta.
 - **A extensão é fina** e não tem regra de linguagem. Dependências só dela, aprovadas em 29/11: `vscode-languageclient`
   (empacotado no `.vsix`, com as dele: MIT, ISC, BlueOak) e `@types/vscode`. Mudar isso é decisão do Alexandre (skill
   `kli-stack`). A versão é a do Kli, e o `scripts/vsix.ts` recusa se não for.
@@ -635,6 +643,47 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
 - **Rodar** (`/api/run`) é o `RunbookRunner` com o texto do editor, o `Workspace` da pasta e o modo da página; sem
   ninguém para perguntar (`alone`), como o `kli run`. Vai em NDJSON, com `tick` a cada 5 s; parar é abortar o fetch.
   O rastro é `surface: builder`, um por página.
+- **No VS Code** (Kli 0.26.0): a mesma página num painel, uma interface só em dois lugares. Regras:
+  - **`kli runbookbuilder --json`** é o modo de quem abre por programa: o endereço numa linha de JSON (`{"url",
+    "root"}`), sem navegador, e o servidor para quando a entrada fecha (e com SIGINT/SIGTERM), como o `kli lsp`. A
+    extensão o roda na pasta do workspace com a entrada em pipe e nunca a fecha: um VS Code que cai não deixa
+    servidor. O teste do binário compilado confere as duas coisas.
+  - **Um painel e um servidor por pasta** (`builders` no `extension.ts`); outro runbook da pasta vai pela mensagem
+    `kli-open`, que a página trata como o clique na lista (`choose`, que pergunta se há mudanças não salvas). Fechar o
+    painel mata o servidor; o servidor que cai fecha o painel com a mensagem. `retainContextWhenHidden`, para a aba
+    escondida não perder o que não foi salvo.
+  - **O painel volta com o VS Code:** `registerWebviewPanelSerializer(PANEL, …)` e, no manifesto, `activationEvents:
+    ["onWebviewPanel:kli.runbookBuilder"]` (sem ele, a extensão não acorda para restaurar o painel). O estado é
+    `{folder, file}` (`BuilderState`): o script do painel o grava com `setState`, e a página diz o runbook que abriu
+    pela mensagem `kli-file` (no `open`), que o script só aceita do próprio quadro. O `restoreBuilder` sobe um servidor
+    novo; uma pasta que sumiu, ou que já tem painel, fecha o painel restaurado, e um runbook que sumiu fica de fora. O
+    que não foi salvo na página não volta: ela não guarda rascunho.
+  - **A webview só tem o `iframe`** (`builderPage` no `editors/vscode/src/builder.ts`, puro e testado no
+    `test/vscode.test.ts`): a política deixa entrar o quadro daquela origem e o script do painel (por `nonce`), e o
+    script só repassa à página, e só à origem dela, o que a extensão diz. A origem vem do `env.asExternalUri` sobre
+    `http://127.0.0.1:<porta>/` (o encaminhamento de uma pasta remota é um `localhost`, e a conferência do `Host`
+    continua); o caminho e a busca se montam à mão (`frameAddress`), porque o `Uri` do VS Code codifica de novo a
+    busca.
+  - **O tema:** `theme=dark|light` no endereço e a mensagem `kli-theme` quando o VS Code troca (`themeOf` do
+    `ColorThemeKind`). A página não repete as cores escuras: `applyTheme` troca o `media` das regras
+    `@media (prefers-color-scheme: dark)` que já existem (`all`, `not all` ou de volta ao do sistema). Só vale com a
+    página dentro de um quadro (`embedded`), e o tema pedido segue no endereço (`askedTheme`). Uma cor escura nova vai
+    nesse `@media`, e não noutro seletor.
+  - **As teclas:** o Chromium dá a tecla à página primeiro; o que o CodeMirror usa (Cmd/Ctrl+S, Z, A) fica nela, e o
+    resto vai aos atalhos do menu do VS Code. Copiar, recortar e colar funcionam no macOS porque o menu Editar do VS
+    Code usa os papéis nativos `copy`, `cut` e `paste`, que agem no quadro com o foco (conferido no código do VS Code
+    1.148). Não troque o `iframe` por outra montagem sem conferir isso de novo.
+  - **A largura de um painel:** abaixo de 1100 px a lista e o painel da direita estreitam, e abaixo de 900 px o painel
+    da direita desce para baixo do editor (`style.css`); vale também no navegador.
+  - **Conferir de verdade:** o VS Code pelo executável (seção 7), com `--remote-debugging-port`, o `.vsix` aberto em
+    `--extensionDevelopmentPath`, um `--extensionTestsPath` que abre o runbook, chama `kli.runbook.builder` e obedece
+    a comandos num arquivo (trocar o tema, abrir outro runbook), e o protocolo de depuração: o alvo `iframe` da página
+    (`http://127.0.0.1:…`) para ler a tela e digitar, e o alvo `page` do workbench para a foto. Os comandos de edição
+    (`Input.dispatchKeyEvent` com `commands: ["copy"]`) fazem o que os papéis do menu fazem, mas mexem na área de
+    transferência de quem desenvolve. Para a volta do painel: `workbench.action.reloadWindow`, e fechar e abrir o VS
+    Code com o mesmo `--user-data-dir`; confira que o servidor antigo saiu (`pgrep -f "runbookbuilder --json"`). Para
+    o Replay, a caixa de entrada é do workbench: digite pelo alvo `page` dele. O Remote - SSH não foi conferido
+    (0.26.0).
 - **Conferir de verdade** (skill `kli-entrega`): o binário compilado, `kli runbookbuilder` numa cópia de uma pasta
   com `KLI_CONFIG` de rascunho e um `open` falso no PATH, e o Chrome sem janela pelo protocolo de depuração (abrir,
   esperar `.cm-editor`, clicar num nó do fluxo, "Values of the last run", "Ask", criar e rodar um runbook, fotografar

@@ -90,6 +90,7 @@ kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta
 kli run x.runbook --replay [sessão] # segue o rastro de uma rodada: devolve o que ela recebeu até o primeiro passo diferente
 kli lsp                            # o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o sobe)
 kli runbookbuilder [arquivo]       # a página para escrever runbooks: o editor, o fluxo, cada pergunta experimentada
+                                   # (--json: o endereço em JSON, sem abrir o navegador, para um editor; o VS Code)
 kli golem                          # o mascote e as poses
 ```
 
@@ -1715,7 +1716,8 @@ kli run frutas.runbook --replay 20261206-1828 # a de uma sessão: o id ou o come
 kli run --replay 20261206-182805-92ee        # sem o arquivo: o que aquela rodada rodou, nesta pasta
 ```
 
-Na tela cheia, `/runbook frutas --replay [sessão]`. Uma rodada interrompida depois de três frutas, e o replay dela:
+Na tela cheia, `/runbook frutas --replay [sessão]`; no VS Code, o botão Replay da extensão. Uma rodada interrompida
+depois de três frutas, e o replay dela:
 
 ```
 ● runbook frutas · replaying 20261206-182805-92ee: 9 steps in its trace
@@ -1956,7 +1958,13 @@ mostra o que o `kli run` veria, enquanto se escreve.
   num terminal, e se juntava ao que estivesse no prompt. **F5** e **Ctrl+F5** fazem o Run do runbook aberto (sem
   pedir uma extensão de depuração, até o `kli dap`). O Run pergunta
   os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem a quem
-  perguntar. A outra configuração é `kli.path`, o binário do Kli.
+  perguntar. O **Replay** (Kli 0.26.0), também uma task, segue o rastro de uma rodada, como o `kli run x.runbook
+  --replay [sessão]` (ver Runbooks, a sétima fatia, parte 1): pergunta a sessão, que vazia é a última rodada do
+  runbook, e recusa na caixa o que não começa como um id (`20261206-1828…`). Os argumentos vêm do rastro, e o modo de
+  permissão é o do Run, porque depois do primeiro passo diferente o runbook roda de verdade. A outra configuração é
+  `kli.path`, o binário do Kli. O **Open runbook builder** (o primeiro botão do título, também no menu do Explorer
+  sobre um `.runbook` e na paleta de comandos) abre o runbookbuilder num painel (ver "O runbookbuilder", "No VS
+  Code").
   - **As dependências são da extensão, não do Kli:** o `vscode-languageclient`, empacotado dentro dela com as dele (todas
     MIT, ISC ou BlueOak), e o `@types/vscode`, só de tipos. As duas foram aprovadas em 29/11. O binário do Kli não ganha
     nenhuma.
@@ -2008,8 +2016,46 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
 - **Conferida no Chrome sem janela** com o binário compilado (1/12): o editor, as lentes reais, o clique no fluxo, os
   valores da última rodada e uma pergunta experimentada num modelo local de verdade, um runbook novo criado e rodado,
   no tema claro e no escuro.
-- **Fica para depois:** na interface, a página dentro do VS Code, o `kli dap`, o depurador, e o chat conversando com o
-  editor.
+- **No VS Code** (7/12/2026, Kli 0.26.0): a mesma página, num painel da extensão, para os runbooks da pasta do
+  workspace. Uma interface só, em dois lugares: o que muda na página muda nos dois.
+  - **Como abre:** o botão **Open runbook builder** no título de um runbook, o menu do Explorer sobre um `.runbook`
+    ou a paleta de comandos. O runbook é salvo antes e abre na página. Há um painel por pasta, com um `kli
+    runbookbuilder` só; abrir outro runbook da pasta o mostra no mesmo painel, como um clique na lista da página (que
+    pergunta antes, se a página tem mudanças não salvas).
+  - **Quem serve:** a extensão roda `kli runbookbuilder --json` na pasta. Com o `--json`, quem abriu é um programa: o
+    endereço sai numa linha de JSON (`{"url", "root"}`), o navegador não abre, e o servidor para quando a entrada
+    dele fecha, como o `kli lsp`. Assim, um VS Code que fecha ou cai não deixa servidor para trás. Fechar o painel
+    também o para.
+  - **A página num quadro:** o painel é uma webview com a página num `iframe`, que só deixa entrar aquele quadro e o
+    próprio script. O endereço vem do `env.asExternalUri`: aqui é o mesmo `127.0.0.1`; com a pasta noutra máquina
+    (Remote - SSH, WSL, um container), é a porta que o VS Code encaminha, num `localhost`, e a conferência do `Host`
+    continua valendo. O VS Code no navegador (vscode.dev, Codespaces) dá outro nome de máquina: a página abre, mas a
+    API dela recusa e diz que só responde em `127.0.0.1`.
+  - **O tema é o do VS Code:** o painel diz o tema no endereço e depois numa mensagem, quando ele muda, e a página
+    liga as regras escuras dela sempre ou nunca, no lugar onde estão (o `@media` delas), sem repetir as cores. No
+    navegador, elas seguem o sistema, como antes.
+  - **Os dois lados se veem:** o que a página grava, o VS Code mostra (se o arquivo não tem mudanças lá), e o que o VS
+    Code grava, a página carrega de novo em até 2,5 s, ou pergunta, se ela também tem mudanças.
+  - **Volta com o VS Code:** o painel guarda a pasta e o runbook que a página abriu por último. Quando o VS Code abre
+    de novo, ou a janela recarrega, o painel volta naquele runbook, com um `kli runbookbuilder` novo (o anterior parou
+    com o VS Code). Uma pasta que sumiu fecha o painel, e um runbook que sumiu abre a página sem ele. O que não foi
+    salvo na página não volta: ela não guarda rascunho, e o arquivo é a verdade, como no navegador.
+  - **As teclas:** o Chromium entrega a tecla primeiro à página. Cmd/Ctrl+S, Cmd/Ctrl+Z e o resto do CodeMirror ficam
+    com ela; o que a página não usa vai ao VS Code. No macOS, copiar, recortar e colar são papéis nativos do menu
+    Editar do VS Code, que agem no quadro com o foco: funcionam dentro da página.
+  - **Numa largura menor:** abaixo de 1100 px, a lista e o painel da direita estreitam; abaixo de 900 px (um painel
+    entre o Explorer e o chat), o painel da direita desce para baixo do editor, na largura inteira. Vale também no
+    navegador.
+  - **Conferida no VS Code 1.148** (7/12), com o `.vsix` aberto e um binário da branch: o painel abriu o runbook, o
+    fluxo e o tema escuro do VS Code; a troca para o claro, ao vivo; outro runbook aberto pelo VS Code e pelo menu do
+    Explorer, no mesmo painel e no mesmo servidor; um arquivo mudado por fora carregado de novo; o que a página
+    gravou com Cmd+S lido pelo VS Code, com o `.bak`; copiar, colar e desfazer; uma pergunta experimentada num modelo
+    local de verdade; o runbook inteiro rodado na aba Test, com as linhas acesas; e o servidor parando ao fechar o
+    painel, ao fechar o VS Code e com o host de extensões derrubado. Depois, o Replay: vazio, ele seguiu a última
+    rodada (8 passos devolvidos, nenhum pedido a um modelo); com o começo de um id, a rodada daquela sessão; um texto
+    que não é id ficou na caixa, com o aviso. E o painel voltou no mesmo runbook depois de recarregar a janela e de
+    fechar e abrir o VS Code, com um servidor novo e o antigo parado. O Remote - SSH não foi testado.
+- **Fica para depois:** na interface, o `kli dap`, o depurador, e o chat conversando com o editor.
 
 ## Peças
 
@@ -2150,7 +2196,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
    A sétima fatia está feita: o replay, o voto e o `parallel foreach` (Kli 0.23.0 a 0.25.0). Na interface, depois do
-   `kli lsp`, da extensão do VS Code e do runbookbuilder, vêm a página no VS Code, o `kli dap` e o chat com o editor.
+   `kli lsp`, da extensão do VS Code, do runbookbuilder e da página dele no VS Code (Kli 0.26.0), vêm o `kli dap` e o
+   chat com o editor.
 
 ## Balizamento (`ground`): desenho
 
