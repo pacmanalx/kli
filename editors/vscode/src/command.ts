@@ -33,3 +33,29 @@ export function kliCommand(o: KliRun): string {
   if (o.mode === "replay") return `${kli} run ${file} --replay${o.session ? ` ${quote(o.session)}` : ""}${mode}`;
   return `${kli} run ${file}${o.args ? ` ${o.args}` : ""}${mode}`;
 }
+
+/**
+ * main's arguments as typed for Run (name=value …), one by one, for a debugging's launch: split at the spaces, and a
+ * value in quotes keeps its spaces (quem='Ana Maria'), as the shell would give them to kli run.
+ */
+export function argsOf(line: string): string[] {
+  const out: string[] = [];
+  let word = "";
+  let quoted: string | undefined;
+  let any = false;
+  for (const c of line) {
+    if (quoted) {
+      if (c === quoted) quoted = undefined;
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quoted = c;
+      any = true;
+    } else if (/\s/.test(c)) {
+      if (word || any) out.push(word);
+      word = "";
+      any = false;
+    } else word += c;
+  }
+  if (word || any) out.push(word);
+  return out;
+}

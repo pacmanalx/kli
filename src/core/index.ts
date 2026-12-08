@@ -306,6 +306,7 @@ export { readSolution, solverFence, STATUSES, type SolveInput } from "./runbook/
 export { EntropyError, givenTime, nistPulse, physicalHealth, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, type PhysicalPulse, type Pulse } from "./entropy.ts";
 export { preregDiffers, preregFile, PreregError, preregister, readPrereg, sha256, witness, type Prereg } from "./runbook/prereg.ts";
 export { readTape, Replay, TAPE, type Step, type Tape } from "./runbook/replay.ts";
+export { Debugger, statementLines, type DebugAnswer, type DebugFrame, type DebugMarker, type DebugScope, type DebugSlot, type DebugStop, type DebugTarget, type StopReason } from "./runbook/debug.ts";
 export { shapeLabel } from "./runbook/shape.ts";
 export { approxTokens, findSkill, skillFolders } from "./runbook/skills.ts";
 export {
@@ -323,6 +324,7 @@ export {
   shortModel,
   skillsIn,
   tokenLabel,
+  typeText,
   type Analysis,
   type Asked,
   type Completion,

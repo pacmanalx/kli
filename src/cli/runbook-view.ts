@@ -211,7 +211,9 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
       // an option is a word, as the case says it; a choice, as the list has it
       const value = e.value === undefined ? red("✕", color) : (e.token.kind === "option" || e.token.kind === "choice") && typeof e.value === "string" ? e.value : shownValue(e.value);
       // the fallback answered in the place of the model asked: said on the line, not only in the trace (the lab, 03/12)
-      const tail = dim(" · ", color) + answeredBy(e.model, e.fallbackOf, color) + dim(` · ${e.replayed ? "↺ replayed" : `${(e.ms / 1000).toFixed(1)}s`}${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
+      // forced in the debugger: in the place of asking (no model asked), or over what the model answered
+      const by = e.forced === "over" ? yellow("forced in the debugger", color) + dim(" over ", color) + answeredBy(e.model, e.fallbackOf, color) : e.forced ? yellow("forced in the debugger", color) : answeredBy(e.model, e.fallbackOf, color);
+      const tail = dim(" · ", color) + by + dim(` · ${e.replayed ? "↺ replayed" : e.forced === "instead" ? "no model asked" : `${(e.ms / 1000).toFixed(1)}s`}${flags.length ? ` · ${flags.join(", ")}` : ""}`, color);
       return `  ${at(e.line)} ${question} → ${value}${tail}${e.error && (e.default || e.value === undefined) ? `\n      ${yellow(e.error, color)}` : ""}`;
     }
     case "task": {
@@ -386,7 +388,8 @@ export function applyRunbookEvent(view: RunbookView, e: RunbookEvent): void {
     if (e.phase === "item") return;
   }
   // what a replay gave back asked no model
-  if (e.type === "decide" && !e.replayed) view.inferences++;
+  // forced over a model's answer, the model was asked; in its place, no one was
+  if (e.type === "decide" && !e.replayed && e.forced !== "instead") view.inferences++;
   if (e.type === "task" && e.phase === "end" && !e.replayed) view.inferences += e.steps ?? 0;
   view.events.push(e);
 }

@@ -29,6 +29,7 @@ import { analyse, report, type Row } from "./analysis.ts";
 import { findSkill, skillFolders } from "./skills.ts";
 import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput, type SolverRun } from "./solve.ts";
 import { Replay, TAPE, type Tape } from "./replay.ts";
+import type { DebugAnswer, Debugger, DebugMarker, DebugScope, DebugSlot } from "./debug.ts";
 import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
@@ -61,6 +62,11 @@ export interface RunbookOptions {
    * that is not its; from there on the run runs. What only reads runs again.
    */
   replay?: Tape;
+  /**
+   * kli dap: the debugger the run stops for (a breakpoint, a step, a question's request and answer, an error). Its
+   * yes-or-no and from-list questions ask for the logprobs, for the P it shows.
+   */
+  debug?: Debugger;
 }
 
 /** What a surface shows while a runbook runs. */
@@ -88,6 +94,8 @@ export type RunbookEvent = (
       vote?: [number, number];
       /** The answer came back from the run a replay follows: no model was asked. */
       replayed?: boolean;
+      /** A person forced the answer in the debugger (kli dap): in the place of asking, or over the model's answer. */
+      forced?: "instead" | "over";
       error?: string;
     }
   /** A question asked in several orders, after them: each order's answer, the one kept and its share; a tie was drawn. */
@@ -309,6 +317,12 @@ class Frame {
     for (let f: Frame | undefined = this; f; f = f.parent) for (const [n, slot] of f.vars) if (!out.has(n)) out.set(n, slot);
     return [...out];
   }
+  /** The variables from here up to `stop` (not its), the nearest of each name: a function's, without the globals. */
+  until(stop: Frame): [string, Slot][] {
+    const out = new Map<string, Slot>();
+    for (let f: Frame | undefined = this; f && f !== stop; f = f.parent) for (const [n, slot] of f.vars) if (!out.has(n)) out.set(n, slot);
+    return [...out];
+  }
 }
 
 /** A world of a superpose: its case, how it ended, and what it left (variables, env, the files in its copy). */
@@ -446,6 +460,22 @@ function fromCommandLine(p: Param, v: string): Value {
     default:
       return v;
   }
+}
+
+/** A question's answer as the debugger shows it: as it came, what was read, who answered, and the P behind it. */
+function answerOf(d: Decision): DebugAnswer {
+  const s = d.spread;
+  return {
+    raw: d.raw,
+    ...(d.value !== undefined && { value: d.value }),
+    model: d.model,
+    ms: d.ms,
+    retried: d.retried,
+    ...(d.replayed && { replayed: true }),
+    ...(d.forced && { forced: d.forced }),
+    ...(d.error && { error: d.error }),
+    ...(s && "probs" in s ? { probs: s.probs, ...(d.value !== undefined && { p: s.probs[keyOf(d.value)] ?? 0 }) } : s && { unread: s.why }),
+  };
 }
 
 /** A value inside a text: a list's items separated by commas. */
@@ -608,9 +638,7 @@ export class RunbookRunner {
    */
   private async invoke(name: string, args: Value[], env: Env, ws: Workspace, at: Span): Promise<Value> {
     // the globals run outside any item: their frame is the whole runbook's
-    this.preparing ??= current.exit(async () => {
-      for (const s of this.checked.program.globals) await this.exec(s, this.globals);
-    });
+    this.preparing ??= current.exit(() => this.declarations());
     await this.preparing;
     const mode = ws.mode;
     this.env = { ...env };
@@ -619,7 +647,11 @@ export class RunbookRunner {
     try {
       return await this.call(this.functions.get(name)!, args, at);
     } catch (e) {
-      if (e instanceof RunbookError && !e.where) throw new RunbookError(e.message, e.at, { file: this.checked.program.file, source: this.checked.program.source });
+      if (e instanceof RunbookError && !e.where) {
+        const said = new RunbookError(e.message, e.at, { file: this.checked.program.file, source: this.checked.program.source });
+        this.o.debug?.same(e, said);
+        throw said;
+      }
       throw e;
     } finally {
       ws.mode = mode;
@@ -659,9 +691,7 @@ export class RunbookRunner {
     if (this.o.pulse) this.o.trace.record({ type: "pulse", ...this.o.pulse }, { runbook: this.name });
     const result: RunbookResult = { ok: false, ms: 0, seed, draws: 0, seeded: 0, ...this.totals, lines: [] };
     try {
-      this.preparing = (async () => {
-        for (const s of this.checked.program.globals) await this.exec(s, this.globals);
-      })();
+      this.preparing = this.declarations();
       await this.preparing;
       const main = this.checked.main!;
       result.value = await this.call(main, main.params.map((p) => args.get(p.name)), main.span, args);
@@ -818,9 +848,53 @@ export class RunbookRunner {
 
   // ---------------------------------------------------------------- statements
 
+  /** The declarations outside the functions, run once before the first call: for a debugger, a frame of their own. */
+  private async declarations(): Promise<void> {
+    const globals = this.checked.program.globals;
+    if (!globals.length) return;
+    const debug = this.o.debug;
+    debug?.enter(this.scope, { runbook: this.name, file: this.checked.program.file, name: "", line: globals[0]!.span.line, col: globals[0]!.span.col });
+    try {
+      for (const s of globals) await this.exec(s, this.globals);
+    } finally {
+      debug?.leave(this.scope);
+    }
+  }
+
+  /** A statement; with a debugger, it may stop the run before it, and where it fails. */
   private async exec(s: Stmt, frame: Frame): Promise<Completion> {
     await this.tick();
     this.line = s.span.line;
+    const debug = this.o.debug;
+    // a block is not a statement of its own: the debugger stops at what is in it
+    if (!debug || s.kind === "block") return this.statement(s, frame);
+    // what it sees is read while the run is held: in this item's own line, env and folder
+    const item = current.getStore();
+    await debug.statement(this.scope, s.span.line, s.span.col, () => (item ? current.run(item, () => this.seen(frame)) : current.exit(() => this.seen(frame))));
+    try {
+      return await this.statement(s, frame);
+    } catch (e) {
+      if (e instanceof RunbookError && !this.signal?.aborted) await debug.failed(this.scope, e);
+      throw e;
+    }
+  }
+
+  /** What the debugger shows at a statement: the function's variables (and its blocks'), the globals, env. */
+  private seen(frame: Frame): DebugScope {
+    const slot = ([name, s]: [string, Slot]): [string, DebugSlot] => [name, { value: s.value, ...(s.type && { type: s.type }), ...(s.spread && { spread: s.spread }) }];
+    const at = { start: 0, end: 0, line: this.line, col: 1 };
+    const env: [string, Value][] = [];
+    for (const field of ["model", "decide", "fallback", "temperature", "mode", "root", "seed"]) {
+      try {
+        env.push([field, this.getEnv(field, at)]);
+      } catch (e) {
+        env.push([field, `(${(e as Error).message})`]);
+      }
+    }
+    return { locals: frame === this.globals ? [] : frame.until(this.globals).map(slot), globals: this.globals.all().map(slot), env };
+  }
+
+  private async statement(s: Stmt, frame: Frame): Promise<Completion> {
     switch (s.kind) {
       case "var": {
         const value = s.init ? await this.eval(s.init, frame) : zero(s.type, this.checked.structs);
@@ -989,11 +1063,16 @@ export class RunbookRunner {
 
   /** One item of a parallel foreach, in its own Item: the body, with the item in its variable. */
   private async item(s: Extract<Stmt, { kind: "foreach" }>, item: Value, frame: Frame): Promise<void> {
-    const inner = new Frame(frame);
-    inner.define(s.name, { value: s.type ? this.fit(item, s.type, s.list.span) : item, ...(s.type && { type: s.type }) });
-    const c = await this.exec(s.body, inner);
-    // the check refuses them in the body; one that comes anyway has no place to go
-    if (c?.kind === "break" || c?.kind === "return") this.fail(`${c.kind} inside a parallel foreach: its items run at the same time`, s.span);
+    try {
+      const inner = new Frame(frame);
+      inner.define(s.name, { value: s.type ? this.fit(item, s.type, s.list.span) : item, ...(s.type && { type: s.type }) });
+      const c = await this.exec(s.body, inner);
+      // the check refuses them in the body; one that comes anyway has no place to go
+      if (c?.kind === "break" || c?.kind === "return") this.fail(`${c.kind} inside a parallel foreach: its items run at the same time`, s.span);
+    } finally {
+      // for a debugger, the item's thread ends
+      this.o.debug?.ended(this.scope);
+    }
   }
 
   /**
@@ -1556,6 +1635,7 @@ export class RunbookRunner {
   /** Calls a function of the runbook: its own frame, over the declarations outside the functions. */
   private async call(f: Func, args: (Value | undefined)[], at: Span, given?: Map<string, Value>, spreads: (Spread | Unread | undefined)[] = []): Promise<Value> {
     if (++this.depth > MAX_DEPTH) this.fail(`${f.name}() called itself ${MAX_DEPTH} times deep: a loop with no end?`, at);
+    this.o.debug?.enter(this.scope, { runbook: this.name, file: this.checked.program.file, name: f.name, line: f.span.line, col: f.span.col });
     try {
       const frame = new Frame(this.globals);
       for (const [i, p] of f.params.entries()) {
@@ -1567,6 +1647,7 @@ export class RunbookRunner {
       const value = done?.kind === "return" ? done.value : null;
       return f.returns.name === "void" ? null : this.fit(value, f.returns, done?.kind === "return" ? at : f.span);
     } finally {
+      this.o.debug?.leave(this.scope);
       this.depth--;
     }
   }
@@ -1637,7 +1718,7 @@ export class RunbookRunner {
     const k = o.judge ? Math.min(e.orders ?? 1, o.judge.labels.length) : (e.orders ?? 1);
     // a switch's answer goes into no variable: no p() reads it; in several orders, the distribution is theirs; a joint
     // measurement's options all begin alike
-    const spreads = this.checked.spreads && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint && !voters;
+    const spreads = (this.checked.spreads || !!this.o.debug) && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint && !voters;
     const a: Asking = { e, line, question, vars, examples, model, ...(skills && { skills }), temperature, spreads, ...(o.sample && { sample: o.sample }) };
     if (voters) return this.vote(a, token, items, voters, frame);
     if (k > 1) return this.inOrders(a, token, items, k, frame);
@@ -1653,6 +1734,7 @@ export class RunbookRunner {
       : o.sample ? { why: "it is one of sample()'s answers: p() of the list counts them" }
       : !spreads ? { why: "the runbook did not ask for its distribution" }
       : fallback ? { why: "the answer was the ?? value, not the model's" }
+      : d.forced ? { why: "the answer was forced in the debugger, not a model's" }
       : model.startsWith(STACK) ? { why: "a stack answered it, and a stack gives no logprobs" }
       : (d.spread ?? { why: `${d.model} did not answer` });
     if ("probs" in spread && token.kind === "choice") {
@@ -1683,7 +1765,21 @@ export class RunbookRunner {
     const think = this.reasoners.has(a.model) && (a.e.think || cut) ? "own" : a.e.think ? "cot" : undefined;
     const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.skills && { skills: a.skills }), ...(think && { think }) };
     const replayed = this.replay && this.replayedAnswer(a, request);
-    if (replayed) return replayed;
+    const debug = this.o.debug;
+    if (!debug) return replayed || this.asked(a, request);
+    // the debugger sees the request built, and may hold the run before it is asked and with its answer: a person may
+    // force the answer at either
+    const marker = this.marker(a, request, !!replayed);
+    const before = await debug.marker(this.scope, marker, "ask");
+    if (before !== undefined) return this.forced(a, request, before);
+    if (!replayed) await debug.real(this.scope, a.line, `a question to ${a.model}`);
+    const d = replayed || (await this.asked(a, request));
+    const after = await debug.marker(this.scope, { ...marker, answer: answerOf(d) }, "answered");
+    return after !== undefined ? this.forced(a, request, after, d) : d;
+  }
+
+  /** A question asked of a model or a stack, with what it cost counted. */
+  private async asked(a: Asking, request: AskRequest): Promise<Decision> {
     const d = a.model.startsWith(STACK) ? await this.askStack(a.model.slice(STACK.length), request, a.line) : await this.decideSeeded(request, a.model, a.e.span, a.temperature, a.spreads, a.vote?.voters);
     if (d.thought || d.thinkingTokens > 0) this.reasoners.add(a.model);
     this.inferred(1);
@@ -1692,6 +1788,37 @@ export class RunbookRunner {
     this.totals.outputTokens += d.outputTokens;
     this.totals.costUsd += d.costUsd;
     return d;
+  }
+
+  /** A question as the debugger shows it: where its marker is, who is asked, and the messages the model gets. */
+  private marker(a: Asking, request: AskRequest, replayed: boolean): DebugMarker {
+    const source = this.checked.program.source;
+    const before = source.slice(0, a.e.span.end);
+    const messages = a.model.startsWith(STACK) ? [{ role: "user", content: stackPrompt(request) }] : askMessages(request).map((m) => ({ role: m.role, content: m.content }));
+    return {
+      runbook: this.name,
+      file: this.checked.program.file,
+      line: a.e.span.line,
+      col: a.e.span.col,
+      endLine: before.split("\n").length,
+      endCol: a.e.span.end - before.lastIndexOf("\n"),
+      question: a.question,
+      token: request.token,
+      model: a.model,
+      messages,
+      ...(replayed && { replayed: true }),
+    };
+  }
+
+  /**
+   * The answer a person forced in the debugger, read as a model's would be: in the place of asking, or of the answer
+   * the model gave. A replay the run follows ends here: from here on, this run goes its own way.
+   */
+  private forced(a: Asking, request: AskRequest, text: string, over?: Decision): Decision {
+    this.replay?.end(`the answer was forced in the debugger at line ${a.line}`, this.name, a.line, this.scope);
+    const { error: _error, spread: _spread, replayed: _replayed, ...kept } = over ?? { model: a.model, ms: 0, retried: false, inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
+    const asked = a.model.startsWith(STACK) ? stackPrompt(request) : askMessages(request).at(-1)!.content;
+    return { ...kept, value: readAnswer(request.token, text)!, asked, raw: text, forced: over ? "over" : "instead" };
   }
 
   /**
@@ -1725,6 +1852,8 @@ export class RunbookRunner {
       ...(e.seeds && { seeds: e.seeds }),
       ...(r.spread && { spread: r.spread }),
       ...(r.value === undefined && e.error && { error: e.error }),
+      // a forced answer comes back as forced: the run it follows did not have it from a model
+      ...(e.forced && { forced: e.forced }),
       replayed: true,
     };
   }
@@ -1734,8 +1863,9 @@ export class RunbookRunner {
     const { line, question } = a;
     // a joint measurement's answer as the model chose it: tipo: bug; urgente: yes
     const said = token.kind === "choice" && token.joint && typeof d.value === "string" && value !== undefined && !x.fallback ? d.value : undefined;
-    // an answer a replay gave back is not a new one: the line's measures keep only what models answered
-    if (!d.replayed) this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
+    // an answer a replay gave back, or one forced in the debugger, is not a new one: the line's measures keep only what
+    // models answered
+    if (!d.replayed && !d.forced) this.measure(line, token.kind === "json" ? shapeName(token) : token.kind, question, {
       ms: d.ms,
       inputTokens: d.inputTokens,
       outputTokens: d.outputTokens,
@@ -1771,6 +1901,7 @@ export class RunbookRunner {
       // what a replay gives back in the place of asking: what was read from the answer, before a choice's item
       replay: { model: a.model, ...(d.value !== undefined && { value: d.value }), ...(d.spread && { spread: d.spread }), ...(this.reasoners.has(a.model) && { reasoned: true }) },
       ...(d.replayed && { replayed: true }),
+      ...(d.forced && { forced: d.forced }),
       ...(why && { error: why }),
       content: d.asked,
     });
@@ -1792,6 +1923,7 @@ export class RunbookRunner {
       ...(x.order && { order: x.order }),
       ...(x.vote && { vote: x.vote }),
       ...(d.replayed && { replayed: true }),
+      ...(d.forced && { forced: d.forced }),
       ...(why && { error: why }),
     });
   }
@@ -1991,6 +2123,7 @@ export class RunbookRunner {
       this.o.onEvent?.({ type: "task", phase: "end", line, text, model: t.model, ...(t.fallbackOf && { fallbackOf: t.fallbackOf }), ms: 0, steps: t.steps, changed: files, replayed: true });
       return back.text;
     }
+    await this.real(line, `a task for ${model}`);
     const instructions = [this.o.config.instructions, this.skillsFor()].filter(Boolean).join("\n\n");
     const session = new Session(this.o.router, this.sink(line), instructions || undefined, this.ws);
     session.model = model;
@@ -2063,6 +2196,21 @@ export class RunbookRunner {
     return t.replay!;
   }
 
+  /**
+   * A step the replay did not give back runs now, for real: a debugger going back in time, whose run went another way
+   * here, stops before it.
+   */
+  private async real(line: number, what: string): Promise<void> {
+    await this.o.debug?.real(this.scope, line, what);
+  }
+
+  /** A function that changes the folder, given back by a replay; else, before it runs, what a debugger may stop at. */
+  private async effect(name: string, label: string, key: string, at: Span): Promise<ReplayEffect | undefined> {
+    const back = this.replayedEffect(name, label, key, at);
+    if (!back) await this.real(at.line, label);
+    return back;
+  }
+
   /** The pulse the run a replay follows took here, of the same source and time: given back, without fetching it again. */
   private replayedPulse(source: string, asked: string | undefined, at: Span): Extract<StoredEvent, { type: "pulse" }> | undefined {
     const step = this.replay?.take("pulse", this.name, at.line, `${source}\n${asked ?? ""}`, this.scope);
@@ -2106,7 +2254,7 @@ export class RunbookRunner {
         const label = `${e.callee === "append" ? "Append" : "Write"}(${path})`;
         // what was written goes into what it is called with by its SHA-256: a replay gives back only the same
         const key = `${label}\n${createHash("sha256").update(content).digest("hex")}`;
-        if (this.replayedEffect("Write", label, key, at)) return null;
+        if (await this.effect("Write", label, key, at)) return null;
         const r = await this.ws.writeText(path, content, e.callee === "append");
         this.tool("Write", label, r, ms(), at, { key });
         return null;
@@ -2226,6 +2374,7 @@ export class RunbookRunner {
           if (args[1] !== undefined) return this.fail(`pulse("${source}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, e.args[1]!.span);
           const back = this.replayedPulse(source, undefined, at);
           if (back && "url" in back) return physicalSeed(back);
+          await this.real(at.line, `Pulse(${source})`);
           const label = `Pulse(${source})`;
           let p: PhysicalPulse;
           try {
@@ -2247,6 +2396,7 @@ export class RunbookRunner {
         const asked = args[1] === undefined ? undefined : (args[1] as string);
         const back = this.replayedPulse("nist", asked, at);
         if (back && "uri" in back) return pulseSeed(back as unknown as Pulse);
+        await this.real(at.line, "Pulse(nist)");
         const label = "Pulse(nist)";
         let p: Pulse;
         try {
@@ -2425,7 +2575,7 @@ export class RunbookRunner {
     }
     if (!found.command) return this.fail(`check(): ${found.why}`, at);
     const label = `Check(${found.command.length > 80 ? found.command.slice(0, 79) + "…" : found.command})`;
-    const back = this.replayedEffect("Check", label, found.command, at);
+    const back = await this.effect("Check", label, found.command, at);
     if (back) return { code: back.code ?? null, out: back.out ?? "" };
     const r = await runIn(found.root, found.command, this.signal, found.fence instanceof Fence ? found.fence : undefined);
     const n = r.output ? r.output.split("\n").length : 0;
@@ -2462,6 +2612,7 @@ export class RunbookRunner {
     // the run a replay follows sent the same to the same solver here: what it answered comes back
     const step = this.replay?.take("solve", this.name, at.line, `${name}\n${sent}`, this.scope);
     const back = step?.event.type === "solve" ? step.event : undefined;
+    if (!back) await this.real(at.line, `Solve(${name})`);
     const r: SolverRun = back ? { code: back.code, out: back.output, err: back.errors ?? "", ms: 0 } : await runSolver(solver.command, sent, fence instanceof Fence ? fence : undefined, this.signal);
     if (this.signal?.aborted) throw new Error("interrupted");
     const read = r.code === 0 ? readSolution(r.out) : { problem: `${name} ${solverFailed(r)}` };
@@ -2496,7 +2647,7 @@ export class RunbookRunner {
 
   private async bash(command: string, at: Span): Promise<Value> {
     const label = `Bash(${command.length > 80 ? command.slice(0, 79) + "…" : command})`;
-    const back = this.replayedEffect("Bash", label, command, at);
+    const back = await this.effect("Bash", label, command, at);
     if (back) return { code: back.code ?? null, out: back.out ?? "" };
     const started = performance.now();
     const r = await this.ws.command(command, this.signal);

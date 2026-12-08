@@ -14,7 +14,16 @@ or on a line is one of them.
 - **Go to definition**: a variable, a function of an included runbook, the runbook or the skill of an `#include`.
 - **Lenses** above each line that asked a model: its last run (model, runs, time, answers), from Kli's trace.
 - **Run** and **Dry** (the buttons on the editor's title): `kli run` as a task, in a terminal of its own, from the
-  workspace folder. **F5** and **Ctrl+F5** run the runbook open (until Kli debugs one, with `kli dap`).
+  workspace folder.
+- **Debug** (F5, or Debug runbook in the editor title's run menu): `kli dap` on the runbook open, asking for main's
+  arguments as Run does. It stops at the breakpoints, where it fails and at each step, with the call stack and the
+  variables (the function's, the globals, `env`). F11 on a question stops before it is asked, with the request as the
+  model gets it, and again with the answer, its P and its distribution. Set the question's `answer` (a double click)
+  to force one: before the request, no model is asked. **Step Back** and **Reverse Continue** go back in time: the run
+  runs again from its own trace, without asking a model or doing again what changed the folder, to the statement
+  before (or the last breakpoint before); the files it wrote stay as they are. **Ctrl+F5** runs it with no stops. A
+  `launch.json` configuration of type `kli` takes `program`, `args`, `cwd`, `permissionMode`, `stopOnEntry`, `replay`
+  and `model`.
 - **Replay** (the last button on the editor's title): `kli run --replay` as a task, following the trace of an earlier
   run. It asks for the session (empty: the runbook's last run) and gives back what that run got, without asking a
   model again, until the first step that differs; from there it runs for real.
@@ -25,8 +34,8 @@ or on a line is one of them.
   sees, and the other way around. When VS Code opens again, the panel comes back on the runbook it had open (what was
   not saved in the page does not: the file is the truth).
 
-Everything but the colors comes from `kli lsp`, so Kli must be installed: the `kli` in the PATH, or set `kli.path`.
-Run and Replay use `kli.runbook.permissionMode` (`kli run` has no one to ask: `default` refuses what needs
+Everything but the colors comes from `kli lsp` and `kli dap`, so Kli must be installed: the `kli` in the PATH, or set
+`kli.path`. Run, Replay and Debug use `kli.runbook.permissionMode` (no one is asked: `default` refuses what needs
 permission).
 
 The extension is a release asset of Kli: `code --install-extension kli-runbook-<version>.vsix`.

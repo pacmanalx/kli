@@ -36,7 +36,7 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
 - **Runbooks.** A program in a `.runbook` file: Kli runs the variables, the loops, the `switch` and the sums, and a
   model only answers each marker: a small local model can take the yes-or-no questions and a stronger one the
   writing. `kli run` runs it, `--dry` shows where it would ask a model without asking, and you write it in the
-  browser (`kli runbookbuilder`) or in VS Code.
+  browser (`kli runbookbuilder`) or in VS Code, where F5 debugs it.
 
 ## Install
 
@@ -307,11 +307,16 @@ flow drawn from the program, and each question tried alone in models side by sid
 
 In VS Code, the extension (`kli-runbook-<version>.vsix`, a release asset) colors the text and, through `kli lsp`,
 shows the problems as you type, who answers each marker, the completion and the last run's measures above each line;
-Run, Dry, Replay and F5 run `kli run` as a VS Code task, and Open runbook builder shows the same page in a panel, in
-VS Code's theme, which comes back when VS Code opens again. Any editor that speaks the language server protocol can use
-`kli lsp`. In a session, `/runbook` lists the runbooks of `runbooks/` here and of `~/.kli/runbooks/` and runs one,
-with its tree on screen (Esc stops it, Ctrl+B sends it to the background). `examples/docs-em-dia.runbook` checks
-whether the docs still say what the code does, and fixes the details. The rest comes slice by slice.
+Run, Dry and Replay run `kli run` as a VS Code task, and Open runbook builder shows the same page in a panel, in VS
+Code's theme, which comes back when VS Code opens again.
+
+**Debugging.** In VS Code, F5 debugs the runbook open with `kli dap`: breakpoints, the variables and the call stack,
+each question's request before it is asked and its answer with the P, an answer forced in its place ("and if it had
+said no?"), and Step Back, which runs the run again from its own trace, without asking a model, to the statement
+before. Any editor that speaks the language server and debug adapter protocols can use `kli lsp` and `kli dap`. In a
+session, `/runbook` lists the runbooks of `runbooks/` here and of `~/.kli/runbooks/` and runs one, with its tree on
+screen (Esc stops it, Ctrl+B sends it to the background). `examples/docs-em-dia.runbook` checks whether the docs
+still say what the code does, and fixes the details. The rest comes slice by slice.
 
 ## Commands
 
@@ -327,6 +332,7 @@ whether the docs still say what the code does, and fixes the details. The rest c
 | `kli prereg <file> [a=b…] --pulse <time>` | pre-register a run: its files, arguments and models, and the NIST pulse its seed comes from |
 | `kli stackbuilder` · `kli runbookbuilder [file]` | the two pages in the browser |
 | `kli lsp` | the runbook language server, for an editor (the VS Code extension starts it) |
+| `kli dap` | the runbook debugger, for an editor (F5 in the VS Code extension starts it) |
 | `kli sessions [id]` | recent sessions, or one session's trace |
 | `kli stats [--days N]` | outcomes, latency and tokens by model, answers per day |
 | `kli golem` | the mascot and its poses |
