@@ -1,6 +1,6 @@
 ---
 name: kli-ferramentas
-description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash), da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md e dos CLIs como agentes. Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
+description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash, Diagnostics), da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md, dos CLIs como agentes e do editor ligado (/ide, KLI_IDE). Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts, editor.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
 ---
 
 # Kli · Ferramentas e permissão
@@ -29,6 +29,7 @@ O nome, os parâmetros e o resumo seguem o Claude Code:
 | **Edit** | o `old_string` aparece uma vez só, ou é preciso `replace_all`; também exige leitura antes. Nunca aplica um trecho aproximado: se só os espaços diferem e há um lugar só assim, o erro traz as linhas exatas (`sameButSpaces`) |
 | **Bash** | `bash -c` na pasta; limite de 120 s, até 600 s se o modelo pedir; saída ao vivo |
 | **BashOutput** e **KillBash** | o que é novo de um comando em segundo plano (`b1`), e parar esse comando |
+| **Diagnostics** | os problemas que o editor ligado mostra (erros e avisos dos servidores de linguagem dele), de um arquivo ou da pasta; só é oferecida com um editor ligado (seção 8), também no plan; um arquivo fora da pasta pede, como o Read |
 
 O prompt de sistema diz para usar ferramentas só quando o pedido é sobre os arquivos da pasta ou precisa de um
 comando, e para escrever textos direto na resposta. Sem isso, o `qwen2.5-7b` mandou um texto por `echo` 9 vezes
@@ -58,6 +59,10 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Pergunta sempre e diz por quê** (escopo `once`): o que pode esconder outro comando (`$(…)`, crases, `<(…)`,
   subshell, here-document, `if`/`for`/`while`/`{…}`, aspas abertas) e o que grava fora da pasta com `>`.
 - **Fora da pasta:** pergunta sempre, inclusive no accept edits.
+- **Com um editor ligado** (seção 8), a pergunta de um Write ou de um Edit também abre a diferença no editor, e vale
+  a primeira resposta, a do terminal ou a do editor (`Workspace.answer`): a outra se fecha. O editor só pergunta quando
+  a tela perguntaria; ele nunca afrouxa nada: não tem o "allow all edits", não vê os comandos e, fechada a aba sem
+  escolher, a pergunta continua no terminal.
 - **Modos (Shift+Tab):** default → **acceptEdits** (grava sem perguntar; comandos continuam perguntando) →
   **plan** (só as ferramentas de leitura e o Bash que só lê; o resto é recusado também na execução).
 - **`kli -p`:** não tem a quem perguntar, então o que precisa de permissão é recusado.
@@ -80,7 +85,8 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   - o Kli guarda até 2 MB, e o modelo recebe começo e fim (até 30 mil caracteres);
   - a tela mostra as últimas 5 linhas.
 - **Segundo plano:**
-  - `run_in_background` devolve um id (`b1`), e Ctrl+B manda para lá o comando que está rodando;
+  - `run_in_background` devolve um id (`b1`), e Ctrl+B manda para lá o comando que está rodando; com um CLI como
+    modelo, o Ctrl+B manda o CLI inteiro (seção 6); sem nada para mandar, ele diz isso, nunca fica calado;
   - `/jobs` lista e `/jobs stop` para;
   - quando um termina, o modelo fica sabendo por `<note from="kli">`, com o que o comando imprimiu;
   - **na tela cheia, o fim acorda o modelo** (como no Claude Code, 28/11/2026): sem resposta, `!comando` nem seletor
@@ -142,6 +148,12 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   cheia), se o CLI não sai em `LATER.afterMs` (3 s), a resposta volta e o processo vira um `CliJob` (`a1`) no `/jobs`;
   cada resposta dele depois aparece quando a tela está livre, vai ao rastro (`later`) e ao modelo como nota. Sem
   `onLater` (`kli -p`, nó de stack), espera-se o CLI sair, como antes. O OpenCode não marca o fim: sempre espera.
+- **Ctrl+B num CLI que trabalha** (08/12/2026): o CLI roda os próprios comandos, e o Kli não alcança um deles; a
+  tecla manda o CLI inteiro. Com `onLater` e um leitor, o harness oferece pelo `onForeground` a função que o entrega
+  agora (`hand`, a mesma da espera de 3 s) e a retira quando a resposta volta. O que ele disse é a resposta, o resto
+  do turno vai ao `CliJob`, que herda os passos começados (`Turn.carry`: o fim de um passo chega só com o id). Na
+  tela, os passos que rodavam ficam `moved to the background with a1`, e o aviso do turno de depois começa um bloco
+  próprio (`apart`), sem grudar no que o Kli disse antes.
 - **Claude Code sem `CronCreate`:** com `-p` ele sai logo depois da resposta quando só sobrou um agendamento, que se
   perde. Como agente e no plan, vai com `--disallowedTools CronCreate,CronDelete,CronList`, e então usa um comando em
   segundo plano, que ele espera (medido em 28/11/2026).
@@ -174,6 +186,24 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Tabulação:** ela é expandida antes de desenhar; sem isso, ficam restos da linha anterior.
 - **Mensagens longas:** quebram em linhas (`wrap`, em `output.ts`), sem cortar na borda.
 - **Relógio:** o "running" não corre enquanto a permissão espera a resposta.
+- **Onde cada coisa começa e acaba** (08/12/2026, pedido do Alexandre: "não existe uma marcação onde começa e termina
+  a resposta"): a resposta começa num `●` (o primeiro texto dela; as linhas em branco do começo não aparecem) e acaba
+  na linha das medidas, alinhada sob o texto; cada entrada começa depois de uma linha em branco, menos o que o Kli diz
+  (`info`, `error`) e as medidas (`meta`), que se penduram na de antes. O `/comando` digitado fica na conversa (a
+  entrada `command`, `› /status`), e o que ele responde vem sob ele com `⎿`, o segundo aviso seguido no mesmo bloco.
+- **O que o Kli diz vem na cor normal do terminal,** não em `dim`: em cinza, um `/status` e um `/help` viravam uma
+  massa apagada, difícil de ler (Alexandre, 08/12/2026). O `dim` fica para as marcas (`⎿`, as medidas, as dicas, a
+  saída de um comando sob o `│`). Não volte o texto para `dim`.
+- **Nome e texto vão em duas colunas** (08/12/2026, pedido do Alexandre: o texto do help "corre e mistura com o comando
+  debaixo"): uma saída que é uma lista de um nome e o que ele é (o `/help`, o `/status`, o `/entropy`, o `/jobs`, o
+  `/runbook`) é um `info` com `blocks` (`Block`, com título, `pairs` e `lines`; `pairRows` e `blockRows` em
+  `output.ts`), nunca linhas de texto com o nome preenchido por espaços, que quebram voltando à margem. Os blocos de
+  nomes de tamanho parecido (até `ALIGN_SLACK`) começam os textos na mesma coluna. Um texto de várias linhas (o
+  endereço e a saúde, a tarefa e a saída dela) fica todo na coluna do texto. Testes em `test/tui.test.ts`.
+- **Uma tabela de várias colunas quebra embaixo da própria coluna** (`hang` em `output.ts`, que leva as cores pela
+  quebra): o `--dry` e as medidas por linha recebem a largura (`width`, infinita num pipe: o `widthOf` do `main.ts`), e
+  na tela cheia vão como `info` com `draw`, desenhado na largura da tela (`drawnOnce`). Sem espaço para a tabela, o
+  `--dry` põe cada ponto em duas linhas. O `kli --help` são blocos (`HELP` e `helpText` em `args.ts`).
 - **A conversa vai para o histórico do terminal:**
   - cada entrada que não muda mais (`settled`) é impressa uma vez;
   - de uma resposta ainda chegando vão as linhas que já não mudam (`stable`). Isso só funciona porque a quebra de linha
@@ -183,3 +213,33 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   - inserir uma entrada antes de `committed` quebraria a ordem.
 - **Conferir no terminal:** toda mudança de tela é conferida num terminal de verdade (skill `kli-entrega`). O
   `scratchpad/e2e/drive2.py` usa o `pyte.HistoryScreen`, que guarda o histórico de rolagem.
+
+## 8. O editor ligado (Kli 0.28.0)
+
+O `kli` aberto no terminal do VS Code conversa com a janela, como o Claude Code. A extensão é quem serve; o Kli liga.
+
+- **O protocolo** (`src/core/editor.ts` e `editors/vscode/src/link.ts`, os dois sem dependência, só o `node:net`): um
+  socket local por janela e um arquivo de trava em `~/.kli/ide/<pid>.json` (`KLI_IDE_DIR` nos testes), com o socket,
+  um token, o editor, a versão, as pastas da janela e o número do protocolo (`EDITOR_PROTOCOL`), em 0600, numa pasta
+  0700. As mensagens são JSON-RPC 2.0 com `Content-Length`, como o `kli lsp`. Mudou uma mensagem? Suba o número nos
+  dois lados: o teste confere que são iguais, e um lado recusa o outro com "speaks another version of the link".
+- **Quem liga:** o VS Code põe `KLI_IDE=<trava>` nos terminais dele (`environmentVariableCollection`), e o Kli liga
+  sozinho ao abrir. De outro terminal, `/ide` acha as janelas cujas pastas contêm a do `kli` (a mais perto primeiro) e
+  pergunta qual quando há mais de uma; `/ide off` desliga. O token vai no `initialize`, e a janela recusa o que chega
+  sem ele. O `kli.ide` falso na configuração do VS Code desliga tudo; no Windows não há ligação.
+- **As mensagens:** do Kli, `initialize`, `openDiff` (o arquivo, o antes e o depois; volta `yes`, `no` ou `closed`),
+  `closeDiff` e `diagnostics`; da janela, `selection` (o arquivo da frente e o que está selecionado).
+- **A diferença no editor** é só leitura (as duas pontas num esquema próprio, `kli-diff:`), com ✓ e ✗ no título e o
+  foco no terminal (`preserveFocus`). Aceitar no editor grava pelo Kli, como o Yes do terminal. Editar a proposta
+  antes de aceitar, como o Claude Code deixa, não existe ainda.
+- **O arquivo da frente e a seleção vão com a mensagem** (`editorContext`, numa `<note from="kli">`), só quando mudaram
+  desde a última (`Session.editorSaid`) e só de um arquivo dentro da pasta: fora dela não vai nada, nem o nome, e o
+  rodapé diz isso. A seleção vai até `SELECTION_MAX` (20 mil caracteres), cortada no meio. O rastro guarda, no
+  `prompt`, `editor: { file, lines }`. Uma stack não recebe: ela não é a conversa da tela.
+- **A Diagnostics** pede à janela os problemas; a extensão espera eles assentarem (500 ms sem mudança, até 3 s) e abre
+  o arquivo que não está aberto, para os servidores de linguagem o conferirem. Até 50 arquivos e 100 problemas por
+  arquivo.
+- **Conferir de verdade** (mudou o protocolo, a extensão ou a pergunta): o `test/editor.test.ts` liga as duas pontas
+  em memória; a tela, num pty com uma janela falsa; e o VS Code de verdade (skill `kli-runbooks`, seção 7), com o
+  binário da branch no `kli.path`, um Edit aceito pelo ✓ e recusado pelo ✗, o Enter do terminal fechando a aba e o
+  `kli.ide` desligando a trava.

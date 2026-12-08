@@ -1,8 +1,27 @@
 # Kli runbooks
 
-The `.runbook` language of [Kli](https://github.com/pacmanalx/kli) in VS Code. A runbook is a program with C's
-structure where a model only answers the markers: `?("…")` asks, `!("…")` does a task, and a text alone in a condition
-or on a line is one of them.
+[Kli](https://github.com/pacmanalx/kli) in VS Code: a `kli` in the terminal linked to the window, and the `.runbook`
+language. A runbook is a program with C's structure where a model only answers the markers: `?("…")` asks, `!("…")`
+does a task, and a text alone in a condition or on a line is one of them.
+
+## A kli in the terminal, linked to the window
+
+As Claude Code's CLI does with its extension, a `kli` started in this window's terminal links to it by itself (in
+another terminal, `/ide`; `/ide off` unlinks):
+
+- **Its edits open here as diffs.** A Write or an Edit that would ask for permission opens as a diff (`Kli: Edit
+  a.py`), with **Accept** (✓) and **Reject** (✗) on the editor's title. The question stays in the terminal too, and
+  the first answer counts: the other place lets it go. "Allow all edits" is only in the terminal.
+- **The file in front and the lines selected** go with your next message, when they changed, only for a file inside
+  kli's folder. The terminal's footer shows what goes (`⧉ 3 lines selected in a.py`).
+- **The problems VS Code shows** are kli's Diagnostics tool: the errors and warnings of a file, or of every file of the
+  folder.
+
+The window listens on a socket only you can reach (in `~/.kli/ide`, with a token), and its terminals get its address
+in `KLI_IDE`. Set `kli.ide` to `false` to turn the link off. That is why the extension starts with VS Code; `kli lsp`
+waits for the first runbook.
+
+## The runbook language
 
 - **Colors**, with the text of a question or a task apart from a plain text, so the eye sees where a model is asked.
 - **Problems as you type**, the same `kli run` finds: a model the config does not have, an include that is not there,

@@ -333,7 +333,8 @@ export {
   type LastRun,
   type Place,
 } from "./runbook/lang.ts";
-export { MODES, TOOL_SPECS, Workspace, type Answer, type PermissionMode, type PermissionRequest, type ToolResult } from "./tools.ts";
+export { DIAGNOSTICS_SPEC, MODES, TOOL_SPECS, Workspace, type Answer, type PermissionMode, type PermissionRequest, type ToolResult, type WorkspaceEditor } from "./tools.ts";
+export { EDITOR_PROTOCOL, editorContext, EditorLink, editorsFor, ideDir, readLock, type EditorLock, type EditorSelection, type FileProblems, type Problem, type ProposedFile } from "./editor.ts";
 export type { ToolEvent } from "./session.ts";
 export { lineDiff, type DiffLine } from "./diff.ts";
 export { cutMiddle, duration, Job, plainText } from "./jobs.ts";

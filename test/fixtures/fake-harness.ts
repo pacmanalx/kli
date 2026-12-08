@@ -154,6 +154,15 @@ switch (mode) {
     out({ role: "meta", type: "session.resume_hint", session_id: "s1" });
     await Bun.sleep(800);
     break;
+  // at work on a long command, mid-turn: Ctrl+B sends it to the background (08/12/2026)
+  case "claude-working":
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Vou rodar os testes." } } });
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "bun test" } }] } });
+    await Bun.sleep(LATER_MS);
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "12 pass\n0 fail" }] } });
+    out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Passaram 12." } } });
+    out({ type: "result", subtype: "success", is_error: false, result: "Passaram 12." });
+    break;
   case "claude-stays":
     out({ type: "result", subtype: "success", is_error: false, result: "Fica rodando." });
     await Bun.sleep(30_000);

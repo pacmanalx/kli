@@ -12,7 +12,8 @@ export function diffRows(diff: DiffLine[], cols: number, max: number, color = tr
     const paint = d.op === "+" ? green : d.op === "-" ? red : dim;
     return clip("   " + paint(text, color), cols);
   });
-  if (diff.length > shown.length) rows.push("   " + dim(`… ${diff.length - shown.length} more lines`, color));
+  const more = diff.length - shown.length;
+  if (more) rows.push("   " + dim(`… ${more} more line${more === 1 ? "" : "s"}`, color));
   return rows;
 }
 
@@ -26,9 +27,10 @@ function wrapCommand(command: string, cols: number): string[] {
 
 /**
  * The question before a tool writes or runs, as in Claude Code: what would change, then yes, yes for the rest of
- * the session, or no (and the person says what to do instead). Esc is no.
+ * the session, or no (and the person says what to do instead). Esc is no. `elsewhere`: the editor that shows the
+ * edit too, where it can be answered.
  */
-export function permissionOverlay(request: PermissionRequest, done: (answer: Answer) => void): Overlay {
+export function permissionOverlay(request: PermissionRequest, done: (answer: Answer) => void, elsewhere?: string): Overlay {
   const always =
     request.scope.kind === "edits"
       ? "Yes, allow all edits during this session"
@@ -50,14 +52,15 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
   return {
     rows: (cols, maxRows) => {
       // the choices first (title, blank, options, blank, hint); the preview gets what is left
-      const choices = picker.options.length + 4 + (request.scope.kind === "once" ? 1 : 0);
+      const choices = picker.options.length + 4 + (request.scope.kind === "once" ? 1 : 0) + (elsewhere ? 1 : 0);
       const room = Math.max(2, maxRows - choices - 2);
       const preview: string[] = [];
       if (request.command) preview.push(...wrapCommand(request.command, cols).slice(0, room));
       if (request.diff?.length) preview.push(...diffRows(request.diff, cols, Math.max(1, room - preview.length - 1)));
       // why there is no "don't ask again"
       const once = request.scope.kind === "once" ? [clip("   " + dim(`asks every time: ${request.scope.why}`, true), cols)] : [];
-      const head = [clip(" " + bold(request.title, true) + dim(` · ${request.tool} needs your permission`, true), cols), ...preview, ...once, ""];
+      const there = elsewhere ? [clip("   " + dim(`also open in ${elsewhere}: Accept or Reject it there, or answer here`, true), cols)] : [];
+      const head = [clip(" " + bold(request.title, true) + dim(` · ${request.tool} needs your permission`, true), cols), ...preview, ...once, ...there, ""];
       return { rows: [...head, ...pickerRows(picker, cols, choices)] };
     },
     key: (key) => {

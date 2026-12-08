@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { diffCount, lineDiff, type DiffLine } from "./diff.ts";
+import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
@@ -23,6 +24,8 @@ export interface PermissionRequest {
   /** What would change (a diff), or the command. */
   diff?: DiffLine[];
   command?: string;
+  /** The file a Write or an Edit would change, whole before and after: a linked editor shows it as a diff. */
+  file?: ProposedFile;
   /**
    * What "don't ask again" would cover in this session: every edit, the commands that start like this one (each
    * part of a line joined by && ; |), or nothing (outside the folder, or a command that can hide another: `why`).
@@ -45,10 +48,10 @@ export interface ToolResult {
 }
 
 /**
- * What plan mode keeps: the tools that look, Bash for the commands that only read (ls, git log…), and following or
- * stopping a command already in the background.
+ * What plan mode keeps: the tools that look, Bash for the commands that only read (ls, git log…), following or
+ * stopping a command already in the background, and the problems a linked editor shows.
  */
-const READ_ONLY = new Set(["Read", "Glob", "Grep", "Bash", "BashOutput", "KillBash"]);
+const READ_ONLY = new Set(["Read", "Glob", "Grep", "Bash", "BashOutput", "KillBash", "Diagnostics"]);
 const MAX_LINES = 2000;
 const MAX_LINE = 2000;
 const MAX_OUTPUT = 30_000;
@@ -106,6 +109,28 @@ export const TOOL_SPECS: ToolSpec[] = [
   spec("KillBash", "Stops a background command and what it started.", { bash_id: string("The id Bash gave, such as b1") }, ["bash_id"]),
 ];
 
+/**
+ * Only while an editor is linked (core/editor.ts): Claude Code has it as its extension's getDiagnostics; Kli, which
+ * has no MCP yet, as a tool of its own.
+ */
+export const DIAGNOSTICS_SPEC: ToolSpec = spec(
+  "Diagnostics",
+  "The problems the person's editor shows (errors and warnings of its language servers), with the line and the message. Give file_path for one file; without it, every file of the working directory the editor has problems for. Use it after changing code, to see whether the editor found errors, before a build or the tests. Right after an edit the editor may take a moment to check the file again.",
+  { file_path: string("One file, absolute or relative to the working directory (default: all the editor knows)") },
+  [],
+);
+
+/** The editor the person works in, when Kli is linked to one (core/editor.ts). */
+export interface WorkspaceEditor {
+  /** "Visual Studio Code". */
+  name: string;
+  /** Shows an edit as a diff to accept or reject: undefined when it closed without a choice, or the editor went away. */
+  review(file: ProposedFile, title: string, signal: AbortSignal): Promise<"yes" | "no" | undefined>;
+  diagnostics(file?: string): Promise<FileProblems[]>;
+  /** What the model should hear with the person's message: the file in front and the lines selected (core/editor.ts). */
+  context?(root: string): { text: string; file: string; lines?: string } | undefined;
+}
+
 const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 const cut = (text: string, max = MAX_OUTPUT) => (text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text);
 
@@ -141,8 +166,13 @@ export function sameButSpaces(file: string, old: string): { from: number; to: nu
 /** The working folder and what has been allowed in it during the session. */
 export class Workspace {
   mode: PermissionMode = "default";
-  /** Asks the person; without it (no terminal), whatever needs permission is refused. */
-  ask?: (request: PermissionRequest) => Promise<Answer>;
+  /**
+   * Asks the person; without it (no terminal), whatever needs permission is refused. `signal`: the question was
+   * answered elsewhere (in the linked editor), and leaves the screen.
+   */
+  ask?: (request: PermissionRequest, signal?: AbortSignal) => Promise<Answer>;
+  /** The editor Kli is linked to: an edit opens there too, the problems it shows are a tool. */
+  editor?: WorkspaceEditor;
   /** Why no one is asked, said when something is refused for that (default: there is no terminal). */
   alone?: string;
   /** The box the commands run in (a node that writes: core/fence.ts). */
@@ -184,7 +214,8 @@ export class Workspace {
 
   /** The tools to offer: in plan mode, only the ones that look. */
   specs(): ToolSpec[] {
-    return this.mode === "plan" ? TOOL_SPECS.filter((t) => READ_ONLY.has(t.name)) : TOOL_SPECS;
+    const all = this.editor ? [...TOOL_SPECS, DIAGNOSTICS_SPEC] : TOOL_SPECS;
+    return this.mode === "plan" ? all.filter((t) => READ_ONLY.has(t.name)) : all;
   }
 
   /** "file_path" as an absolute path, and whether it is inside the working folder. */
@@ -218,7 +249,7 @@ export class Workspace {
       await before;
       if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
       if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
-      const answer = await this.ask(request);
+      const answer = await this.answer(request);
       if (answer === "no") return { ok: false, refused: true, output: "The person refused this action. Stop and wait for their instructions.", summary: "refused" };
       if (answer === "always") {
         if (s.kind === "edits") this.edits = true;
@@ -226,6 +257,30 @@ export class Workspace {
       }
     } finally {
       done();
+    }
+  }
+
+  /**
+   * The person's answer: on screen, and, for an edit with an editor linked, in the editor too, as a diff with Accept
+   * and Reject; whichever comes first, and the other place lets the question go. A diff closed without a choice, or
+   * an editor that goes away, leaves the screen to answer.
+   */
+  private async answer(request: PermissionRequest): Promise<Answer> {
+    const ask = this.ask!;
+    const editor = this.editor;
+    if (!editor || !request.file) return ask(request);
+    const answered = new AbortController();
+    const never = new Promise<never>(() => {});
+    try {
+      return await Promise.race([
+        ask(request, answered.signal),
+        editor.review(request.file, request.title, answered.signal).then(
+          (a) => a ?? never,
+          () => never,
+        ),
+      ]);
+    } finally {
+      answered.abort();
     }
   }
 
@@ -263,6 +318,8 @@ export class Workspace {
           return this.bashOutput(i);
         case "KillBash":
           return await this.killBash(i);
+        case "Diagnostics":
+          return await this.diagnostics(i);
         default:
           return { ok: false, output: `There is no tool called ${call.name}. The tools are ${this.specs().map((t) => t.name).join(", ")}.`, summary: "unknown tool" };
       }
@@ -310,7 +367,7 @@ export class Workspace {
     if (exists && !this.read.has(abs)) return { ok: false, output: `${shown} already exists and was not read in this session: Read it first, then Write or Edit it.`, summary: "read it first" };
     const before = exists ? readFileSync(abs, "utf8") : "";
     const diff = lineDiff(before, content);
-    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, scope: inside ? { kind: "edits" } : { kind: "outside" } });
+    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, file: { path: abs, before, after: content }, scope: inside ? { kind: "edits" } : { kind: "outside" } });
     if (stop) return { ...stop, diff };
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
@@ -345,11 +402,36 @@ export class Workspace {
     if (count > 1 && !i.replace_all) return { ok: false, output: `old_string appears ${count} times in ${shown}: give more surrounding text to make it unique, or set replace_all.`, summary: `found ${count} times` };
     const after = i.replace_all ? before.split(old).join(next) : before.replace(old, () => next);
     const diff = lineDiff(before, after);
-    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, scope: inside ? { kind: "edits" } : { kind: "outside" } });
+    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, file: { path: abs, before, after }, scope: inside ? { kind: "edits" } : { kind: "outside" } });
     if (stop) return { ...stop, diff };
     writeFileSync(abs, after);
     const { added, removed } = diffCount(diff);
     return { ok: true, output: `Edited ${shown}${count > 1 ? ` (${count} places)` : ""}`, summary: `Edited ${shown}: +${added} −${removed}`, diff };
+  }
+
+  /** The problems the linked editor shows, by file: one asked for (outside the folder, it asks as Read does), or all of the folder. */
+  private async diagnostics(i: Record<string, unknown>): Promise<ToolResult> {
+    if (!this.editor) return { ok: false, output: "No editor is linked to Kli now, so there are no editor problems to read: run the project's checks with Bash instead.", summary: "no editor linked" };
+    const one = i.file_path !== undefined && i.file_path !== "" ? this.where(i.file_path) : undefined;
+    if (one) {
+      const stop = await this.outside("Diagnostics", one.shown, one.inside);
+      if (stop) return stop;
+    }
+    const files = (await this.editor.diagnostics(one?.abs))
+      .map((f) => ({ ...f, at: this.where(f.file) }))
+      // without a file, only the folder's: the editor may have others open
+      .filter((f) => f.problems.length && (one || f.at.inside));
+    const count = files.reduce((n, f) => n + f.problems.length, 0);
+    if (!count) return { ok: true, output: `${this.editor.name} shows no problems${one ? ` in ${one.shown}` : " in the working directory"}.`, summary: "no problems" };
+    const shown = files.slice(0, 50).map((f) => {
+      const rows = f.problems.slice(0, 100).map((p) => `  ${p.line + 1}:${p.character + 1} ${p.severity} ${p.message.replace(/\s*\n\s*/g, " ")}${p.source || p.code ? ` (${[p.source, p.code].filter(Boolean).join(" ")})` : ""}`);
+      if (f.problems.length > 100) rows.push(`  … ${f.problems.length - 100} more`);
+      return `${f.at.shown}\n${rows.join("\n")}`;
+    });
+    if (files.length > 50) shown.push(`… ${files.length - 50} more files`);
+    const errors = files.reduce((n, f) => n + f.problems.filter((p) => p.severity === "error").length, 0);
+    const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+    return { ok: true, output: cut(shown.join("\n")), summary: `${many(count, "problem")}${errors ? ` (${many(errors, "error")})` : ""} in ${many(files.length, "file")}` };
   }
 
   private async glob(i: Record<string, unknown>): Promise<ToolResult> {

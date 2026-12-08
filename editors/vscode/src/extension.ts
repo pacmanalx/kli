@@ -3,7 +3,9 @@
  * text, `kli lsp` gives the rest (the problems as you type, the hover, the completion, the definition, the last run's
  * measures above each line, the colors of what a model is asked), Run, Dry and Replay call kli run as a task, Open
  * builder shows kli runbookbuilder's page in a panel, opened again when VS Code is, and F5 debugs the runbook open with
- * kli dap (Ctrl+F5 runs it there, with no stops).
+ * kli dap (Ctrl+F5 runs it there, with no stops). And a kli in the window's terminal links to it (ide.ts): its edits
+ * open here as diffs to accept, the selection goes with the message, and VS Code's problems are a tool. For that the
+ * extension starts with VS Code; the language server waits for the first runbook.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -13,6 +15,7 @@ import * as vscode from "vscode";
 import { LanguageClient, TransportKind, type LanguageClientOptions, type ServerOptions } from "vscode-languageclient/node";
 import { builderPage, frameAddress, readAddress, themeOf, type BuilderAddress, type BuilderState } from "./builder.ts";
 import { argsOf, kliCommand, SESSION_ID, type KliRun } from "./command.ts";
+import { IdeLink } from "./ide.ts";
 
 let client: LanguageClient | undefined;
 
@@ -24,14 +27,8 @@ const starting = new Set<string>();
 const PANEL = "kli.runbookBuilder";
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const kli = vscode.workspace.getConfiguration("kli").get<string>("path") || "kli";
-  const server: ServerOptions = { command: kli, args: ["lsp"], transport: TransportKind.stdio };
-  const options: LanguageClientOptions = {
-    documentSelector: [{ scheme: "file", language: "runbook" }],
-    // an included runbook or a skill that changes on the disk changes the problems of the runbooks that use it
-    synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/{*.runbook,SKILL.md}") },
-  };
-  client = new LanguageClient("kli", "Kli runbooks", server, options);
+  // the link for a kli in the terminal, as kli.ide says
+  void new IdeLink(context).apply();
   context.subscriptions.push(
     vscode.commands.registerCommand("kli.runbook.run", (uri?: vscode.Uri) => run(uri, "run")),
     vscode.commands.registerCommand("kli.runbook.dry", (uri?: vscode.Uri) => run(uri, "dry")),
@@ -64,6 +61,31 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       for (const b of builders.values()) void b.panel.webview.postMessage({ type: "kli-theme", theme: themeOf(t.kind) });
     }),
   );
+  // kli lsp starts with the first runbook open: a window with none has no server
+  if (vscode.workspace.textDocuments.some((d) => d.languageId === "runbook")) await startLanguage(context);
+  else {
+    const waiting = vscode.workspace.onDidOpenTextDocument((d) => {
+      if (d.languageId !== "runbook") return;
+      waiting.dispose();
+      void startLanguage(context);
+    });
+    context.subscriptions.push(waiting);
+  }
+}
+
+/** kli lsp, for the runbooks: the problems as you type, the hover, the completion, the lenses, the colors. */
+async function startLanguage(context: vscode.ExtensionContext): Promise<void> {
+  if (client) return;
+  const kli = kliPath();
+  const server: ServerOptions = { command: kli, args: ["lsp"], transport: TransportKind.stdio };
+  const watcher = vscode.workspace.createFileSystemWatcher("**/{*.runbook,SKILL.md}");
+  context.subscriptions.push(watcher);
+  const options: LanguageClientOptions = {
+    documentSelector: [{ scheme: "file", language: "runbook" }],
+    // an included runbook or a skill that changes on the disk changes the problems of the runbooks that use it
+    synchronize: { fileEvents: watcher },
+  };
+  client = new LanguageClient("kli", "Kli runbooks", server, options);
   try {
     await client.start();
   } catch (e) {

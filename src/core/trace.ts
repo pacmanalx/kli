@@ -9,7 +9,8 @@ import { join } from "node:path";
 export type TraceEvent =
   /** `profile` only in sessions from before locations. */
   | { type: "start"; user: string; surface: string; profile?: string }
-  | { type: "prompt"; content?: string }
+  /** `editor`: the file of the linked editor, and the lines selected in it, that went with the words. */
+  | { type: "prompt"; content?: string; editor?: { file: string; lines?: string } }
   | { type: "request"; provider: string; model: string; messages: number }
   | {
       type: "response";

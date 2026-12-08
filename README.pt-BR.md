@@ -26,7 +26,9 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
 - **Um harness que funciona como o Claude Code.** Read, Glob, Grep, Write, Edit e Bash com pedido de permissão,
   Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano
   (o modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
-  `CLAUDE.local.md`.
+  `CLAUDE.local.md`. No terminal do VS Code, ele se liga ao editor, como o Claude Code: as edições abrem lá como
+  diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, e os problemas do
+  editor viram uma ferramenta.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -59,7 +61,8 @@ bun install && bun test && bun run build      # dist/kli
 Prefere que a sua IA faça? Diga ao Claude Code ou ao Antigravity: *"Leia o docs/instalacao.md de
 https://github.com/pacmanalx/kli e instale o Kli para mim."*
 
-A extensão do VS Code para os runbooks também vem em cada release: `code --install-extension kli-runbook-<versão>.vsix`.
+A extensão do VS Code também vem em cada release: `code --install-extension kli-runbook-<versão>.vsix`. Ela liga o
+VS Code a um `kli` no terminal dele e traz a linguagem e o depurador dos runbooks.
 
 ## Começo rápido
 
@@ -372,11 +375,12 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
 | `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |
+| `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |
 | Shift+Tab | padrão → aceitar edições → plan mode |
 | `!comando` | você roda um comando, com o terminal (senha e login funcionam); o modelo recebe o que apareceu |
 | Esc | para a resposta (todos os nós de uma stack) |
-| Ctrl+B | manda para o segundo plano um comando ou um runbook que está rodando |
+| Ctrl+B | manda para o segundo plano um comando, um runbook ou um CLI que está trabalhando |
 
 Os CLIs de programação trabalham como agentes na pasta onde o `kli` roda, com as próprias ferramentas, permissões e
 logins (o Claude Code e o Antigravity com `--dangerously-skip-permissions`; no plan mode, só leem). Os modelos locais
@@ -431,3 +435,8 @@ só o lab guarda os experimentos, os aprendizados e as notas de desenho que aind
 ## Licença
 
 [MIT](LICENSE.md) © 2026 Alexandre Pereira
+
+O retrato que o `/jobs` mostra (`src/cli/portrait.ts`) é desenhado em texto a partir da foto
+[Steve Jobs Headshot 2010](https://commons.wikimedia.org/wiki/File:Steve_Jobs_Headshot_2010-CROP_(cropped_2).jpg), de
+Matt Yohe, com a licença [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Esse desenho é distribuído
+sob a mesma licença, CC BY-SA 3.0, e não sob a MIT.

@@ -58,7 +58,7 @@ import {
   type StackRunner,
   type StoredEvent,
 } from "../core/index.ts";
-import { ArgsError, buildPrompt, HELP, parseArgs, type Args } from "./args.ts";
+import { ArgsError, buildPrompt, helpText, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
@@ -73,6 +73,9 @@ import { startRunbookBuilder } from "./runbookbuilder/server.ts";
 import { bold, dim, footer, green, measures, nodeLine, red, rescueLine, stackFailure, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
 
 export const EXIT = { ok: 0, failure: 1, usage: 2, interrupted: 130 } as const;
+
+/** A terminal's width, for rows that break under their column; into a pipe or a file, nothing breaks. */
+const widthOf = (stream: NodeJS.WriteStream) => (stream.isTTY && stream.columns ? stream.columns : Infinity);
 
 function openCore(): Core {
   const path = findConfig();
@@ -458,7 +461,7 @@ function describeEvent(e: StoredEvent): string {
     case "start":
       return `${time}  start        ${e.user} · ${e.surface}${e.profile ? ` · ${e.profile}` : ""}`;
     case "prompt":
-      return `${time}  prompt       ${short(e.content)}`;
+      return `${time}  prompt       ${short(e.content)}${e.editor ? ` · with ${e.editor.lines ? `${e.editor.lines} of ` : ""}${e.editor.file} from the editor` : ""}`;
     case "request":
       return `${time}  request      ${e.provider} · ${e.model} · ${e.messages} messages`;
     case "response": {
@@ -478,7 +481,7 @@ function describeEvent(e: StoredEvent): string {
     case "shell":
       return `${time}  shell        ! ${e.command} · ${secs(e.ms)} · exit ${e.code ?? "none"}`;
     case "later":
-      return `${time}  later        ${e.provider} went on after its answer${e.error ? ` · ✕ ${e.error}` : ""}  ${short(e.content)}`;
+      return `${time}  later        ${e.provider} went on in the background${e.error ? ` · ✕ ${e.error}` : ""}  ${short(e.content)}`;
     case "apply":
       return `${time}  apply        ${e.files.length} file${e.files.length === 1 ? "" : "s"} +${e.added} −${e.removed} to the folder${e.patch ? ` · ${e.patch}` : ""}`;
     case "ground":
@@ -558,7 +561,7 @@ function showSessions(core: Core, id: string | undefined, json: boolean): number
     // a runbook's run ends with the measures of each line
     if (!json)
       for (const e of events)
-        if (e.type === "runbook" && e.phase === "end" && e.lines?.length) console.log(measuresRows(e.lines, color, e.name).join("\n"));
+        if (e.type === "runbook" && e.phase === "end" && e.lines?.length) console.log(measuresRows(e.lines, color, e.name, widthOf(process.stdout)).join("\n"));
     return EXIT.ok;
   }
   const summary = listSessions(dir).map((s) => {
@@ -703,7 +706,7 @@ async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   switch (args.command) {
     case "help":
-      console.log(HELP);
+      console.log(helpText(process.stdout.isTTY && process.stdout.columns ? process.stdout.columns : 100, useColor(process.stdout)));
       return EXIT.ok;
     case "version":
       console.log(pkg.version);
@@ -903,7 +906,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     // check() runs where kli runs: what it finds there, said before anything runs
     const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;
     const solve = checked.calls.has("solve") ? { solvers: core.config.solvers ?? {}, fence: solverFence() } : undefined;
-    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check, prereg ? undefined : args.seed, args.vars, solve));
+    console.log(dryRun(checked, file, { model, decide }, useColor(process.stdout), (ref) => servedByOllama(core, ref), check, prereg ? undefined : args.seed, args.vars, solve, widthOf(process.stdout)));
     if (prereg) console.log(dim(`pre-registered in ${prereg.file}: the seed comes from NIST's first pulse from ${shownTime(new Date(prereg.p.pulse.from))} on`, useColor(process.stdout)));
     return EXIT.ok;
   }
@@ -971,7 +974,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
     console.log(JSON.stringify({ session: trace.id, ...rest, ...(error && { error: error.message, line: error.at?.line }), ...(rescue && { rescue }) }, null, 2));
   } else {
     // the measures of each line, when a line ran more than once (one run of each says nothing the run did not show)
-    if (r.lines.some((l) => l.runs > 1)) process.stderr.write(measuresRows(r.lines, err, runner.name).join("\n") + "\n");
+    if (r.lines.some((l) => l.runs > 1)) process.stderr.write(measuresRows(r.lines, err, runner.name, widthOf(process.stderr)).join("\n") + "\n");
     process.stderr.write(runbookFooter(runner.name, r, trace.id, err) + "\n");
     const seeded = seedLine(r, err);
     if (seeded) process.stderr.write(seeded + "\n");

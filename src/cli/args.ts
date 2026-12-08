@@ -1,4 +1,5 @@
 import { SEED_FORMAT, seedOf } from "../core/index.ts";
+import { blockRows, type Block } from "./output.ts";
 
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
 export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "lsp" | "dap" | "help" | "version";
@@ -166,46 +167,64 @@ export function buildPrompt(prompt: string | undefined, input: string): string {
   return `<input>\n${context}\n</input>\n\n${prompt.trim()}`;
 }
 
-export const HELP = `kli
+/** kli --help: what kli does from the shell, the options, and where its files are. */
+export const HELP: readonly Block[] = [
+  {
+    title: "Usage",
+    pairs: [
+      ['kli "prompt"', "answer and exit"],
+      ["kli", "start an interactive session (/help there lists its commands and keys)"],
+      ['cat x | kli "prompt"', "piped input becomes context"],
+      ["kli init", "find the CLIs and local servers on this machine and write a config with example stacks"],
+      ["kli locations", "where inference runs: locations, their providers, credentials"],
+      ["kli models [where]", "the models a location or provider offers (kli models mac/ollama)"],
+      ["kli check [where]", "send a one-word prompt to each provider's model (or to one)"],
+      ["kli sessions [id]", "list recent sessions, or show one session's trace"],
+      ["kli stats [--days N]", "charts from the traces: outcomes, latency and tokens by model, answers per day"],
+      ["kli stackbuilder", "a page in the browser to draw the stacks as graphs, test them and save them"],
+      ["kli runbookbuilder [file]", "a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried (--json: the address as JSON and no browser, for an editor that shows the page; the VS Code extension)"],
+      ["kli run <file> [a=b…]", 'run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")'],
+      ["kli run --dry <file>", "check a runbook and list where it asks a model, and which one, without asking"],
+      ["kli prereg <file> [a=b…] --pulse <time>", "pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed"],
+      ["kli lsp", "the language server of runbooks, for an editor (the VS Code extension starts it)"],
+      ["kli dap", "the debugger of runbooks, for an editor (F5 in the VS Code extension starts it): breakpoints, the variables, a question's request and answer with its P, an answer forced, a step back in time"],
+      ["kli golem", "show the mascot and its poses"],
+    ],
+  },
+  {
+    title: "Options",
+    pairs: [
+      ["-m, --model <model>", "use this model this time: location/provider/model (e.g. mac/ollama/lfm3); /model sets the default"],
+      ["--stack <name>", 'let this stack answer this time (the config\'s "stack" answers when there is one)'],
+      ["-p, --print", "answer and exit, never start a session"],
+      ["--permission-mode <m>", "default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)"],
+      ["--seed <hex>", "kli run with an earlier run's seed: the same draws, and the same answers where a server takes a seed"],
+      ["--prereg <file>", "kli run as pre-registered: the seed from its pulse (waited for), refused if the run differs"],
+      ["--replay [session]", "kli run following a run from its trace (the runbook's last, or the one in that session): its answers and what it changed come back, up to the first step that differs; from there on it runs"],
+      ["--json", "machine-readable output"],
+      ["-h, --help", "show this help"],
+      ["-v, --version", "show the version"],
+    ],
+  },
+  {
+    title: "Files",
+    pairs: [
+      ["config", "$KLI_CONFIG, ./kli.json or ~/.kli/config.json (kli init writes one)"],
+      ["API keys", "~/.kli/.env ($KLI_ENV)"],
+      ["sessions", "~/.kli/sessions/<id>.jsonl"],
+    ],
+  },
+  {
+    title: "Environment",
+    pairs: [
+      ["KLI_ANIMATION=off", "keeps the golem still"],
+      ["KLI_THEME=light|dark", "forces the chart palette"],
+    ],
+    lines: ["Tools: Read, Glob and Grep freely in the folder where kli runs; Write, Edit and Bash ask first (Shift+Tab in a session: accept edits, plan)."],
+  },
+];
 
-Usage:
-  kli "prompt"            answer and exit
-  kli                     start an interactive session
-  cat x | kli "prompt"    piped input becomes context
-  kli init                find the CLIs and local servers on this machine and write a config with example stacks
-  kli locations           where inference runs: locations, their providers, credentials
-  kli models [where]      the models a location or provider offers (kli models mac/ollama)
-  kli check [where]       send a one-word prompt to each provider's model (or to one)
-  kli sessions [id]       list recent sessions, or show one session's trace
-  kli stats [--days N]    charts from the traces: outcomes, latency and tokens by model, answers per day
-  kli stackbuilder        a page in the browser to draw the stacks as graphs, test them and save them
-  kli runbookbuilder [f]  a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried
-                          (--json: the address as JSON and no browser, for an editor that shows the page; the VS Code extension)
-  kli run <file> [a=b…]   run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")
-  kli run --dry <file>    check a runbook and list where it asks a model, and which one, without asking
-  kli prereg <file> [a=b…] --pulse <time>
-                          pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed
-  kli lsp                 the language server of runbooks, for an editor (the VS Code extension starts it)
-  kli dap                 the debugger of runbooks, for an editor (F5 in the VS Code extension starts it): breakpoints,
-                          the variables, a question's request and answer with its P, an answer forced, a step back in time
-  kli golem               show the mascot and its poses
-
-Options:
-  -m, --model <model>     use this model this time: location/provider/model (e.g. mac/ollama/lfm3); /model sets the default
-      --stack <name>      let this stack answer this time (the config's "stack" answers when there is one)
-  -p, --print             answer and exit, never start a session
-      --permission-mode <m>  default (ask before writing or running), acceptEdits (file edits without asking), plan (read only)
-      --seed <hex>        kli run with an earlier run's seed: the same draws, and the same answers where a server takes a seed
-      --prereg <file>     kli run as pre-registered: the seed from its pulse (waited for), refused if the run differs
-      --replay [session]  kli run following a run from its trace (the runbook's last, or the one in that session): its
-                          answers and what it changed come back, up to the first step that differs; from there on it runs
-      --json              machine-readable output
-  -h, --help              show this help
-  -v, --version           show the version
-
-In a session: /model [name] · /stats · /new (or /clear) · /status · /help · /exit (or /quit) · Esc/Ctrl+C stops the response
-Tools: Read, Glob and Grep freely in the folder where kli runs; Write, Edit and Bash ask first (Shift+Tab: accept edits, plan)
-
-Config: $KLI_CONFIG, ./kli.json or ~/.kli/config.json (kli init writes one) · API keys: ~/.kli/.env ($KLI_ENV)
-KLI_ANIMATION=off keeps the golem still · KLI_THEME=light|dark forces the chart palette
-Sessions: ~/.kli/sessions/<id>.jsonl`;
+/** The help for a terminal this wide: the titles at the margin, the pairs in two columns under them. */
+export function helpText(width: number, color: boolean): string {
+  return ["kli", "", ...blockRows(HELP, width, color, 2)].join("\n");
+}

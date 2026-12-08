@@ -22,10 +22,23 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   expect(custom).toEqual(["question", "task"]);
   for (const t of custom) expect(TOKEN_TYPES).toContain(t);
   expect(manifest.contributes.semanticTokenScopes[0].scopes.question).toEqual(["entity.name.function.question.runbook"]);
-  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry", "kli.runbook.replay", "kli.runbook.debug", "kli.runbook.builder"]);
-  expect(manifest.contributes.menus["editor/title"].map((m: { command: string }) => m.command)).toEqual(["kli.runbook.builder", "kli.runbook.dry", "kli.runbook.run", "kli.runbook.replay"]);
-  // a builder's panel that VS Code opens again wakes the extension up, and so does F5 (kli dap)
-  expect(manifest.activationEvents).toEqual(["onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"]);
+  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry", "kli.runbook.replay", "kli.runbook.debug", "kli.runbook.builder", "kli.diff.accept", "kli.diff.reject"]);
+  expect(manifest.contributes.menus["editor/title"].map((m: { command: string }) => m.command)).toEqual(["kli.runbook.builder", "kli.runbook.dry", "kli.runbook.run", "kli.runbook.replay", "kli.diff.accept", "kli.diff.reject"]);
+  // the extension starts with VS Code, for the link to a kli in its terminal; a builder's panel that VS Code opens
+  // again wakes it up too, and so does F5 (kli dap)
+  expect(manifest.activationEvents).toEqual(["onStartupFinished", "onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"]);
+  // Accept and Reject only on the title of a diff Kli opened; kli.ide turns the link off
+  const ide = readFileSync(join(ext, "src/ide.ts"), "utf8");
+  for (const c of ["accept", "reject"]) {
+    expect(manifest.contributes.menus["editor/title"]).toContainEqual(expect.objectContaining({ command: `kli.diff.${c}`, when: "resourceScheme == kli-diff" }));
+    expect(ide).toContain(`registerCommand("kli.diff.${c}"`);
+  }
+  expect(ide).toContain('const SCHEME = "kli-diff"');
+  expect(manifest.contributes.configuration.properties["kli.ide"]).toMatchObject({ type: "boolean", default: true });
+  expect(ide).toContain('getConfiguration("kli").get<boolean>("ide", true)');
+  // the terminals get the window's file, the name Kli reads
+  expect(ide).toContain('env.replace("KLI_IDE", server.lock)');
+  expect(readFileSync(join(import.meta.dir, "..", "src", "cli", "tui.ts"), "utf8")).toContain("process.env.KLI_IDE");
   expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('registerWebviewPanelSerializer(PANEL');
   // Open builder: first on a runbook's title, on a .runbook in the explorer, and in the palette with a folder open
   expect(manifest.contributes.menus["editor/title"][0]).toEqual({ command: "kli.runbook.builder", when: "editorLangId == runbook", group: "navigation@0" });

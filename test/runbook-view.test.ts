@@ -180,6 +180,20 @@ test("slice 3: a problem shown in the runbook it is in; --dry shows a call to an
     "  achar:L6  list<text>  4×  2.0s each  2 items 4 · ?? 2 · $0.012",
     "  L3        runbook     1×  0.1s each  0 inferences",
   ]);
+  // in a narrow terminal the answers go on under their own column, not back at the margin
+  expect(measuresRows(lines, false, "t", 70).slice(1, 3)).toEqual([
+    "  L14       bool        4×  0.5s each  yes 3 · no 1 · asked again 1 ·",
+    "                                       40→8 tokens",
+  ]);
+  // narrower still, the rest of the row goes just in from the margin: under its column it would not fit
+  expect(measuresRows(lines, false, "t", 60)[2]).toBe("    again 1 · 40→8 tokens");
+  // and --dry in a terminal too narrow for its table: each point on two rows, its token, model and where under it
+  expect(dryRun(deep, "t.runbook", { model: "a/b/big", decide: "a/b/small" }, false, undefined, undefined, undefined, undefined, undefined, 50).split("\n").slice(-4)).toEqual([
+    "  L4  meio()",
+    "      runbook · meio.runbook · 2 points · once",
+    "3 points where a model is asked, 2 of them in the",
+    "  runbooks it calls; nothing was asked now",
+  ]);
 });
 
 test("/runbook on the full screen: the head, the loop it is in, what it did, the last rows in sight, the background", () => {

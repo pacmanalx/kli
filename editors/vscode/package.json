@@ -1,8 +1,8 @@
 {
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
-  "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
-  "version": "0.27.0",
+  "description": "Kli in VS Code: a kli in the terminal links to the window (its edits open as diffs to accept or reject, the file and the lines selected go with your message, VS Code's problems are a tool), and the .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
+  "version": "0.28.0",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,
@@ -14,10 +14,10 @@
   "engines": {
     "vscode": "^1.91.0"
   },
-  "categories": ["Programming Languages", "Debuggers"],
-  "keywords": ["kli", "runbook", "llm"],
+  "categories": ["Programming Languages", "Debuggers", "AI"],
+  "keywords": ["kli", "runbook", "llm", "agent"],
   "main": "./dist/extension.js",
-  "activationEvents": ["onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"],
+  "activationEvents": ["onStartupFinished", "onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"],
   "contributes": {
     "languages": [
       {
@@ -53,14 +53,18 @@
       { "command": "kli.runbook.dry", "title": "Dry run: where it asks a model", "category": "Kli", "icon": "$(list-tree)" },
       { "command": "kli.runbook.replay", "title": "Replay: follow a run from its trace", "category": "Kli", "icon": "$(history)" },
       { "command": "kli.runbook.debug", "title": "Debug runbook", "category": "Kli", "icon": "$(debug-alt)" },
-      { "command": "kli.runbook.builder", "title": "Open runbook builder", "category": "Kli", "icon": "$(open-preview)" }
+      { "command": "kli.runbook.builder", "title": "Open runbook builder", "category": "Kli", "icon": "$(open-preview)" },
+      { "command": "kli.diff.accept", "title": "Accept Kli's edit", "category": "Kli", "icon": "$(check)" },
+      { "command": "kli.diff.reject", "title": "Reject Kli's edit", "category": "Kli", "icon": "$(close)" }
     ],
     "menus": {
       "editor/title": [
         { "command": "kli.runbook.builder", "when": "editorLangId == runbook", "group": "navigation@0" },
         { "command": "kli.runbook.dry", "when": "editorLangId == runbook", "group": "navigation@1" },
         { "command": "kli.runbook.run", "when": "editorLangId == runbook", "group": "navigation@2" },
-        { "command": "kli.runbook.replay", "when": "editorLangId == runbook", "group": "navigation@3" }
+        { "command": "kli.runbook.replay", "when": "editorLangId == runbook", "group": "navigation@3" },
+        { "command": "kli.diff.accept", "when": "resourceScheme == kli-diff", "group": "navigation@0" },
+        { "command": "kli.diff.reject", "when": "resourceScheme == kli-diff", "group": "navigation@1" }
       ],
       "editor/title/run": [
         { "command": "kli.runbook.debug", "when": "editorLangId == runbook", "group": "navigation@0" }
@@ -73,7 +77,9 @@
         { "command": "kli.runbook.dry", "when": "editorLangId == runbook" },
         { "command": "kli.runbook.replay", "when": "editorLangId == runbook" },
         { "command": "kli.runbook.debug", "when": "editorLangId == runbook" },
-        { "command": "kli.runbook.builder", "when": "editorLangId == runbook || workspaceFolderCount > 0" }
+        { "command": "kli.runbook.builder", "when": "editorLangId == runbook || workspaceFolderCount > 0" },
+        { "command": "kli.diff.accept", "when": "resourceScheme == kli-diff" },
+        { "command": "kli.diff.reject", "when": "resourceScheme == kli-diff" }
       ]
     },
     "breakpoints": [{ "language": "runbook" }],
@@ -144,6 +150,11 @@
           "type": "string",
           "default": "kli",
           "description": "The kli binary: its name in the PATH, or its full path."
+        },
+        "kli.ide": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let a kli started in this window's terminal (or linked with /ide) open its edits here as diffs to accept or reject, receive the file in front and the lines selected (only files inside its folder), and read the problems VS Code shows."
         },
         "kli.runbook.permissionMode": {
           "type": "string",
