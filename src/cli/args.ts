@@ -1,7 +1,7 @@
 import { SEED_FORMAT, seedOf } from "../core/index.ts";
 
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
-export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "lsp" | "help" | "version";
+export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "lsp" | "dap" | "help" | "version";
 
 export interface Args {
   command: Command;
@@ -50,6 +50,7 @@ const SUBCOMMANDS: Partial<Record<Command, number>> = { init: 0, locations: 0, m
 export function parseArgs(argv: string[]): Args {
   // the editor starts the language server with its own flags (--stdio, --clientProcessId=…): all of them are its
   if (argv[0] === "lsp") return { command: "lsp", print: false, json: false };
+  if (argv[0] === "dap") return { command: "dap", print: false, json: false };
   const positional: string[] = [];
   let json = false;
   let print = false;
@@ -185,6 +186,8 @@ Usage:
   kli prereg <file> [a=b…] --pulse <time>
                           pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed
   kli lsp                 the language server of runbooks, for an editor (the VS Code extension starts it)
+  kli dap                 the debugger of runbooks, for an editor (F5 in the VS Code extension starts it): breakpoints,
+                          the variables, a question's request and answer with its P, an answer forced, a step back in time
   kli golem               show the mascot and its poses
 
 Options:

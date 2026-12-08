@@ -1,8 +1,8 @@
 {
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
-  "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, and the runbook builder in a panel.",
-  "version": "0.26.0",
+  "description": "Kli's .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
+  "version": "0.27.0",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,
@@ -14,10 +14,10 @@
   "engines": {
     "vscode": "^1.91.0"
   },
-  "categories": ["Programming Languages"],
+  "categories": ["Programming Languages", "Debuggers"],
   "keywords": ["kli", "runbook", "llm"],
   "main": "./dist/extension.js",
-  "activationEvents": ["onWebviewPanel:kli.runbookBuilder"],
+  "activationEvents": ["onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"],
   "contributes": {
     "languages": [
       {
@@ -52,6 +52,7 @@
       { "command": "kli.runbook.run", "title": "Run runbook", "category": "Kli", "icon": "$(play)" },
       { "command": "kli.runbook.dry", "title": "Dry run: where it asks a model", "category": "Kli", "icon": "$(list-tree)" },
       { "command": "kli.runbook.replay", "title": "Replay: follow a run from its trace", "category": "Kli", "icon": "$(history)" },
+      { "command": "kli.runbook.debug", "title": "Debug runbook", "category": "Kli", "icon": "$(debug-alt)" },
       { "command": "kli.runbook.builder", "title": "Open runbook builder", "category": "Kli", "icon": "$(open-preview)" }
     ],
     "menus": {
@@ -61,6 +62,9 @@
         { "command": "kli.runbook.run", "when": "editorLangId == runbook", "group": "navigation@2" },
         { "command": "kli.runbook.replay", "when": "editorLangId == runbook", "group": "navigation@3" }
       ],
+      "editor/title/run": [
+        { "command": "kli.runbook.debug", "when": "editorLangId == runbook", "group": "navigation@0" }
+      ],
       "explorer/context": [
         { "command": "kli.runbook.builder", "when": "resourceExtname == .runbook", "group": "navigation@9" }
       ],
@@ -68,12 +72,59 @@
         { "command": "kli.runbook.run", "when": "editorLangId == runbook" },
         { "command": "kli.runbook.dry", "when": "editorLangId == runbook" },
         { "command": "kli.runbook.replay", "when": "editorLangId == runbook" },
+        { "command": "kli.runbook.debug", "when": "editorLangId == runbook" },
         { "command": "kli.runbook.builder", "when": "editorLangId == runbook || workspaceFolderCount > 0" }
       ]
     },
-    "keybindings": [
-      { "command": "kli.runbook.run", "key": "f5", "when": "editorLangId == runbook && !inDebugMode" },
-      { "command": "kli.runbook.run", "key": "ctrl+f5", "when": "editorLangId == runbook && !inDebugMode" }
+    "breakpoints": [{ "language": "runbook" }],
+    "debuggers": [
+      {
+        "type": "kli",
+        "label": "Kli runbook",
+        "languages": ["runbook"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "The runbook to debug.", "default": "${file}" },
+              "args": {
+                "type": ["object", "array"],
+                "description": "main's arguments: { \"name\": \"value\" } or [\"name=value\", …]. None: main's defaults, or the arguments of the run replayed.",
+                "default": {}
+              },
+              "cwd": { "type": "string", "description": "The folder the runbook works in, as kli run's: the files it reads and writes, and its permission.", "default": "${workspaceFolder}" },
+              "permissionMode": {
+                "type": "string",
+                "enum": ["default", "acceptEdits", "plan"],
+                "description": "What the runbook may do, as kli run --permission-mode (no one is asked): default refuses what needs permission, acceptEdits lets file edits through, plan only reads. None: kli.runbook.permissionMode.",
+                "default": "default"
+              },
+              "stopOnEntry": { "type": "boolean", "description": "Stop at the first statement.", "default": false },
+              "replay": {
+                "type": ["boolean", "string"],
+                "description": "Follow a run from its trace, without asking a model or doing again what changed the folder: true for this runbook's last run, or a session's id (kli sessions lists them).",
+                "default": true
+              },
+              "model": { "type": "string", "description": "-m: the model when the runbook names none (location/provider/model)." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "kli", "request": "launch", "name": "Debug runbook", "program": "${file}", "cwd": "${workspaceFolder}" }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Kli: Debug runbook",
+            "description": "The runbook open, with breakpoints, the variables, and each question's request and answer",
+            "body": { "type": "kli", "request": "launch", "name": "Debug runbook", "program": "^\"\\${file}\"", "cwd": "^\"\\${workspaceFolder}\"" }
+          },
+          {
+            "label": "Kli: Debug the last run again",
+            "description": "The runbook's last run, followed from its trace without asking a model",
+            "body": { "type": "kli", "request": "launch", "name": "Debug the last run", "program": "^\"\\${file}\"", "cwd": "^\"\\${workspaceFolder}\"", "replay": true }
+          }
+        ]
+      }
     ],
     "taskDefinitions": [
       {

@@ -28,7 +28,7 @@ escreve.
 | `kli-ferramentas` | ferramentas, permissão, comandos, `!comando`, `AGENTS.md`/`CLAUDE.md`, CLIs como agentes |
 | `kli-fontes` | locais, provedores e modelos; configuração, SSH, túneis, chaves, reserva, protocolos |
 | `kli-stacks` | model stacks: o grafo de modelos, junção, várias saídas, medidas, rastro, `/stack` e `/stackbuilder` |
-| `kli-runbooks` | runbooks: a linguagem, o marcador `?("…")` (pedido e leitor medidos), as tarefas `!("…")`, a linha livre (o texto sozinho), o JSON, as skills do `#include`, o `think`, os fatores e desenhos, `kli run`, `--dry`, permissão e rastro; no editor, o `lang.ts`, o `kli lsp` e a extensão do VS Code |
+| `kli-runbooks` | runbooks: a linguagem, o marcador `?("…")` (pedido e leitor medidos), as tarefas `!("…")`, a linha livre (o texto sozinho), o JSON, as skills do `#include`, o `think`, os fatores e desenhos, `kli run`, `--dry`, permissão e rastro; no editor, o `lang.ts`, o `kli lsp`, o `kli dap` e a extensão do VS Code |
 | `kli-entrega` | testes isolados, conferência na tela e no Linux, docs, branch, commit, PR e release |
 
 ## Comandos

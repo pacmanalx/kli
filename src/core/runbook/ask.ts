@@ -237,6 +237,8 @@ export interface Decision {
   spread?: Spread | Unread;
   /** The answer came back from the trace of the run a replay follows: no model was asked. */
   replayed?: boolean;
+  /** A person forced the answer in the debugger (kli dap): in the place of asking, or over the model's answer. */
+  forced?: "instead" | "over";
 }
 
 export interface AskOptions {

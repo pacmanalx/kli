@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOKEN_TYPES } from "../src/cli/lsp.ts";
 import { builderPage, frameAddress, readAddress, themeOf } from "../editors/vscode/src/builder.ts";
-import { kliCommand, SESSION_ID } from "../editors/vscode/src/command.ts";
+import { argsOf, kliCommand, SESSION_ID } from "../editors/vscode/src/command.ts";
 
 const ext = join(import.meta.dir, "..", "editors", "vscode");
 const manifest = JSON.parse(readFileSync(join(ext, "package.json"), "utf8"));
@@ -22,19 +22,25 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   expect(custom).toEqual(["question", "task"]);
   for (const t of custom) expect(TOKEN_TYPES).toContain(t);
   expect(manifest.contributes.semanticTokenScopes[0].scopes.question).toEqual(["entity.name.function.question.runbook"]);
-  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry", "kli.runbook.replay", "kli.runbook.builder"]);
+  expect(manifest.contributes.commands.map((c: { command: string }) => c.command)).toEqual(["kli.runbook.run", "kli.runbook.dry", "kli.runbook.replay", "kli.runbook.debug", "kli.runbook.builder"]);
   expect(manifest.contributes.menus["editor/title"].map((m: { command: string }) => m.command)).toEqual(["kli.runbook.builder", "kli.runbook.dry", "kli.runbook.run", "kli.runbook.replay"]);
-  // a builder's panel that VS Code opens again wakes the extension up
-  expect(manifest.activationEvents).toEqual(["onWebviewPanel:kli.runbookBuilder"]);
+  // a builder's panel that VS Code opens again wakes the extension up, and so does F5 (kli dap)
+  expect(manifest.activationEvents).toEqual(["onWebviewPanel:kli.runbookBuilder", "onDebugResolve:kli", "onDebugDynamicConfigurations:kli"]);
   expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('registerWebviewPanelSerializer(PANEL');
   // Open builder: first on a runbook's title, on a .runbook in the explorer, and in the palette with a folder open
   expect(manifest.contributes.menus["editor/title"][0]).toEqual({ command: "kli.runbook.builder", when: "editorLangId == runbook", group: "navigation@0" });
   expect(manifest.contributes.menus["explorer/context"]).toEqual([{ command: "kli.runbook.builder", when: "resourceExtname == .runbook", group: "navigation@9" }]);
-  // F5 and Ctrl+F5 run the runbook open (until kli dap), and only there; Run and Dry go as a task of type kli
-  expect(manifest.contributes.keybindings).toEqual([
-    { command: "kli.runbook.run", key: "f5", when: "editorLangId == runbook && !inDebugMode" },
-    { command: "kli.runbook.run", key: "ctrl+f5", when: "editorLangId == runbook && !inDebugMode" },
-  ]);
+  // F5 is VS Code's own: it debugs the runbook open with kli dap (Ctrl+F5 runs it with no stops); Run goes as a task
+  expect(manifest.contributes.keybindings).toBeUndefined();
+  expect(manifest.contributes.breakpoints).toEqual([{ language: "runbook" }]);
+  const [debuggers] = manifest.contributes.debuggers;
+  expect(debuggers).toMatchObject({ type: "kli", languages: ["runbook"], initialConfigurations: [{ type: "kli", request: "launch", program: "${file}" }] });
+  // what launch.json takes is what kli dap reads
+  const dap = readFileSync(join(import.meta.dir, "..", "src", "cli", "dap.ts"), "utf8");
+  const launch = /export interface Launch \{([\s\S]*?)\n\}/.exec(dap)![1]!;
+  expect(Object.keys(debuggers.configurationAttributes.launch.properties).sort()).toEqual([...launch.matchAll(/^  (\w+)\??:/gm)].map((m) => m[1]!).filter((k) => k !== "noDebug").sort());
+  expect(manifest.contributes.menus["editor/title/run"]).toEqual([{ command: "kli.runbook.debug", when: "editorLangId == runbook", group: "navigation@0" }]);
+  expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('new vscode.DebugAdapterExecutable(kliPath(), ["dap"]');
   expect(manifest.contributes.taskDefinitions[0]).toMatchObject({ type: "kli", required: ["file"] });
   expect(Object.keys(manifest.contributes.taskDefinitions[0].properties)).toEqual(["file", "dry", "replay"]);
   expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('const definition = { type: "kli", file, dry: mode === "dry"');
@@ -69,6 +75,10 @@ test("Run, Dry and Replay: the kli run line each sends as a task, every name quo
   expect(kliCommand({ ...base, mode: "replay", session: "20261206-143512-a1b2", permissionMode: "plan" })).toBe("'/opt/kli' run 'runbooks/o'\\''la.runbook' --replay '20261206-143512-a1b2' --permission-mode plan");
   // the session's id as kli run --replay takes it (the start of one too), so what is typed never becomes main's argument
   for (const id of ["20261206-143512-a1b2", "20261206-1435"]) expect(SESSION_ID.test(id)).toBe(true);
+  // Debug asks main's arguments as Run does, and gives them to kli dap one by one, a quoted value with its spaces
+  expect(argsOf("  quem=Ana   n=3 ")).toEqual(["quem=Ana", "n=3"]);
+  expect(argsOf(`quem='Ana Maria' frase="olá, 'mundo'" vazio=""`)).toEqual(["quem=Ana Maria", "frase=olá, 'mundo'", "vazio="]);
+  expect(argsOf("")).toEqual([]);
   for (const id of ["ontem", "2026-12-06", "20261206-143512 x=1", "20261206"]) expect(SESSION_ID.test(id)).toBe(false);
 });
 

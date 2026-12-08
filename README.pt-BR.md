@@ -37,7 +37,7 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
 - **Runbooks.** Um programa num arquivo `.runbook`: o Kli roda as variáveis, os laços, o `switch` e as somas, e um
   modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais forte
   com a escrita. O `kli run` roda, o `--dry` mostra onde ele perguntaria a um modelo sem perguntar, e você escreve no
-  navegador (`kli runbookbuilder`) ou no VS Code.
+  navegador (`kli runbookbuilder`) ou no VS Code, onde o F5 o depura.
 
 ## Instalar
 
@@ -311,13 +311,16 @@ tirado do programa e cada pergunta experimentada sozinha em modelos lado a lado,
 
 No VS Code, a extensão (`kli-runbook-<versão>.vsix`, no release) pinta o texto e, pelo `kli lsp`, mostra os
 problemas enquanto se escreve, quem responde cada marcador, o completar e as medidas da última rodada acima de cada
-linha; o Run, o Dry, o Replay e o F5 rodam o `kli run` como uma tarefa do VS Code, e o Open runbook builder mostra a
-mesma página num painel, no tema do VS Code, que volta quando o VS Code abre de novo. Qualquer editor que fale o
-protocolo de
-linguagem pode usar o `kli lsp`. Na sessão, o `/runbook` lista os runbooks de `runbooks/` daqui e de
-`~/.kli/runbooks/` e roda um, com a árvore na tela (o Esc para, o Ctrl+B manda para o segundo plano). O
-`examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o código faz e corrige os detalhes. O resto vem
-fatia a fatia.
+linha; o Run, o Dry e o Replay rodam o `kli run` como uma tarefa do VS Code, e o Open runbook builder mostra a mesma
+página num painel, no tema do VS Code, que volta quando o VS Code abre de novo.
+
+**Depurar.** No VS Code, o F5 depura o runbook aberto com o `kli dap`: breakpoints, as variáveis e a pilha, o pedido
+de cada pergunta antes de ir ao modelo e a resposta com o P, uma resposta forçada no lugar ("e se aqui desse no?") e
+o Step Back, que roda a rodada de novo pelo próprio rastro, sem perguntar a um modelo, até a instrução de antes.
+Qualquer editor que fale os protocolos de linguagem e de depuração pode usar o `kli lsp` e o `kli dap`. Na sessão, o
+`/runbook` lista os runbooks de `runbooks/` daqui e de `~/.kli/runbooks/` e roda um, com a árvore na tela (o Esc
+para, o Ctrl+B manda para o segundo plano). O `examples/docs-em-dia.runbook` confere se as docs ainda dizem o que o
+código faz e corrige os detalhes. O resto vem fatia a fatia.
 
 ## Comandos
 
@@ -333,6 +336,7 @@ fatia a fatia.
 | `kli prereg <arquivo> [a=b…] --pulse <hora>` | pré-registra uma rodada: os arquivos, os argumentos, os modelos e o pulso do NIST de onde vem a semente |
 | `kli stackbuilder` · `kli runbookbuilder [arquivo]` | as duas páginas no navegador |
 | `kli lsp` | o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o inicia) |
+| `kli dap` | o depurador dos runbooks, para um editor (o F5 da extensão do VS Code o inicia) |
 | `kli sessions [id]` | as sessões recentes, ou o rastro de uma |
 | `kli stats [--days N]` | desfechos, latência e tokens por modelo, respostas por dia |
 | `kli golem` | o mascote e as poses dele |

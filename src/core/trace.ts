@@ -207,6 +207,11 @@ export type TraceEvent =
       /** What a replay gives back in the place of asking again: the model asked and what was read from its answer. */
       replay?: ReplayAnswer;
       replayed?: boolean;
+      /**
+       * A person forced the answer in the debugger (kli dap): in the place of asking (instead), or over the model's
+       * answer (over: its response is in the trace before this). A replay gives the forced answer back.
+       */
+      forced?: "instead" | "over";
       error?: string;
       content?: string;
     }

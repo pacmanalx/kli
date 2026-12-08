@@ -89,6 +89,7 @@ kli run x.runbook [nome=valor…]    # roda um runbook: o Kli roda a estrutura; 
 kli run --dry x.runbook            # confere o runbook e lista onde ele pergunta a um modelo, sem perguntar
 kli run x.runbook --replay [sessão] # segue o rastro de uma rodada: devolve o que ela recebeu até o primeiro passo diferente
 kli lsp                            # o servidor de linguagem dos runbooks, para um editor (a extensão do VS Code o sobe)
+kli dap                            # o depurador dos runbooks, para um editor (o F5 da extensão do VS Code o sobe)
 kli runbookbuilder [arquivo]       # a página para escrever runbooks: o editor, o fluxo, cada pergunta experimentada
                                    # (--json: o endereço em JSON, sem abrir o navegador, para um editor; o VS Code)
 kli golem                          # o mascote e as poses
@@ -1716,8 +1717,8 @@ kli run frutas.runbook --replay 20261206-1828 # a de uma sessão: o id ou o come
 kli run --replay 20261206-182805-92ee        # sem o arquivo: o que aquela rodada rodou, nesta pasta
 ```
 
-Na tela cheia, `/runbook frutas --replay [sessão]`; no VS Code, o botão Replay da extensão. Uma rodada interrompida
-depois de três frutas, e o replay dela:
+Na tela cheia, `/runbook frutas --replay [sessão]`; no VS Code, o botão Replay da extensão, ou o depurador com
+`"replay": true` (ver "O depurador"). Uma rodada interrompida depois de três frutas, e o replay dela:
 
 ```
 ● runbook frutas · replaying 20261206-182805-92ee: 9 steps in its trace
@@ -1955,8 +1956,8 @@ mostra o que o `kli run` veria, enquanto se escreve.
 - **A extensão do VS Code** (`editors/vscode/`) é fina: a gramática TextMate das cores, o cliente do `kli lsp` e os
   botões **Run** e **Dry** no título do editor, que chamam o `kli run` como uma task do VS Code, a partir da pasta do
   workspace: um terminal só dela, limpo a cada vez, que diz como o `kli` terminou. Até a 0.11.0 o comando era digitado
-  num terminal, e se juntava ao que estivesse no prompt. **F5** e **Ctrl+F5** fazem o Run do runbook aberto (sem
-  pedir uma extensão de depuração, até o `kli dap`). O Run pergunta
+  num terminal, e se juntava ao que estivesse no prompt. Desde a 0.27.0, o **F5** depura o runbook aberto com o
+  `kli dap` (ver "O depurador"); até ali, ele fazia o Run. O Run pergunta
   os argumentos do `main` e usa a configuração `kli.runbook.permissionMode`, porque o `kli run` não tem a quem
   perguntar. O **Replay** (Kli 0.26.0), também uma task, segue o rastro de uma rodada, como o `kli run x.runbook
   --replay [sessão]` (ver Runbooks, a sétima fatia, parte 1): pergunta a sessão, que vazia é a última rodada do
@@ -2055,7 +2056,82 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
     rodada (8 passos devolvidos, nenhum pedido a um modelo); com o começo de um id, a rodada daquela sessão; um texto
     que não é id ficou na caixa, com o aviso. E o painel voltou no mesmo runbook depois de recarregar a janela e de
     fechar e abrir o VS Code, com um servidor novo e o antigo parado. O Remote - SSH não foi testado.
-- **Fica para depois:** na interface, o `kli dap`, o depurador, e o chat conversando com o editor.
+- **Fica para depois:** na interface, o chat conversando com o editor.
+
+### O depurador: `kli dap`
+
+A quarta parte da interface (07/12/2026, Kli 0.27.0): rodar um runbook parando onde se quer, ver o que ele tem em cada
+ponto, ver o pedido e a resposta de cada pergunta, trocar uma resposta e voltar no tempo. No VS Code, é o **F5**.
+
+- **`kli dap`:** o protocolo de depuração (DAP) por JSON-RPC na entrada e na saída padrão, escrito à mão, sem
+  dependência, como o `kli lsp`. Serve o VS Code e qualquer editor que fale o protocolo (o Neovim com o `nvim-dap`, o
+  Zed, o Helix): basta apontar o editor para `kli dap`. O pedido `launch` diz o runbook (`program`), os argumentos
+  do `main` (`args`, um objeto `{ "quem": "Ana" }` ou uma lista `["quem=Ana"]`), a pasta (`cwd`), o modo de
+  permissão (`permissionMode`), `stopOnEntry`, `replay` (`true` para a última rodada do runbook, ou o id de uma
+  sessão) e `model` (o `-m`).
+- **Roda como o `kli run`:** a mesma conferência antes (cada problema no Debug Console, com a linha, e o `launch`
+  recusado), a pasta do `cwd`, os modelos da configuração e ninguém a quem perguntar: o que pede permissão passa ou
+  não pelo `permissionMode`, como no `kli run`. O rastro é uma sessão com `surface: debug`. O que o runbook imprime, o
+  que ele faz (as linhas do `kli run`, cada uma com o link para a linha) e o valor que ele devolve vão para o Debug
+  Console. Quando o runbook para num erro, a reserva da configuração não entra: quem depura está vendo o erro.
+- **Onde ele para:**
+  - **num breakpoint,** numa linha que começa uma instrução; um breakpoint numa linha sem instrução (vazia, um
+    comentário, uma `}`) vai para a próxima que tem, e o editor o mostra lá;
+  - **num passo:** o **F10** passa por cima de uma chamada e das perguntas da linha; o **F11** entra na função chamada
+    e na pergunta; o **Shift+F11** sai da função; o **Pause** para na próxima instrução, e o `stopOnEntry`, na
+    primeira;
+  - **onde ele falha,** com o erro (a exceção do editor), uma vez só, na instrução onde aconteceu: o mesmo erro que
+    sobe pelas chamadas não para de novo em cada uma.
+- **O que ele mostra parado:**
+  - **a pilha:** as funções, de dentro para fora (`dobro()`, `main()`); a de outro runbook, com o nome dele
+    (`achar_codigo: main()`); as declarações de fora das funções, `(declarations)`;
+  - **as variáveis:** as do lugar (do bloco de dentro até a função, com o tipo), as globais e o `env` (`model`,
+    `decide`, `fallback`, `temperature`, `mode`, `root`, `seed`). Uma lista e um `struct` se abrem. Uma variável de
+    sim ou não, ou de um `from lista`, cuja resposta veio com a distribuição mostra a parcela dela (`true · p 0.83`) e
+    se abre na distribuição;
+  - **o Debug Console e o hover** leem as variáveis pelo nome, como o runbook as escreve: `x`, `x.campo`, `x[0]`,
+    `env.model`. Uma expressão (`n + 1`) é recusada: o console não roda a linguagem, para nada rodar fora do lugar.
+- **Dentro de uma pergunta** (F11 num `?("…")`), ele para duas vezes, e a pergunta é a primeira linha da pilha, com o
+  texto dela marcado no editor:
+  - **antes de perguntar:** o modelo, o formato pedido, a pergunta como foi escrita e o pedido inteiro, mensagem por
+    mensagem, como o modelo vai recebê-lo (os blocos `<var>`, os exemplos, as skills);
+  - **com a resposta:** o valor lido, o texto que o modelo deu, o P e a distribuição, o tempo e, quando foi a reserva,
+    quem respondeu. **Depurando, as perguntas de sim ou não e de `from lista` pedem os `logprobs`,** como quando o
+    runbook lê o `p()`: o P está lá sem mudar o runbook. Um servidor que não os dá aparece com o motivo, como no
+    `p()`. Rodando sem depurar (Ctrl+F5), não se pedem;
+  - o F10 no pedido vai para a resposta, e o Shift+F11 sai da pergunta.
+- **Forçar uma resposta** ("e se aqui desse `no`?"): dentro da pergunta, troca-se o valor de `answer` (no VS Code, um
+  duplo clique). Antes do pedido, nenhum modelo é perguntado; com a resposta, a forçada fica no lugar da do modelo. Ela
+  é lida como a de um modelo e recusada quando não cabe no formato (`not an answer to this question: yes or no`). **Só
+  a resposta se troca:** as outras variáveis são o que o runbook fez com as respostas, e trocá-las daria uma rodada
+  que o runbook não faria. A tela diz `forced in the debugger` (e `over qwen2.5:7b` quando o modelo tinha respondido),
+  e o rastro guarda o `decide` com `forced: "instead"` ou `"over"`, fora das medidas da linha. Um replay devolve a
+  resposta forçada como forçada.
+- **Voltar no tempo:** o **Step Back** volta à instrução de antes (uma que não esteja mais funda nas chamadas; de dentro
+  de uma pergunta, ao começo da instrução dela), e o **Reverse Continue** volta ao último breakpoint antes (sem
+  nenhum, ao começo). A rodada parada acaba (interrompida), e a mesma é rodada de novo **pelo próprio rastro**, o
+  replay da sétima fatia, até aquele ponto, sem parar e sem mostrar nada no caminho: nenhuma pergunta vai a um modelo,
+  e o que mudou a pasta (`write`, `bash()`, as tarefas) não é feito de novo. O Debug Console diz `↺ back to line 9: …`.
+  - **Uma resposta forçada fica no rastro:** voltar para antes dela a mantém, e lá ela pode ser forçada de novo;
+  - **o que só lê roda de novo:** um arquivo lido que mudou muda a pergunta seguinte, o replay acaba nela, e o
+    depurador para antes do primeiro passo que iria de verdade a um modelo ou à pasta, dizendo o porquê;
+  - **os arquivos não voltam:** voltar é pelo rastro, não pelo disco. O que a rodada gravou continua gravado;
+  - **sem o conteúdo no rastro** (`"sessions": { "content": false }`), voltar é recusado com o motivo; no primeiro
+    passo, também (`nothing before this`).
+- **Num `parallel foreach`,** cada item é uma thread (`item 2 · t:L7`), com a pilha da função onde o laço está. Uma
+  parada para todas, como o protocolo pede, e o passo segue a thread que parou.
+- **No VS Code:** o **F5** depura o runbook aberto, sem `launch.json`, e pergunta os argumentos do `main` como o Run;
+  o **Ctrl+F5** roda sem parar (o mesmo `kli dap`, com `noDebug`). Há também o botão **Debug runbook**, no menu de
+  rodar do título do editor e na paleta, e o `launch.json` com o tipo `kli` (o VS Code o oferece ao criar um). O modo
+  de permissão é o `kli.runbook.permissionMode`, quando a configuração não dá outro, e a pasta é a do workspace. Até a
+  0.26.0, o F5 era o Run.
+- **Conferido no VS Code 1.148** (7/12), com o `.vsix` aberto, um binário da branch e o qwen2.5:7b num Ollama: o F5
+  perguntou os argumentos (`quem='Bia Souza'` chegou com o espaço); o breakpoint de uma linha vazia foi para a
+  instrução seguinte; a parada mostrou a pilha, os Locals e o `env`; o F11 entrou na função, o Shift+F11 saiu, e o F11
+  entrou na pergunta, com o pedido; a resposta veio com `yes`, P 1.0000 e a distribuição; um `no` forçado com um duplo
+  clique levou ao outro ramo, e um `maybe` foi recusado no próprio campo; dois Step Back voltaram de 14 a 9 sem
+  perguntar ao modelo, e um `yes` forçado antes do pedido levou ao primeiro ramo, também sem pergunta; o Ctrl+F5 rodou
+  sem parar no breakpoint; o Stop com a rodada parada saiu interrompido. Outros editores não foram testados.
 
 ## Peças
 
@@ -2196,8 +2272,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
    A sétima fatia está feita: o replay, o voto e o `parallel foreach` (Kli 0.23.0 a 0.25.0). Na interface, depois do
-   `kli lsp`, da extensão do VS Code, do runbookbuilder e da página dele no VS Code (Kli 0.26.0), vêm o `kli dap` e o
-   chat com o editor.
+   `kli lsp`, da extensão do VS Code, do runbookbuilder, da página dele no VS Code (Kli 0.26.0) e do `kli dap`, o
+   depurador (Kli 0.27.0), vem o chat com o editor.
 
 ## Balizamento (`ground`): desenho
 

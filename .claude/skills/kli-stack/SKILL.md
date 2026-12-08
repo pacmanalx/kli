@@ -59,6 +59,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 | Configurações prontas | `examples/*.json` e `kli.example.json`, conferidas por `test/examples.test.ts` |
 | Página do runbookbuilder | `src/cli/runbookbuilder/` (`server.ts`, `flow.ts`, `page/` com o próprio `tsconfig`), nas regras da página do stackbuilder; a gramática Lezer em `page/runbook.grammar` e o parser gerado ao lado (skill `kli-runbooks`, seção 8) |
 | Servidor de linguagem (`kli lsp`) | `src/cli/lsp.ts`, sobre o motor de linguagem `src/core/runbook/lang.ts` (skill `kli-runbooks`, seção 7) |
+| Depurador (`kli dap`) | `src/cli/dap.ts`, o protocolo, sobre o `Debugger` de `src/core/runbook/debug.ts`, que o runner chama (skill `kli-runbooks`, seção 9) |
 | Extensão do VS Code | `editors/vscode/` (manifesto, gramática TextMate, `src/extension.ts`, a linha do `kli run` de cada botão em `src/command.ts`, o painel do runbookbuilder em `src/builder.ts`, com o próprio `tsconfig` e `bun.lock`); o `.vsix` sai de `scripts/vsix.ts` (`bun run vsix`) |
 | Binários do release | `scripts/release.ts` (`bun run release`, que também faz o `.vsix`) e `.github/workflows/release.yml` (tag `v<versão>`); os testes de cada PR em `.github/workflows/test.yml` |
 | Como instalar numa máquina nova | `docs/instalacao.md`, escrito para a IA da pessoa seguir; mudou o build, o link, a configuração ou um pré-requisito, atualize |

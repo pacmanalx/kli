@@ -1,9 +1,9 @@
 /**
  * Kli runbooks in VS Code. The extension is thin on purpose, and the language lives in Kli: the grammar colors the
  * text, `kli lsp` gives the rest (the problems as you type, the hover, the completion, the definition, the last run's
- * measures above each line, the colors of what a model is asked), Run, Dry and Replay call kli run as a task, and Open
- * builder shows kli runbookbuilder's page in a panel, opened again when VS Code is. F5 and Ctrl+F5 run the runbook
- * open, until Kli debugs one (kli dap).
+ * measures above each line, the colors of what a model is asked), Run, Dry and Replay call kli run as a task, Open
+ * builder shows kli runbookbuilder's page in a panel, opened again when VS Code is, and F5 debugs the runbook open with
+ * kli dap (Ctrl+F5 runs it there, with no stops).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -12,7 +12,7 @@ import { basename, dirname, join, relative } from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind, type LanguageClientOptions, type ServerOptions } from "vscode-languageclient/node";
 import { builderPage, frameAddress, readAddress, themeOf, type BuilderAddress, type BuilderState } from "./builder.ts";
-import { kliCommand, SESSION_ID, type KliRun } from "./command.ts";
+import { argsOf, kliCommand, SESSION_ID, type KliRun } from "./command.ts";
 
 let client: LanguageClient | undefined;
 
@@ -37,6 +37,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("kli.runbook.dry", (uri?: vscode.Uri) => run(uri, "dry")),
     vscode.commands.registerCommand("kli.runbook.replay", (uri?: vscode.Uri) => run(uri, "replay")),
     vscode.commands.registerCommand("kli.runbook.builder", (uri?: vscode.Uri) => openBuilder(uri)),
+    vscode.commands.registerCommand("kli.runbook.debug", (uri?: vscode.Uri) => debug(uri)),
+    // F5: kli dap, started in the runbook's folder; what it debugs comes from launch.json, or from the runbook open
+    vscode.debug.registerDebugAdapterDescriptorFactory("kli", {
+      createDebugAdapterDescriptor: (session) => new vscode.DebugAdapterExecutable(kliPath(), ["dap"], { cwd: session.configuration.cwd }),
+    }),
+    vscode.debug.registerDebugConfigurationProvider("kli", {
+      resolveDebugConfiguration: (_folder, config) => resolveDebug(config),
+      resolveDebugConfigurationWithSubstitutedVariables: (folder, config) => placeDebug(folder, config),
+    }),
+    // the Run and Debug view's list: the runbook open, with no launch.json
+    vscode.debug.registerDebugConfigurationProvider(
+      "kli",
+      {
+        provideDebugConfigurations: () => {
+          const doc = vscode.window.activeTextEditor?.document;
+          return doc?.languageId === "runbook" ? [{ type: "kli", request: "launch", name: `Debug ${basename(doc.uri.fsPath)}`, program: doc.uri.fsPath }] : [];
+        },
+      },
+      vscode.DebugConfigurationProviderTriggerKind.Dynamic,
+    ),
     // VS Code opened again with a builder's panel: its folder's server starts again, on the runbook it had
     vscode.window.registerWebviewPanelSerializer(PANEL, { deserializeWebviewPanel: (panel, state) => restoreBuilder(panel, state) }),
     // the page follows the editor's theme, as it changes
@@ -51,6 +71,61 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const why = e instanceof Error && e.message ? ` (${e.message})` : typeof e === "string" && e ? ` (${e})` : "";
     void vscode.window.showErrorMessage(`Kli: "${kli} lsp" did not start${why}. Install Kli, or set kli.path to the kli binary.`);
   }
+}
+
+const kliPath = () => vscode.workspace.getConfiguration("kli").get<string>("path") || "kli";
+
+/** main's arguments, asked as Run asks them; undefined when the person gave up. */
+async function askArguments(title: string): Promise<string[] | undefined> {
+  const given = await vscode.window.showInputBox({ title, prompt: "main's arguments, as on the command line (name=value …), or nothing", placeHolder: "quem=Ana" });
+  return given === undefined ? undefined : argsOf(given);
+}
+
+/** Debug runbook: kli dap on the runbook open (or the one clicked), with main's arguments asked first. */
+async function debug(uri: vscode.Uri | undefined): Promise<void> {
+  const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
+  if (!doc || doc.languageId !== "runbook") {
+    void vscode.window.showWarningMessage("Kli: open a .runbook first");
+    return;
+  }
+  const args = await askArguments("Kli: Debug runbook");
+  if (!args) return;
+  await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(doc.uri), { type: "kli", request: "launch", name: `Debug ${basename(doc.uri.fsPath)}`, program: doc.uri.fsPath, args });
+}
+
+/**
+ * F5 with no launch.json gives an empty configuration: it becomes the runbook open, with main's arguments asked as Run
+ * asks them. A configuration of launch.json goes as it is.
+ */
+async function resolveDebug(config: vscode.DebugConfiguration): Promise<vscode.DebugConfiguration | undefined> {
+  if (config.type || config.request || config.name) return config;
+  const doc = vscode.window.activeTextEditor?.document;
+  if (doc?.languageId !== "runbook") {
+    void vscode.window.showWarningMessage("Kli: open a .runbook to debug it, or add a configuration of type kli to launch.json");
+    return undefined;
+  }
+  const args = await askArguments("Kli: Debug runbook");
+  if (!args) return undefined;
+  return { ...config, type: "kli", request: "launch", name: `Debug ${basename(doc.uri.fsPath)}`, program: doc.uri.fsPath, args };
+}
+
+/**
+ * With the variables in place (${file}): the runbook saved (kli dap reads it from the disk), the folder it works in
+ * (its workspace folder, as Run's), and the permission mode of the settings when the configuration gives none.
+ */
+async function placeDebug(folder: vscode.WorkspaceFolder | undefined, config: vscode.DebugConfiguration): Promise<vscode.DebugConfiguration | undefined> {
+  if (typeof config.program !== "string" || !config.program) {
+    void vscode.window.showWarningMessage("Kli: the debug configuration needs program, the runbook's path");
+    return undefined;
+  }
+  const program = vscode.Uri.file(config.program);
+  const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === program.fsPath);
+  if (open?.isDirty) await open.save();
+  return {
+    ...config,
+    cwd: config.cwd || (vscode.workspace.getWorkspaceFolder(program) ?? folder)?.uri.fsPath || dirname(program.fsPath),
+    permissionMode: config.permissionMode || (vscode.workspace.getConfiguration("kli").get<string>("runbook.permissionMode") ?? "default"),
+  };
 }
 
 export function deactivate(): Promise<void> | undefined {

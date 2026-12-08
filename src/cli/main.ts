@@ -67,6 +67,7 @@ import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
 import { langContext, serveLsp } from "./lsp.ts";
+import { serveDap } from "./dap.ts";
 import { openInBrowser, startBuilder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder } from "./runbookbuilder/server.ts";
 import { bold, dim, footer, green, measures, nodeLine, red, rescueLine, stackFailure, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
@@ -502,6 +503,7 @@ function describeEvent(e: StoredEvent): string {
         : "—";
       const flags = [
         ...(e.think ? [e.think === "cot" ? "reasoned first" : "its own reasoning"] : []),
+        ...(e.forced ? [e.forced === "over" ? "forced in the debugger, over the model's answer" : "forced in the debugger: no model asked"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),
         ...(e.default ? ["?? value"] : []),
@@ -713,6 +715,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (args.command === "init") return init();
   if (args.command === "lsp") return lsp();
+  if (args.command === "dap") return dap();
   const core = openCore();
   if (args.command === "locations") return showLocations(core, args.json);
   if (args.command === "models") return showModels(core, args.id, args.json);
@@ -741,6 +744,17 @@ async function lsp(): Promise<number> {
     warning = `Kli's config did not load (${(e as Error).message}): the runbooks are checked without the models and the stacks`;
   }
   return serveLsp({ context: (dir, read) => langContext(core, dir, read), sessionsDir: core?.sessionsDir ?? join(KLI_DIR, "sessions"), version: pkg.version, ...(warning && { warning }) });
+}
+
+/** kli dap: the debugger, for an editor; Kli's config is opened when the editor launches a runbook. */
+async function dap(): Promise<number> {
+  return serveDap({
+    open: () => {
+      const core = openCore();
+      return { config: core.config, router: core.router, sessionsDir: core.sessionsDir, trace: () => core.trace("debug") };
+    },
+    version: pkg.version,
+  });
 }
 
 /**

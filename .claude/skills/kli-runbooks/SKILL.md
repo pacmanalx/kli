@@ -1,6 +1,6 @@
 ---
 name: kli-runbooks
-description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), no replay (replay.ts, kli run --replay), no voto (?[a, b, c]), e ao começar uma fatia nova do runbook.
+description: As regras dos runbooks do Kli, programas com a estrutura de C em que um modelo só responde os marcadores ?("…") (o token decisório) e faz as tarefas !("…"). Use antes de mexer em src/core/runbook/ (parser, check, ask, run, shape, skills), no kli run, no --dry, nos eventos runbook, decide e task, no pedido ou no leitor de um marcador, no JSON de struct e list<T>, no #include de skills, no think, nos fatores, desenhos, na análise e no solver (design.ts, analysis.ts, solve.ts), no replay (replay.ts, kli run --replay), no voto (?[a, b, c]), no depurador (debug.ts, kli dap), e ao começar uma fatia nova do runbook.
 ---
 
 # Kli · Runbooks
@@ -36,9 +36,11 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | Os runbooks que se rodam pelo nome (`runbooks/`, `~/.kli/runbooks/`) | `listRunbooks` (`run.ts`) |
 | O que um editor pergunta: problemas, hover, completar, definição, lentes, cores | `src/core/runbook/lang.ts` (seção 7) |
 | `kli lsp`, o servidor de linguagem | `src/cli/lsp.ts` (`LspServer`, `serveLsp`, `langContext`) |
-| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`; sem `vscode`, a linha do `kli run` de cada botão em `src/command.ts` e o painel do runbookbuilder em `src/builder.ts`) e `scripts/vsix.ts` |
+| O depurador: onde para, o que se vê, forçar uma resposta, voltar no tempo | `src/core/runbook/debug.ts` (`Debugger`, `statementLines`); os ganchos no `run.ts` (o `exec` chama `statement`, o `once` chama `marker`; `forced`, `real`, `effect`, `seen`, `answerOf`) (seção 9) |
+| `kli dap`, o adaptador de depuração | `src/cli/dap.ts` (`DapServer`, `serveDap`, `fileKey`) |
+| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`; sem `vscode`, a linha do `kli run` de cada botão em `src/command.ts`, com o `argsOf` do Debug, e o painel do runbookbuilder em `src/builder.ts`) e `scripts/vsix.ts` |
 | O runbookbuilder (`kli runbookbuilder`, `/runbookbuilder`) | `src/cli/runbookbuilder/` (`server.ts`, `flow.ts`, `page/`: `main.tsx`, `editor.ts`, `language.ts`, `runbook.grammar` e o `runbook-parser.ts` gerado) (seção 8) |
-| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `vscode.test.ts` (o manifesto e a gramática), `runbookbuilder.test.ts` (o fluxo, a gramática Lezer, a API e a página no binário compilado); o `examples/*.runbook` passa no `test/examples.test.ts` |
+| Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `dap.test.ts` (o adaptador em memória, com um roteador falso, e um `kli dap` de verdade), `vscode.test.ts` (o manifesto e a gramática), `runbookbuilder.test.ts` (o fluxo, a gramática Lezer, a API e a página no binário compilado); o `examples/*.runbook` passa no `test/examples.test.ts` |
 
 Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcleo não importa nada de `src/cli`.
 
@@ -182,7 +184,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   no `Workspace` do runbook (a mesma permissão), sem rodar o runbook, sem refazer o que ficou feito e sem inventar o
   que falta para passar do erro (`coverRunbookMessage`; o qwen2.5:7b criava um arquivo vazio no lugar do que faltava,
   e o Haiku achou o de nome parecido); desligado, explica (`explainFailure`). Tudo no stderr, e a saída continua 1 (o
-  runbook parou); no `--json`, `rescue`. O runbookbuilder não chama.
+  runbook parou); no `--json`, `rescue`. O runbookbuilder e o `kli dap` não chamam.
 - **`env.fallback`** começa em `cascade(config)`: os modelos da reserva quando ela cobre, nenhum quando só explica.
 - **Uma tarefa `!("…")`** é uma `Session` do Kli no `Workspace` do runbook (a mesma permissão, o mesmo `env.mode`): o
   prompt de sistema é o da configuração mais as skills, e a sessão põe a pasta e o `AGENTS.md`/`CLAUDE.md`. Sem teto de
@@ -545,8 +547,8 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), a parte 2, o voto (Kli
 0.24.0), e a parte 3, o `parallel foreach` com as vagas de cada servidor (Kli 0.25.0). Com ela, a sétima fatia está
 completa. Na interface, o editor (Kli 0.9.0, seção 7) e o
-runbookbuilder (Kli 0.10.0, seção 8) estão feitos, e a página dele no VS Code (Kli 0.26.0, seção 8); depois vêm o
-`kli dap` e o chat com o editor.
+runbookbuilder (Kli 0.10.0, seção 8) estão feitos, a página dele no VS Code (Kli 0.26.0, seção 8) e o `kli dap`
+(Kli 0.27.0, seção 9); depois vem o chat com o editor.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.
@@ -589,8 +591,8 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
 - **Run, Dry e Replay são uma task** (`vscode.Task` com `ShellExecution`, tipo `kli` nos `taskDefinitions`), nunca
   texto digitado num terminal (`sendText`): o texto se juntava ao que estava no prompt, e duas linhas viraram uma que
   foi a um modelo como pedido (03/12/2026). A linha de cada um sai do `kliCommand` (`command.ts`, puro e testado no
-  `test/vscode.test.ts`), com cada valor entre aspas de shell. **F5 e Ctrl+F5** são o Run num runbook aberto
-  (`editorLangId == runbook && !inDebugMode`) até o `kli dap` (#13).
+  `test/vscode.test.ts`), com cada valor entre aspas de shell. **O F5 é do VS Code** desde a 0.27.0: depura com o
+  `kli dap` (seção 9), e o Ctrl+F5 roda sem parar; até a 0.26.0, um atalho da extensão fazia dele o Run.
 - **Replay** (`kli.runbook.replay`, Kli 0.26.0): uma caixa pede a sessão (vazia, a última rodada do runbook) e só
   aceita o que começa como um id (`SESSION_ID`, como o `SESSION` do `args.ts`); a linha é `kli run <arquivo> --replay
   [sessão]` com o `--permission-mode` do Run, porque depois do primeiro passo diferente o runbook roda de verdade. Os
@@ -688,3 +690,56 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   com `KLI_CONFIG` de rascunho e um `open` falso no PATH, e o Chrome sem janela pelo protocolo de depuração (abrir,
   esperar `.cm-editor`, clicar num nó do fluxo, "Values of the last run", "Ask", criar e rodar um runbook, fotografar
   no claro e no escuro). O `--user-data-dir` do Chrome também precisa de caminho curto.
+
+## 9. O depurador (Kli 0.27.0)
+
+- **O núcleo não sabe de protocolo:** o `Debugger` (`debug.ts`) fala em threads (o `scope` do item: `""` é a rodada,
+  `@t:4:5:1:2` um item), frames, paradas e alvos; o `dap.ts` converte (as linhas e colunas pela base do `initialize`,
+  os ids das threads e dos frames, as referências das variáveis). O runner só chama ganchos, e só com `o.debug`: sem
+  depurador, nada muda (o `once` devolve como antes, e o `exec` só embrulha).
+- **Onde ele para:** o `exec` chama `debug.statement` antes de cada instrução que não é bloco, e o `statementLines` dá
+  as mesmas linhas aos breakpoints: mudou onde o `exec` para, mude o `statementLines` junto. Um breakpoint numa linha
+  sem instrução vai para a próxima que tem. O passo vai pela profundidade (`in`, `next`, `out`), e uma pergunta conta
+  um a mais que a instrução dela: o F10 no pedido vai à resposta, e o F10 numa instrução passa por cima das perguntas.
+- **Uma parada segura todas as threads:** as outras esperam no `gate`, e a conferência e a parada vêm sem `await` no
+  meio (`while (this.held || this.aborted) await this.gate()`). Com o `await this.gate()` sozinho, dois itens que
+  chegavam juntos paravam um por cima do outro, e a rodada travava (o teste do `parallel foreach` pegou).
+- **A resposta do protocolo sai antes do que ela causa** (o `after` do `DapServer`): `continue`, `next`, `stepIn` e
+  `stepOut` soltam a rodada depois da resposta; o `initialized` vem depois do `initialize`, a rodada depois do
+  `configurationDone`, a volta no tempo depois do `stepBack`, e a saída depois do `disconnect`, quando a saída padrão
+  esvaziou (um pipe escreve depois).
+- **A pergunta:** duas paradas (`marker`, com `ask` e `answered`) e o `DebugMarker` com as mensagens exatas
+  (`askMessages`, ou o `stackPrompt` numa stack). **Os `logprobs` vão com o depurador** (`spreads` é `checked.spreads
+  || !!o.debug`), mesmo sem `p()` no runbook: o P é o que se quer ver ali. No Ctrl+F5 (`noDebug`) não há depurador e
+  não vão.
+- **Forçar:** o `force` confere com o `readAnswer` do token e guarda; o `forced()` do runner monta a `Decision`
+  (`forced: "instead"` quando nenhum modelo foi perguntado, `"over"` por cima da resposta, com os custos dela) e acaba
+  um replay que estiver seguindo. Fica fora das medidas da linha; os totais contam o que foi pedido de fato. A linha
+  da tela, o `kli sessions` e a contagem da árvore distinguem os dois, e o replay devolve o `forced`. **Só a resposta
+  se troca** (07/12/2026): as outras variáveis são o que o runbook fez das respostas, e o `setVariable` as recusa.
+- **Voltar no tempo:** o `back()` acha o alvo, `{thread, n}`, onde `n` é o número da instrução na história da thread.
+  O `dap.ts` acaba a rodada (`superseded`), lê o rastro da mesma sessão (`readTape` com o id do `Trace`) e roda de
+  novo com `replay` e `target`. Até o alvo ele não para nem mostra nada (`travelling`; só os eventos `replay`), e o
+  `real()` para antes de um passo que não veio do rastro: uma pergunta, uma tarefa, `write`/`append`/`bash()`/
+  `check()` (pelo `effect`), um pulso e o solver. Um passo novo que rode de verdade (um efeito) precisa do `real()`
+  antes. Os arquivos não voltam. Sem o conteúdo no rastro (`"content": false`), é recusado.
+- **Os caminhos:** o `program` e o `cwd` ficam como o editor os deu, porque o rastro guarda o arquivo relativo ao
+  `Workspace`, e o editor abre o caminho do frame. O `fileKey` (o `realpath`) serve só para casar os breakpoints: no
+  macOS, `/tmp` e `/private/tmp` são o mesmo arquivo.
+- **Sem a reserva:** o `kli dap` para no erro (`exception`, uma vez: o `failed` guarda num `WeakSet`, e o `same` marca
+  o mesmo erro reescrito ao subir de um runbook incluído), e quem depura o vê.
+- **O console e o hover leem nomes, não expressões** (`PATH` no `dap.ts`: `x`, `x.campo`, `x[0]`, `env.model`):
+  nada roda fora do lugar.
+- **A extensão:** a configuração vazia do F5 (sem `launch.json`) vira o runbook aberto no `resolveDebugConfiguration`,
+  com os argumentos perguntados como no Run (`argsOf` do `command.ts`: as aspas guardam os espaços); o
+  `resolveDebugConfigurationWithSubstitutedVariables` salva o arquivo e põe o `cwd` e o `permissionMode`; o
+  `DebugAdapterExecutable` é o `kli dap` no `cwd`. No manifesto: `breakpoints`, `debuggers` (o tipo `kli`) e os
+  `activationEvents` `onDebugResolve:kli` e `onDebugDynamicConfigurations:kli`; sem `keybindings`. O teste confere que
+  as propriedades do `launch` no manifesto são as do `Launch` do `dap.ts`.
+- **Conferir de verdade:** como na seção 8 (o executável, `--extensionTestsPath`), com um `DebugAdapterTracker` no
+  script que grava as mensagens e os comandos `workbench.action.debug.*` (`start`, `run`, `stepInto`, `stepBack`…).
+  A caixa dos argumentos não recebe o comando `type` do VS Code: escreva pelo `Input.insertText` no alvo `page` e
+  confirme com um `keydown` de Enter (o `char` do Enter cai no editor e acrescenta uma linha). O breakpoint vai pelo
+  `vscode.debug.addBreakpoints`, e forçar é o duplo clique no valor (`.debug-variables`). O `read error` do `onError`
+  no fim é o aviso do VS Code quando a saída do adaptador fecha, e vem com todo adaptador. Outros editores não foram
+  conferidos (0.27.0).
