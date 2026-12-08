@@ -1,9 +1,10 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Answer, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, listRunbooks, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
 import type { Session } from "../core/session.ts";
+import { EditorLink, editorsFor, readLock, selectedLines, type EditorLock } from "../core/editor.ts";
 import type { CliJobLike, LaterTurn } from "../core/providers/provider.ts";
 import { homedir } from "node:os";
 import pkg from "../../package.json" with { type: "json" };
@@ -11,8 +12,9 @@ import { collectStats } from "../core/stats.ts";
 import { statsReport } from "./charts.ts";
 import { Animator, type Activity } from "./animation.ts";
 import { drawGolem, GOLEM_WIDTH, type Look } from "./mascot.ts";
+import { PORTRAIT_WIDTH, portraitRows } from "./portrait.ts";
 import { takeTypedAhead, TOKENS, type Tokens } from "./theme.ts";
-import { bold, changesSummary, clay, clip, dim, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow } from "./output.ts";
+import { beside, blockRows, bold, changesSummary, clay, clip, dim, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow, type Block, type Pair } from "./output.ts";
 import { markdown, type Rendered } from "./markdown.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
@@ -41,35 +43,70 @@ function stackAnswer(r: StackResult): string {
   return ok.map((o) => `[${o.node}]\n${o.text}`).join("\n\n") || "(no answer came)";
 }
 
+/** How wide /jobs's list must be to go beside the portrait; narrower, the list goes alone. */
+const JOBS_BESIDE = 40;
+
+/** Rows drawn for a width, kept: the screen draws an entry again each frame until it settles. */
+function drawnOnce(draw: (width: number) => string[]): (width: number) => string[] {
+  let last: { width: number; rows: string[] } | undefined;
+  return (width) => (last?.width === width ? last.rows : (last = { width, rows: draw(width) }).rows);
+}
+
 /** How long /entropy waits for a source's health: a look, not a seed. */
 const ENTROPY_LOOK_MS = 3000;
 
-const SESSION_HELP = [
-  "/model [name]    location → provider → model: choose one, or add, edit and delete them (/model mac/ollama/lfm3 switches)",
-  "/stack [name]    a stack answers instead of the model: several models at once, joined or side by side (/stack off: the model again)",
-  "/stack again     the last message the triage gave to the model alone runs on the whole stack",
-  "/triage [name]   the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)",
-  "/fallback [name] what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)",
-  "/entropy [url]   where a runbook's pulse() takes a seed: NIST's beacon, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)",
-  "/stackbuilder    a page in the browser to draw the stacks as graphs, test them with a prompt and save them",
-  "/runbookbuilder  a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side",
-  "/stats           outcomes, latency and tokens of this session (kli stats for all of them)",
-  "/new or /clear   start a new session",
-  "/status          model, fallback, instructions, user, config and session file",
-  "/jobs            the commands and runbooks running in the background (/jobs stop b1, /jobs stop all)",
-  "/runbook [name]  the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model",
-  "!command         run a command yourself, in this terminal (a password, sudo, a login work); the model sees it with your next message",
-  "/help            this help",
-  "/exit or /quit   leave (also exit or quit alone, Ctrl+D, or Ctrl+C on an empty line)",
-  "Esc or Ctrl+C stops the response · the terminal's scroll shows the whole session · ↑/↓ prompt history",
-  "Tools: the model reads, searches, writes, edits and runs commands in this folder; writing and running ask first",
-  "Ctrl+B while a command or a runbook runs: it goes on in the background, and you get the prompt back",
-  "AGENTS.md and CLAUDE.md here (and in the folders above, and in ~/.kli) are the project's instructions to the model",
-  "Shift+Tab   ask before edits → accept edits → plan mode (read only)",
-].join("\n");
+/** /help: the commands and what each does, the keys, and what the model does here. */
+const SESSION_HELP: readonly Block[] = [
+  {
+    title: "Commands",
+    pairs: [
+      ["/model [name]", "location → provider → model: choose one, or add, edit and delete them (/model mac/ollama/lfm3 switches)"],
+      ["/stack [name]", "a stack answers instead of the model: several models at once, joined or side by side (/stack off: the model again)"],
+      ["/stack again", "the last message the triage gave to the model alone runs on the whole stack"],
+      ["/triage [name]", "the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)"],
+      ["/fallback [name]", "what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)"],
+      ["/entropy [url]", "where a runbook's pulse() takes a seed: NIST's beacon, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)"],
+      ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
+      ["/stackbuilder", "a page in the browser to draw the stacks as graphs, test them with a prompt and save them"],
+      ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
+      ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
+      ["/jobs", "the commands and runbooks running in the background (/jobs stop b1, /jobs stop all)"],
+      ["/stats", "outcomes, latency and tokens of this session (kli stats for all of them)"],
+      ["/status", "model, fallback, instructions, user, config and session file"],
+      ["/new or /clear", "start a new session"],
+      ["!command", "run a command yourself, in this terminal (a password, sudo, a login work); the model sees it with your next message"],
+      ["/help", "this help"],
+      ["/exit or /quit", "leave (also exit or quit alone, Ctrl+D, or Ctrl+C on an empty line)"],
+    ],
+  },
+  {
+    title: "Keys",
+    pairs: [
+      ["Esc or Ctrl+C", "stops the response"],
+      ["Ctrl+B", "while a command, a runbook or a CLI agent works: it goes on in the background, and you get the prompt back"],
+      ["Shift+Tab", "ask before edits → accept edits → plan mode (read only)"],
+      ["↑ ↓", "the prompts you sent"],
+      ["scroll", "the terminal's scroll shows the whole session"],
+    ],
+  },
+  {
+    title: "Here",
+    lines: [
+      "The model reads, searches, writes, edits and runs commands in this folder; writing and running ask first.",
+      "AGENTS.md and CLAUDE.md here (and in the folders above, and in ~/.kli) are the project's instructions to the model.",
+    ],
+  },
+];
 
 type Entry =
-  | { kind: "user" | "assistant" | "meta" | "info" | "error"; text: string }
+  /** command: a /command the person typed, shown as they typed it; what it says comes under it (info, error). */
+  | { kind: "user" | "assistant" | "meta" | "error" | "command"; text: string }
+  /**
+   * What Kli says: a text, blocks with pairs in two columns (/help, /status), or rows drawn for the width (a runbook's
+   * --dry, its measures), so a long row breaks under its own column. `apart`: it happened on its own (work in the
+   * background ended or took a turn), so it never goes on the block of what Kli said before it.
+   */
+  | { kind: "info"; text: string; blocks?: readonly Block[]; draw?: (width: number) => string[]; apart?: boolean }
   /** A tool the model used: ● Write(soma.py), then ⎿ what happened (the diff of an edit, the end of a command's output). */
   | { kind: "tool"; name: string; label: string; state: "running" | "ok" | "failed"; summary?: string; diff?: DiffLine[]; started: number; output?: string; agent?: boolean }
   /** A command the person ran with !: ! git push, then the end of what it printed. `echoed`: it printed on the terminal itself, only the summary is missing. */
@@ -240,11 +277,15 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let suspended = false;
   /** The runbook running on screen: Ctrl+B sends it to the background. */
   let foreground: { toBackground: () => void } | undefined;
+  /** A CLI agent at work on an answer: Ctrl+B sends it to the background, and the rest of its turn comes later. */
+  let cliAtWork: (() => boolean) | undefined;
   /** The runbooks in the background (r1, r2…), until they end. */
   const runbooks = new Map<string, { view: RunbookView; stop: AbortController }>();
   let nextRunbook = 1;
   let finish: (code: number) => void = () => {};
   const done = new Promise<number>((resolve) => (finish = resolve));
+  /** The editor Kli is linked to (VS Code with Kli's extension): in its terminal, by itself; elsewhere, with /ide. */
+  let link: EditorLink | undefined;
 
   const size = () => ({ rows: Math.max(out.rows || 24, 10), cols: Math.max(out.columns || 80, 40) });
   // read again each time: the editor can change the config
@@ -321,7 +362,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (e.kind === "chart") return ["", ...e.draw(w), ""];
     if (e.kind === "stack") return stackRows(e.view, cols, Date.now(), true, room);
     if (e.kind === "runbook") return ["", ...runbookRows(e.view, cols, Date.now(), true, room === undefined ? undefined : room - 1)];
-    if ((e.kind === "user" || e.kind === "shell") && i > 0) lines.push("");
+    // each thing starts apart from the one before, as in Claude Code; what Kli says hangs from it (below)
+    if (e.kind !== "info" && e.kind !== "error" && e.kind !== "meta" && i > 0) lines.push("");
     if (e.kind === "shell") {
       lines.push(clip(` ${yellow("!", true)} ${bold(e.command, true)}`, cols));
       for (const l of e.output.replace(/\t/g, "    ").split("\n").filter(Boolean).slice(-SHELL_LINES)) lines.push(clip(`   ${dim(`│ ${l}`, true)}`, cols));
@@ -338,7 +380,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const running =
         e.state === "running" && !e.summary && e !== asked
           ? e.agent
-            ? `running ${duration(Date.now() - e.started)}`
+            ? `running ${duration(Date.now() - e.started)}${cliAtWork ? " · ctrl+b runs it in the background" : ""}`
             : e.name === "Bash"
               ? `running ${duration(Date.now() - e.started)} · ctrl+b runs it in the background`
               : undefined
@@ -348,13 +390,32 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       if (e.state === "ok" && e.diff?.length) lines.push(...diffRows(e.diff, cols, 12).map((l) => "  " + l));
       return lines;
     }
-    if (e.kind === "assistant") return answerRows(e.text, w).rows.map((l) => " " + l);
-    const wrapped = wrap(e.text, e.kind === "user" ? w - 2 : w);
-    for (const [j, l] of wrapped.entries()) {
-      if (e.kind === "user") lines.push(" " + clay(j === 0 ? "› " : "  ", true) + bold(l, true));
-      else if (e.kind === "error") lines.push(" " + red(l, true));
-      else lines.push(" " + dim(l, true));
+    // as in Claude Code, an answer starts at a dot, and what it says is in the terminal's own color
+    if (e.kind === "assistant") {
+      const rows = answerRows(e.text, w - 2).rows;
+      const first = rows.findIndex((r) => r.trim());
+      if (first < 0) return []; // nothing to show yet: no dot on an empty row
+      // blank lines a model starts with are not shown
+      return [...lines, ...rows.slice(first).map((l, j) => (j === 0 ? ` ${bold("●", true)} ` : "   ") + l)];
     }
+    // the measures under an answer close it, in line with its text
+    if (e.kind === "meta") return wrap(e.text, w - 2).map((l) => "   " + dim(l, true));
+    if (e.kind === "info" || e.kind === "error") {
+      // what Kli says hangs from what came before it (a /command, an answer), as in Claude Code, but in the terminal's
+      // own color: a block of dim text was hard to read (08/12/2026). A second one in a row goes on the same block.
+      const before = entries[i - 1]?.kind;
+      const after = before === "info" || before === "error";
+      const apart = e.kind === "info" && e.apart;
+      if (after && apart) lines.push("");
+      const more = after && !apart;
+      const said =
+        e.kind === "info" && e.draw ? e.draw(w - 4)
+        : e.kind === "info" && e.blocks ? blockRows(e.blocks, w - 4, true)
+        : wrap(e.text, w - 4).map((l) => (e.kind === "error" ? red(l, true) : l));
+      for (const [j, l] of said.entries()) lines.push((j === 0 && !more ? `   ${dim("⎿", true)} ` : "     ") + l);
+      return lines;
+    }
+    for (const [j, l] of wrap(e.text, w - 2).entries()) lines.push(" " + clay(j === 0 ? "› " : "  ", true) + bold(l, true));
     return lines;
   }
 
@@ -384,7 +445,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function stable(text: string, rows: string[], cols: number): number {
     let last = rows.length - 1;
     while (last >= 0 && !rows[last]!.trim()) last--;
-    return Math.min(Math.max(0, last), answerRows(text, cols - 2).settled);
+    const drawnRows = answerRows(text, cols - 4);
+    // the blank row before the answer is not part of its markdown
+    const before = rows.length ? rows.length - drawnRows.rows.length : 0;
+    return Math.max(0, Math.min(Math.max(0, last), before + drawnRows.settled));
   }
 
   function inputLine(cols: number): { line: string; cursorCol: number } {
@@ -441,8 +505,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const mode = MODE_LINE[workspace.mode];
     const behind = [...workspace.jobs.values(), ...workspace.agents.values()].filter((j) => j.running).length;
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
+    const linked = editorNote();
     const hints = editor.chars[0] === "!" ? yellow("! runs it yourself in this terminal (passwords, sudo and logins work) · the model sees it with your next message", true) : dim(HINTS, true);
-    let bottom = [line, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + hints, cols - 1)];
+    let bottom = [line, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + (linked ? linked + dim(" · ", true) : "") + hints, cols - 1)];
     let bottomCursor: [number, number] | undefined = [0, cursorCol];
     if (overlay) {
       const room = rows - top.length - 4;
@@ -551,14 +616,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       if (closed) return;
       // said nothing later and left well by itself: it was only finishing (its hooks, its own cleanup)
       if (!j.output() && j.status().startsWith("exited with code 0 ")) return schedule();
-      entries.push({ kind: "info", text: `${j.id} ${j.status()} · ${j.provider}` });
+      entries.push({ kind: "info", text: `${j.id} ${j.status()} · ${j.provider}`, apart: true });
       schedule();
     };
   }
 
   /** A turn a CLI took on its own: its tools and what it said, as an answer, and the model hears it next time. */
   function showLater(job: CliJobLike, t: LaterTurn): void {
-    entries.push({ kind: "info", text: `${job.provider} went on in the background (${job.id})` });
+    entries.push({ kind: "info", text: `${job.provider} went on in the background (${job.id})`, apart: true });
     for (const tool of t.tools)
       entries.push({ kind: "tool", name: tool.name, label: tool.label, state: tool.ok === false ? "failed" : "ok", summary: tool.summary, started: Date.now(), agent: true });
     if (t.text) entries.push({ kind: "assistant", text: t.text });
@@ -601,6 +666,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         ...(cover && { fallback: cover.rest, rescue: "cover" as const }),
         onEvent,
         onLater: (job) => adoptLater(job, handed),
+        onForeground: (hand) => {
+          cliAtWork = hand;
+          schedule();
+        },
         onDelta: (t) => {
           if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           if (!answer) {
@@ -662,9 +731,13 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         failure = { of: "model", where: failed ?? "the model", errors: [e instanceof ProviderError ? `${e.provider}: ${e.message}` : (e as Error).message], request: text };
       }
     } finally {
-      for (const t of tools.values()) if (t.state === "running") Object.assign(t, { state: "failed", summary: "interrupted" });
+      // a CLI sent to the background mid-turn (Ctrl+B) takes its tools at work with it: they end in its later turn
+      const away = handed[0];
+      for (const t of tools.values())
+        if (t.state === "running") Object.assign(t, away && t.agent ? { state: "ok", summary: `moved to the background with ${away.id}` } : { state: "failed", summary: "interrupted" });
       if (answer) answer.text = answer.text.trimEnd();
       writing = undefined;
+      cliAtWork = undefined;
       controller = undefined;
       clearInterval(ticker);
       schedule();
@@ -964,22 +1037,115 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   }
 
   // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
-  workspace.ask = (request) =>
+  // an edit opens in the linked editor too, and an answer there takes the question off the screen (`signal`)
+  workspace.ask = (request, signal) =>
     new Promise((resolve) => {
       const before = status;
       status = { kind: "asking", what: request.title };
       asked = working;
-      const overlay = permissionOverlay(request, (answer) => {
+      let over = false;
+      const end = (answer: Answer) => {
+        if (over) return;
+        over = true;
         overlays = overlays.filter((o) => o !== overlay);
         if (asked?.kind === "tool") asked.started = Date.now();
         asked = undefined;
         status = before.kind === "asking" ? { kind: "waiting", provider: current() ?? "the model", since: Date.now() } : before.kind === "running" ? { ...before, since: Date.now() } : before;
         schedule();
         resolve(answer);
-      });
+      };
+      const overlay = permissionOverlay(request, end, request.file && link ? link.name : undefined);
+      signal?.addEventListener("abort", () => end("no"), { once: true });
       overlays.push(overlay);
       schedule();
     });
+
+  /** The editor's part of the footer: the file in front and the lines selected, which go with the next message. */
+  function editorNote(): string {
+    if (!link) return "";
+    const said = link.context(workspace.root);
+    const file = link.selection?.file;
+    if (!said) return dim(`⧉ ${link.name}${file ? " · the file in front is outside the folder: not sent" : ""}`, true);
+    const n = link.selection ? selectedLines(link.selection) : 0;
+    return said.lines ? `⧉ ${n} line${n === 1 ? "" : "s"} selected` + dim(` in ${said.file}`, true) : "⧉ " + dim(`In ${said.file}`, true);
+  }
+
+  /** Links to the editor of `lock`; `told`: say so (and why not), as /ide does. */
+  async function linkTo(lock: EditorLock, told: boolean): Promise<boolean> {
+    let l: EditorLink;
+    try {
+      l = await EditorLink.connect(lock, { version: pkg.version, root: workspace.root });
+    } catch (e) {
+      if (told) entries.push({ kind: "error", text: `/ide: ${(e as Error).message}` });
+      schedule();
+      return false;
+    }
+    if (closed) return void l.close(), false;
+    unlink();
+    link = l;
+    workspace.editor = l;
+    l.onChange = schedule;
+    l.onClose = () => {
+      if (link !== l) return;
+      link = undefined;
+      workspace.editor = undefined;
+      if (!closed) entries.push({ kind: "info", text: `${l.name} went away: the link to it is closed (/ide links again)` });
+      schedule();
+    };
+    if (told) entries.push({ kind: "info", text: `linked to ${l.name}: edits open there too, as a diff to accept or reject · the file and the lines selected there go with your message · its problems are a tool · /ide off unlinks` });
+    schedule();
+    return true;
+  }
+
+  function unlink(): EditorLink | undefined {
+    const l = link;
+    link = undefined;
+    workspace.editor = undefined;
+    l?.close();
+    return l;
+  }
+
+  /** In a terminal of VS Code (KLI_IDE): the link at once, without a word; a window reloaded since, by its folder. */
+  async function linkHere(): Promise<void> {
+    const given = process.env.KLI_IDE;
+    if (!given) return;
+    const lock = readLock(given);
+    if (lock && (await linkTo(lock, false))) return;
+    const other = editorsFor(workspace.root).find((l) => l.file !== given);
+    if (other) await linkTo(other, false);
+  }
+
+  /** /ide: links to an editor with this folder open (a list when there are several); /ide off unlinks. */
+  function ideCommand(words: string[]): void {
+    if (words[0] === "off") {
+      const l = unlink();
+      entries.push({ kind: "info", text: l ? `unlinked from ${l.name} · /ide links again` : "no editor is linked" });
+      return;
+    }
+    if (link) {
+      entries.push({ kind: "info", text: `linked to ${link.name}${link.version ? ` ${link.version}` : ""} (${link.folders.map((f) => f.replace(homedir(), "~")).join(", ")}) · /ide off unlinks` });
+      return;
+    }
+    const found = editorsFor(workspace.root);
+    if (!found.length) {
+      entries.push({ kind: "info", text: `no editor has ${workspace.root.replace(homedir(), "~")} open with Kli's extension · open the folder in VS Code, with the Kli runbooks extension (0.28.0 or later), and /ide again; in its terminal, Kli links by itself` });
+      return;
+    }
+    if (found.length === 1) return void linkTo(found[0]!, true);
+    const picker: Picker = {
+      title: "Editor",
+      subtitle: "the editor windows with this folder open: edits open there, its file and selection go with your message",
+      options: found.map((l) => ({ label: l.editor, value: l.file, detail: l.folders.map((f) => f.replace(homedir(), "~")).join(", "), note: `process ${l.pid}` })),
+      index: 0,
+    };
+    const overlay = pickerOverlay(picker, (result) => {
+      overlays = overlays.filter((o) => o !== overlay);
+      const lock = result === "choose" ? found.find((l) => l.file === chosen(picker)?.value) : undefined;
+      if (lock) void linkTo(lock, true);
+      schedule();
+    });
+    overlays.push(overlay);
+  }
 
   /**
    * !command: the terminal goes to the command (keys and all) right below the conversation, then comes back; what it
@@ -1058,20 +1224,41 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({ kind: "info", text: `stopping ${which.map((j) => j.id).join(", ")}` });
       return;
     }
-    const rbs = [...runbooks].map(([id, r]) => `${id}  running ${duration(Date.now() - r.view.started)} · runbook ${r.view.name}${r.view.args ? ` (${r.view.args})` : ""} · ${r.view.inferences} inferences`);
+    // a joke for /jobs: his portrait in the first column, what runs in the background in the second (when it fits)
+    const withPortrait = (blocks: Block[]) =>
+      entries.push({
+        kind: "info",
+        text: "",
+        blocks,
+        draw: drawnOnce((width) =>
+          width >= PORTRAIT_WIDTH + 3 + JOBS_BESIDE ? beside(portraitRows(tokens !== TOKENS.light), PORTRAIT_WIDTH, blockRows(blocks, width - PORTRAIT_WIDTH - 3, true)) : blockRows(blocks, width, true),
+        ),
+      });
+    const rbs = [...runbooks].map(([id, r]): Pair => [id, `running ${duration(Date.now() - r.view.started)} · runbook ${r.view.name}${r.view.args ? ` (${r.view.args})` : ""} · ${r.view.inferences} inferences`]);
     if (!all.length && !rbs.length) {
-      entries.push({ kind: "info", text: "nothing in the background · the model starts commands there (run_in_background), or Ctrl+B while one runs (a runbook too); a CLI that stays after its answer goes there too" });
+      withPortrait([
+        {
+          title: "Nothing in the background",
+          pairs: [
+            ["the model", "starts a command there (run_in_background)"],
+            ["Ctrl+B", "sends there the command, the runbook or the CLI agent at work"],
+            ["a CLI", "that stays after its answer goes there too"],
+          ],
+        },
+      ]);
       return;
     }
-    if (!all.length) {
-      entries.push({ kind: "info", text: [...rbs, `/jobs stop ${[...runbooks.keys()][0]} stops one · /jobs stop all`].join("\n") });
-      return;
-    }
-    const text = rbs.concat(all.flatMap((j) => [
-      `${j.id}  ${j.status()}  ${"provider" in j ? `${j.provider} (went on after its answer)` : j.command}`,
-      ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-3).map((l) => `    │ ${l}`),
-    ]));
-    entries.push({ kind: "info", text: [...text, `/jobs stop ${all[0]!.id} stops one · /jobs stop all`].join("\n") });
+    // each job: what it is, and under it the end of what it printed (a long line cut, not wrapped)
+    const cut = (l: string) => (l.length > 160 ? l.slice(0, 159) + "…" : l);
+    const jobPairs = all.map((j): Pair => [
+      j.id,
+      [`${j.status()} · ${"provider" in j ? `${j.provider} (CLI agent)` : j.command}`, ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-3).map((l) => `│ ${cut(l)}`)].join("\n"),
+    ]);
+    const first = all[0]?.id ?? [...runbooks.keys()][0]!;
+    withPortrait([
+      { title: "In the background", pairs: [...rbs, ...jobPairs] },
+      { title: "Commands", pairs: [[`/jobs stop ${first}`, "stops that one"], ["/jobs stop all", "stops them all"]] },
+    ]);
   }
 
   /** A runbook as the screen names it: its path from here, or with ~. */
@@ -1087,12 +1274,26 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function runbookCommand(rest: string): void {
     if (!rest) {
       const list = listRunbooks(workspace.root);
-      const width = Math.max(0, ...list.map((r) => r.name.length));
       entries.push({
         kind: "info",
-        text: list.length
-          ? ["runbooks:", ...list.map((r) => `  ${r.name.padEnd(width)}  ${shownPath(r.path)}`), "/runbook <name> [name=value…] runs one · --dry lists where it asks a model · --seed <hex> draws as a run did · --replay [session] follows its last run (or that session's) up to the first step that differs"].join("\n")
-          : "no runbooks yet · put .runbook files in runbooks/ here or in ~/.kli/runbooks/ · /runbook path/to/x.runbook runs any file",
+        text: "",
+        blocks: list.length
+          ? [
+              { title: "Runbooks", pairs: list.map((r): Pair => [r.name, shownPath(r.path)]) },
+              {
+                title: "Commands",
+                pairs: [
+                  ["/runbook <name> [name=value…]", "runs one (a file too: /runbook path/to/x.runbook)"],
+                  ["--dry", "lists where it asks a model, asking none"],
+                  ["--seed <hex>", "draws as a run did"],
+                  ["--replay [session]", "follows its last run (or that session's) up to the first step that differs"],
+                ],
+              },
+            ]
+          : [
+              { title: "No runbooks yet", lines: ["Put .runbook files in runbooks/ here or in ~/.kli/runbooks/."] },
+              { title: "Commands", pairs: [["/runbook path/to/x.runbook", "runs any file"]] },
+            ],
       });
       return schedule();
     }
@@ -1162,7 +1363,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (dry) {
       const model = checked.models.model ?? current() ?? "(no model)";
       const solve = checked.calls.has("solve") ? { solvers: core.config.solvers ?? {}, fence: solverFence() } : undefined;
-      entries.push({ kind: "info", text: dryRun(checked, shown, { model, decide: checked.models.decide ?? core.config.triage?.model ?? model }, false, undefined, undefined, undefined, undefined, solve) });
+      const decide = checked.models.decide ?? core.config.triage?.model ?? model;
+      entries.push({ kind: "info", text: "", draw: drawnOnce((width) => dryRun(checked, shown, { model, decide }, false, undefined, undefined, undefined, undefined, solve, width).split("\n")) });
       return schedule();
     }
     let values: Map<string, Value>;
@@ -1219,7 +1421,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       void running.then((r) => {
         runbooks.delete(id);
         if (closed) return;
-        entries.push({ kind: "info", text: `runbook ${runner.name} (${id}) ${r.ok ? "ended" : r.interrupted ? "was stopped" : "stopped"}` });
+        entries.push({ kind: "info", text: `runbook ${runner.name} (${id}) ${r.ok ? "ended" : r.interrupted ? "was stopped" : "stopped"}`, apart: true });
         // what it did while away, then how it ended
         entries.push({ kind: "runbook", view: { ...view, background: undefined, result: r } });
         ranRunbook(view, r, shown, source);
@@ -1238,7 +1440,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** How a runbook ended, on screen and for the model: the problem, the measures by line, what it returned. */
   function ranRunbook(view: RunbookView, r: RunbookResult, shown: string, source: string): void {
     if (r.error) entries.push({ kind: "error", text: runbookProblem(shown, source, r.error, false) });
-    if (r.lines.some((l) => l.runs > 1)) entries.push({ kind: "info", text: measuresRows(r.lines, false, view.name).join("\n") });
+    if (r.lines.some((l) => l.runs > 1)) entries.push({ kind: "info", text: "", draw: drawnOnce((width) => measuresRows(r.lines, false, view.name, width)) });
     const out = r.ok ? returned(r.value)?.trimEnd() : undefined;
     if (out) entries.push({ kind: "assistant", text: typeof r.value === "string" ? out : "```json\n" + out + "\n```" });
     entries.push({ kind: "meta", text: runbookFooter(view.name, r, session.id, false).replace(/^[✓✕] /, "") });
@@ -1479,19 +1681,33 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       if (h.ok && !failed.length) return `healthy (${h.checks.map((c) => c.name).join(", ")})`;
       return `not healthy, so it gives no seed: ${failed.map((c) => `${c.name}: ${c.detail}`).join("; ") || "it says it is not ok"}`;
     } catch (e) {
-      return (e as Error).message.replace(`the source ${name} (${url}) `, "");
+      // the address is beside it on screen: "did not answer: nothing in 3 s"
+      return (e as Error).message.replace(`the source ${name} (${url}) `, "").replace(/ \(https?:\/\/[^)\s]*\)/, "");
     }
   }
 
   /** /entropy and /entropy <name>: the sources and how the physical ones are now. */
   function showEntropy(only?: string): void {
     const sources = Object.entries(core.config.entropy ?? {}).filter(([name]) => !only || name === only);
-    const width = Math.max(4, ...sources.map(([name]) => name.length));
-    const nist = !only || only === "nist" ? [`${"nist".padEnd(width)}  NIST's beacon, built in: public, checked by anyone, the pre-registrations' seed`] : [];
-    const hint = only ? [] : [sources.length ? "/entropy <name> <url> points one at another address · /entropy <name> off takes it out" : "no physical source · /entropy http://gpubox:8787 points at an rfentropy's API (rfent serve)"];
-    if (!sources.length) return void entries.push({ kind: "info", text: [...nist, ...hint].join("\n") });
+    const nist: Pair[] = !only || only === "nist" ? [["nist", "NIST's beacon, built in: public, checked by anyone, the pre-registrations' seed"]] : [];
+    const how: Block[] = only
+      ? []
+      : [
+          {
+            title: "Commands",
+            pairs: [
+              ["/entropy <url>", "points a physical source at an rfentropy's API (rfent serve), named after its host: /entropy http://gpubox:8787"],
+              ["/entropy <name> <url>", "the same with the name you give, or another address for one there is"],
+              ["/entropy <name> off", "takes it out"],
+            ],
+            lines: ['In a runbook: env.seed = pulse("nist"); or pulse("<name>") for a physical one.'],
+          },
+        ];
+    const show = (pairs: Pair[]) => entries.push({ kind: "info", text: "", blocks: [{ title: only ? undefined : "Sources", pairs }, ...how] });
+    if (!sources.length) return void show(nist);
+    // each physical source: its address, and under it what its health said
     void Promise.all(sources.map(([name, e]) => entropyHealth(name, e.url))).then((health) => {
-      entries.push({ kind: "info", text: [...nist, ...sources.map(([name, e], i) => `${name.padEnd(width)}  ${e.url} · ${health[i]}`), ...hint].join("\n") });
+      show([...nist, ...sources.map(([name, e], i): Pair => [name, `${e.url}\n${health[i]}`])]);
       schedule();
     });
   }
@@ -1530,7 +1746,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     entries.push({ kind: "info", text: `entropy: ${name} → ${url} · saved in the config · in a runbook: env.seed = pulse("${name}");` });
     void entropyHealth(name, url).then((health) => {
-      entries.push({ kind: "info", text: `${name}  ${health}` });
+      entries.push({ kind: "info", text: "", blocks: [{ pairs: [[name, `${url}\n${health}`]] }] });
       schedule();
     });
   }
@@ -1572,6 +1788,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function command(line: string): void {
     const [name] = line.split(/\s+/);
     if (name === "/exit" || name === "/quit") return finish(0);
+    // the command stays on screen, as in Claude Code: what it says comes under it, and the next one starts apart
+    entries.push({ kind: "command", text: line });
     if (name === "/stackbuilder") return openBuilder();
     if (name === "/runbookbuilder") return openRunbookBuilder(line.split(/\s+/)[1]);
     if (name === "/model") {
@@ -1615,6 +1833,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       jobs(line.split(/\s+/).slice(1));
     } else if (name === "/runbook") {
       runbookCommand(line.slice(name.length).trim());
+    } else if (name === "/ide") {
+      ideCommand(line.split(/\s+/).slice(1).filter(Boolean));
     } else if (name === "/stats") {
       const id = session.id;
       entries.push({
@@ -1622,25 +1842,44 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         draw: (cols) => statsReport(collectStats(core.sessionsDir, { sessions: [id] }), `This session · ${id}`, cols, tokens, true),
       });
     } else if (name === "/status") {
+      const home = (path: string) => path.replace(homedir(), "~");
       entries.push({
         kind: "info",
-        text: [
-          `stack         ${stackName ? `${stackName} answers (/stack off: the model)` : "none · the model answers (/stack chooses one)"}`,
-          `triage        ${triageLine()}`,
-          `model         ${current() ?? "none yet"}`,
-          `fallback      ${fallbackLine()}`,
-          `entropy       ${entropyLine()}`,
-          `folder        ${workspace.root.replace(homedir(), "~")} · tools ${workspace.mode === "plan" ? "read only (plan mode)" : workspace.mode === "acceptEdits" ? "edit without asking" : "ask before writing or running"}`,
-          `instructions  ${workspace.loaded.map((f) => f.shown).join(" · ") || "none · Kli reads AGENTS.md and CLAUDE.md here, in the folders above and in ~/.kli"}`,
-          `user          ${core.user}`,
-          `config        ${(core.configPath ?? "").replace(homedir(), "~")}`,
-          `keys          ${envFile().replace(homedir(), "~")}`,
-          `session       ${session.trace.file.replace(homedir(), "~")}`,
-        ].join("\n"),
+        text: "",
+        blocks: [
+          {
+            title: "Who answers",
+            pairs: [
+              ["model", current() ?? "none yet"],
+              ["stack", stackName ? `${stackName} answers (/stack off: the model)` : "none · the model answers (/stack chooses one)"],
+              ["triage", triageLine()],
+              ["fallback", fallbackLine()],
+            ],
+          },
+          {
+            title: "Here",
+            pairs: [
+              ["folder", home(workspace.root)],
+              ["tools", workspace.mode === "plan" ? "read only (plan mode)" : workspace.mode === "acceptEdits" ? "edit without asking" : "ask before writing or running"],
+              ["instructions", workspace.loaded.map((f) => f.shown).join(" · ") || "none · Kli reads AGENTS.md and CLAUDE.md here, in the folders above and in ~/.kli"],
+              ["editor", link ? `${link.name}${link.version ? ` ${link.version}` : ""} · edits open there too, its problems are a tool (/ide off unlinks)` : "none · /ide links VS Code, with Kli's extension"],
+              ["entropy", entropyLine()],
+            ],
+          },
+          {
+            title: "Session",
+            pairs: [
+              ["user", core.user],
+              ["session", home(session.trace.file)],
+              ["config", home(core.configPath ?? "")],
+              ["keys", home(envFile())],
+            ],
+          },
+        ],
       });
     } else {
       if (name !== "/help") entries.push({ kind: "error", text: `unknown command: ${name}` });
-      entries.push({ kind: "info", text: SESSION_HELP });
+      entries.push({ kind: "info", text: "", blocks: SESSION_HELP });
     }
   }
 
@@ -1683,13 +1922,15 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           if (busy) controller!.abort();
           break;
         case "\x02": {
-          // Ctrl+B: the runbook on screen, or the command the model waits for, goes on in the background
+          // Ctrl+B: the runbook on screen, the command the model waits for, or the CLI agent at work goes on in the
+          // background; a CLI agent runs its commands itself, so the whole agent goes (its line comes with the answer)
           if (foreground) {
             foreground.toBackground();
             break;
           }
           const job = workspace.background();
           if (job) entries.push({ kind: "info", text: `${job.id} goes on in the background · /jobs shows it` });
+          else if (!cliAtWork?.()) entries.push({ kind: "info", text: "nothing to send to the background · ctrl+b takes a command the model waits for, a runbook or a CLI agent at work" });
           break;
         }
         case "\x1b[Z": // Shift+Tab: ask before edits → accept edits → plan (read only)
@@ -1772,12 +2013,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   process.once("SIGTERM", () => finish(143));
   schedule();
   warmTriage();
+  void linkHere();
   // what was typed while the terminal's colors were asked
   const early = takeTypedAhead();
   if (early) onData(early);
 
   const code = await done;
   closed = true;
+  unlink();
   controller?.abort();
   for (const r of runbooks.values()) r.stop.abort();
   // what the model left running in the background stops with Kli

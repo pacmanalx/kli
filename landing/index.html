@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.27.0 • Bun • Um binário, sem SDK</span>
+      <span>v0.28.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.27.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 0.28.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1320,7 +1320,7 @@ Hello, Ana
         <div class="feature-icon">⏳</div>
         <h3>Segundo plano (Ctrl+B)</h3>
         <p>
-          Servidor de desenvolvimento, watcher, deploy longo: <code>Ctrl+B</code> manda para o segundo plano o comando que está rodando, e o modelo segue. Ele acompanha com BashOutput e para com KillBash; <code>/jobs</code> lista o que roda.
+          Servidor de desenvolvimento, watcher, deploy longo: <code>Ctrl+B</code> manda para o segundo plano o comando que está rodando, e o modelo segue; com um CLI como modelo (o Claude Code, por exemplo), vai o CLI inteiro, e o resto da resposta chega depois. Ele acompanha com BashOutput e para com KillBash; <code>/jobs</code> lista o que roda.
         </p>
       </div>
 
@@ -1345,6 +1345,33 @@ Hello, Ana
         <h3>CLIs como agentes</h3>
         <p>
           Escolha o Claude Code, o Antigravity, o OpenCode ou o Kimi Code como modelo. Ele trabalha na sua pasta com as ferramentas e as permissões dele, e cada passo aparece na conversa como os do Kli.
+        </p>
+      </div>
+    </div>
+
+    <h3 class="sub-title">No terminal do VS Code</h3>
+    <div class="features-grid">
+      <div class="feature-card">
+        <div class="feature-icon">🪟</div>
+        <h3>A edição abre no editor</h3>
+        <p>
+          Com a extensão, o <code>kli</code> no terminal do VS Code se liga à janela sozinho (em outro terminal, <code>/ide</code>). Um Write ou um Edit abre lá como diferença, com Accept e Reject no título; a pergunta continua no terminal, e vale a primeira resposta.
+        </p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">⧉</div>
+        <h3>O arquivo e a seleção vão junto</h3>
+        <p>
+          O arquivo à frente e as linhas selecionadas vão com a sua próxima mensagem, quando mudam, e o rodapé diz o quê (<code>⧉ 3 lines selected in a.py</code>). Um arquivo aberto de fora da pasta não manda nada.
+        </p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon">🩺</div>
+        <h3>Os problemas do editor</h3>
+        <p>
+          A ferramenta <strong>Diagnostics</strong> dá ao modelo os erros e avisos que o VS Code mostra, de um arquivo ou da pasta inteira: depois de mudar o código, ele vê o que o editor achou antes de rodar o build.
         </p>
       </div>
     </div>
@@ -2194,8 +2221,8 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
         <p>O <code>kli dap</code>, o F5 do VS Code: parar numa linha, ver as variáveis, o pedido e a resposta de cada pergunta com o P, forçar uma resposta e voltar no tempo pelo rastro.</p>
       </li>
       <li>
-        <h4>Runbooks no editor: o chat <span class="status designed">desenhada</span></h4>
-        <p>O chat do Kli conversando com o editor.</p>
+        <h4>O chat ligado ao VS Code <span class="status done">pronto</span></h4>
+        <p>O <code>kli</code> no terminal do VS Code mostra as edições no editor para aceitar ou rejeitar, recebe o arquivo e as linhas selecionadas e lê os problemas que o editor mostra.</p>
       </li>
       <li>
         <h4>O dia a dia <span class="status open">em discussão</span></h4>

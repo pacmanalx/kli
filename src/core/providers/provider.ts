@@ -38,6 +38,12 @@ export interface ChatRequest {
    * node), the answer waits until the CLI leaves.
    */
   onLater?: (job: CliJobLike) => void;
+  /**
+   * The person can send the answer to the background (Ctrl+B on the full screen): a CLI agent gives here, while it
+   * works, the function that hands it to onLater now (false when it is leaving already), and undefined once its
+   * answer is back.
+   */
+  onForeground?: (toBackground: (() => boolean) | undefined) => void;
 }
 
 /** A token of an answer, with its logprob (natural log), and the most likely ones the model weighed in its place. */

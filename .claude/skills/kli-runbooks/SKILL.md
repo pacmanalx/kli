@@ -38,7 +38,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | `kli lsp`, o servidor de linguagem | `src/cli/lsp.ts` (`LspServer`, `serveLsp`, `langContext`) |
 | O depurador: onde para, o que se vê, forçar uma resposta, voltar no tempo | `src/core/runbook/debug.ts` (`Debugger`, `statementLines`); os ganchos no `run.ts` (o `exec` chama `statement`, o `once` chama `marker`; `forced`, `real`, `effect`, `seen`, `answerOf`) (seção 9) |
 | `kli dap`, o adaptador de depuração | `src/cli/dap.ts` (`DapServer`, `serveDap`, `fileKey`) |
-| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`; sem `vscode`, a linha do `kli run` de cada botão em `src/command.ts`, com o `argsOf` do Debug, e o painel do runbookbuilder em `src/builder.ts`) e `scripts/vsix.ts` |
+| A extensão do VS Code e o `.vsix` | `editors/vscode/` (`package.json`, `syntaxes/runbook.tmLanguage.json`, `src/extension.ts`; sem `vscode`, a linha do `kli run` de cada botão em `src/command.ts`, com o `argsOf` do Debug, o painel do runbookbuilder em `src/builder.ts` e a ligação com o `kli` do terminal em `src/link.ts`, sem `vscode`, e `src/ide.ts`, skill `kli-ferramentas`, seção 8) e `scripts/vsix.ts` |
 | O runbookbuilder (`kli runbookbuilder`, `/runbookbuilder`) | `src/cli/runbookbuilder/` (`server.ts`, `flow.ts`, `page/`: `main.tsx`, `editor.ts`, `language.ts`, `runbook.grammar` e o `runbook-parser.ts` gerado) (seção 8) |
 | Testes | `test/runbook-parser.test.ts`, `runbook-check.test.ts`, `runbook-run.test.ts` (roteador falso), `runbook-view.test.ts`, `runbook-lang.test.ts`, `lsp.test.ts` (o servidor em memória e um `kli lsp` de verdade), `dap.test.ts` (o adaptador em memória, com um roteador falso, e um `kli dap` de verdade), `vscode.test.ts` (o manifesto e a gramática), `runbookbuilder.test.ts` (o fluxo, a gramática Lezer, a API e a página no binário compilado); o `examples/*.runbook` passa no `test/examples.test.ts` |
 
@@ -547,8 +547,9 @@ pulso do NIST e o pré-registro (Kli 0.16.0); a parte 5, as ordens, a medição 
 0.22.0). Com ela, a sexta fatia está completa. Da sétima, a parte 1, o replay (Kli 0.23.0), a parte 2, o voto (Kli
 0.24.0), e a parte 3, o `parallel foreach` com as vagas de cada servidor (Kli 0.25.0). Com ela, a sétima fatia está
 completa. Na interface, o editor (Kli 0.9.0, seção 7) e o
-runbookbuilder (Kli 0.10.0, seção 8) estão feitos, a página dele no VS Code (Kli 0.26.0, seção 8) e o `kli dap`
-(Kli 0.27.0, seção 9); depois vem o chat com o editor.
+runbookbuilder (Kli 0.10.0, seção 8) estão feitos, a página dele no VS Code (Kli 0.26.0, seção 8), o `kli dap`
+(Kli 0.27.0, seção 9) e o chat ligado ao editor (Kli 0.28.0, skill `kli-ferramentas`, seção 8). Com ele, as cinco
+partes da interface estão feitas.
 
 O que a segunda fatia deixou de fora, por falta do que o Kli sabe de um modelo: o modelo de 2B ou menos sem exemplos e
 sem skill (o tamanho), o raciocínio próprio de quem tem chave (o qwen3 com `think`), e a versão compacta de uma skill.
@@ -599,6 +600,9 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   argumentos vêm do rastro: não se perguntam. Mudou o formato do id ou do `--replay`? Mude o `command.ts` junto.
 - **Open runbook builder** (`kli.runbook.builder`, Kli 0.26.0) abre a página do runbookbuilder num painel (seção 8,
   "No VS Code"): o botão no título de um runbook, o menu do Explorer sobre um `.runbook` e a paleta.
+- **A extensão acorda com o VS Code** (`onStartupFinished`, Kli 0.28.0), porque a ligação com o `kli` do terminal
+  precisa da trava antes de um runbook aberto; o `kli lsp` só sobe no primeiro runbook aberto (`startLanguage`), e
+  quem não abre runbook não paga um servidor de linguagem. O teste confere o manifesto; o resto, só o VS Code de verdade.
 - **A extensão é fina** e não tem regra de linguagem. Dependências só dela, aprovadas em 29/11: `vscode-languageclient`
   (empacotado no `.vsix`, com as dele: MIT, ISC, BlueOak) e `@types/vscode`. Mudar isso é decisão do Alexandre (skill
   `kli-stack`). A versão é a do Kli, e o `scripts/vsix.ts` recusa se não for.

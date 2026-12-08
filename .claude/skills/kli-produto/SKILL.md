@@ -62,5 +62,9 @@ agente na pasta, com as ferramentas e as permissões dele. As flags de cada um e
 - **Mudança de escopo** é decisão do Alexandre. Ideia nova vai como proposta, sem entrar no código.
 - **Deploy:** o Kli não tem deploy. No Kli, "deploy" é um uso: o modelo roda o deploy do projeto da pessoa pelo
   Bash.
+- **Graças no código** (08/12/2026, decisão do Alexandre: o retrato do Steve Jobs no `/jobs`): uma imagem de outra
+  pessoa só entra com licença livre que permita adaptar, e com o crédito e a licença dela no próprio arquivo e nos
+  dois READMEs (seção da licença). Uma adaptação de CC BY-SA vai sob CC BY-SA, separada da MIT. Imagem sem licença
+  (uma foto qualquer da web) não entra.
 - **Distribuição** (21/11/2026): o código é público (MIT) e os binários (macOS e Linux, arm64 e x64) vão para o
   GitHub Releases por uma tag `v<versão>`. Nada além disso (npm, Homebrew, instalador) sem decisão do Alexandre.

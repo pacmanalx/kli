@@ -111,8 +111,8 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
-você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando ou o runbook que está rodando;
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 ↑/↓ trazem os prompts anteriores.
 
 **A conversa fica no terminal**, como no Claude Code: cada pergunta, resposta, ferramenta e stack que termina vai para
@@ -122,6 +122,30 @@ redesenhada no lugar: o que ainda está mudando (a resposta chegando, a ferramen
 golem com o status, a linha de digitação e as dicas. Ao mudar o tamanho da janela, a conversa é impressa de novo na
 largura nova (Ctrl+L faz o mesmo), e `/new` limpa a tela. O `!comando` roda logo abaixo da conversa, e o que ele
 imprime fica ali. Ao sair, a conversa continua no terminal.
+
+**Onde cada coisa começa e acaba** (08/12), como no Claude Code: a resposta do modelo começa num `●` e acaba na linha
+das medidas (o modelo, o tempo, os tokens), alinhada sob o texto; cada pergunta, resposta, ferramenta e comando começa
+separado do anterior por uma linha em branco. O `/comando` que você digita fica na conversa (`› /status`), e o que ele
+responde vem logo abaixo, preso a ele por um `⎿`, até o próximo; as notas do Kli (`⎿ interrupted`, a reserva que
+entrou, o editor que saiu) se penduram do mesmo jeito no que veio antes. **Aqui o Kli difere do Claude Code:** o que
+o Kli responde vem na cor normal do terminal, não em cinza. Em cinza, um `/status` e um `/help` seguidos viravam um
+bloco apagado e sem divisa, difícil de ler; o cinza ficou só para o que é marca (o `⎿`, as medidas, as dicas).
+O `/help`, o `/status`, o `/entropy`, o `/jobs` e o `/runbook` vêm em duas colunas, em blocos com título (no `/help`,
+Commands, Keys e Here; no `/status`, Who answers, Here e Session; nos outros, a lista e os comandos dela): o nome numa
+coluna e o texto quebrando ao lado dele, sem nunca correr para baixo do nome seguinte. Os blocos de nomes de tamanho
+parecido começam os textos na mesma coluna. No `/entropy`, cada fonte tem o endereço e, embaixo, o que a saúde dela
+disse; no `/jobs`, cada tarefa tem o que é e, embaixo, o fim do que imprimiu. Um caminho longo demais para a linha
+quebra depois de uma `/`. Numa tela estreita, cada texto vai embaixo do seu nome.
+O `kli --help` usa as mesmas duas colunas, na largura do terminal. O `--dry` e as medidas por linha de um runbook (no
+`kli run`, no `/runbook` e no `kli sessions`) quebram uma linha longa demais embaixo da própria coluna, nunca na
+margem; o `--dry`, sem espaço para a tabela, põe cada ponto em duas linhas: a linha e a pergunta, e embaixo o tipo, o
+modelo e onde ela é feita. Num pipe ou num arquivo, as linhas saem inteiras.
+
+**Uma graça no `/jobs`** (08/12, pedido do Alexandre): com a tela larga o bastante, o `/jobs` mostra o retrato do Steve
+Jobs na primeira coluna e o que roda em segundo plano na segunda. O retrato é texto (`src/cli/portrait.ts`), feito da
+foto "Steve Jobs Headshot 2010", de Matt Yohe, no Wikimedia Commons, com a licença CC BY-SA 3.0. O desenho guarda o
+brilho de cada célula, e a tela escolhe os caracteres pelo fundo do terminal, escuro ou claro. Por ser uma adaptação
+daquela foto, ele vai sob CC BY-SA 3.0, com o crédito no arquivo e nos READMEs, e não sob a MIT do resto do Kli.
 
 **A resposta aparece com o markdown desenhado** (10/11), como no Claude Code, em todo modelo (servidor, API ou CLI) e
 nas colunas de uma stack (`src/cli/markdown.ts`). Os modelos respondem em markdown; antes a tela só quebrava o texto
@@ -228,7 +252,8 @@ Funciona como no Claude Code. O modelo trabalha na pasta onde o `kli` roda, com 
 uma pasta, e as pastas vêm com `/` no fim), **Grep** (procura
 no conteúdo, com o `rg`), **Write** (cria ou substitui um arquivo), **Edit** (troca um trecho exato), **Bash** (roda
 um comando e devolve a saída e o código de saída), **BashOutput** e **KillBash** (acompanham e param um comando em
-segundo plano). O modelo só pede; quem executa é o Kli, nesta máquina, mesmo quando o modelo está em outra. O laço: o Kli manda a conversa e a lista de ferramentas, o modelo
+segundo plano) e, com o VS Code ligado, **Diagnostics** (os problemas que o editor mostra; ver "O editor ligado").
+O modelo só pede; quem executa é o Kli, nesta máquina, mesmo quando o modelo está em outra. O laço: o Kli manda a conversa e a lista de ferramentas, o modelo
 pede uma ou mais, o Kli executa e devolve os resultados, e isso se repete até o modelo responder só com texto, sem
 teto de passos nem de tempo: só o Esc para. Ao parar, cada pedido de ferramenta ainda sem resposta recebe um "not
 run", e a pergunta sai da conversa, para a próxima começar limpa em qualquer provedor. Um modelo local que escreve o
@@ -275,7 +300,8 @@ grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli
 - **Segundo plano:** para o que não termina (servidor de desenvolvimento, watcher, deploy longo), o modelo usa
   `run_in_background` e recebe um id (`b1`); lê o que é novo com **BashOutput** e para com **KillBash**. **Ctrl+B**
   manda para lá o comando que está rodando, e o modelo segue. `/jobs` lista o que roda, com as últimas linhas, e
-  `/jobs stop b1` (ou `all`) para. Tudo para quando o Kli sai.
+  `/jobs stop b1` (ou `all`) para. Tudo para quando o Kli sai. Quando não há nada para mandar, o Ctrl+B diz isso
+  (`nothing to send to the background · …`): calado, parecia quebrado (08/12/2026).
 - **Quando um comando em segundo plano termina, o modelo é acordado**, como no Claude Code: a tela avisa e, se
   ninguém está conversando (nenhuma resposta, nenhum `!comando`, nenhum seletor aberto), o Kli manda ao modelo uma
   mensagem só com o aviso e o que o comando imprimiu, e o modelo diz o que deu. Se havia uma resposta no meio, o
@@ -332,6 +358,17 @@ os passos e o texto), vai para o rastro (evento `later`) e chega ao modelo com a
 medidas: o Claude Code sai 0,5 a 0,8 s depois do `result`; o Kimi, 2,1 s depois da última mensagem, mas avisa que
 está saindo (`session.resume_hint`), e então o Kli espera. No `kli -p` e num nó de stack, não há prompt a devolver: o
 Kli espera o CLI sair, como antes. O OpenCode não diz quando a resposta acaba: segue esperando o processo.
+
+**Ctrl+B num CLI que está trabalhando (08/12/2026).** Com um CLI como modelo, quem roda os comandos é o CLI, não o
+Kli: não há um comando do Kli para mandar ao segundo plano, e o Ctrl+B não fazia nada ("o ctrl-b não funciona", com
+o Claude Code). Como no Claude Code, a tecla devolve o prompt, mas aqui vai o CLI inteiro, porque o Kli não alcança o
+comando dentro dele: o que o CLI já disse é a resposta, o passo que estava rodando fica `moved to the background with
+a1`, e o processo segue como `a1`, igual ao CLI que fica depois da resposta (acima). O resto daquele turno (o fim do
+comando, o texto) chega depois como uma resposta dele (`local/claude went on in the background (a1)`). A linha do
+passo avisa enquanto ele roda (`running 3.0s · ctrl+b runs it in the background`). Vale onde há prompt a devolver (a
+tela cheia, com um leitor de formato); o OpenCode, que não marca o fim do turno, fica de fora. Conferido com o Claude
+Code de verdade: um `python3` de 25 s mandado ao segundo plano aos 3 s, e o "imprimiu 42" chegou sozinho. Os tokens e
+o custo do turno que termina em segundo plano ainda não entram nas contas da sessão.
 
 **O Claude Code sem agendamento.** Com `-p`, o Claude Code sai logo depois da resposta quando o que sobrou é só um
 agendamento (`CronCreate`): o agendamento se perde, e a pessoa ouviu que ele foi feito (medido em 28/11/2026). Por
@@ -2056,7 +2093,7 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
     rodada (8 passos devolvidos, nenhum pedido a um modelo); com o começo de um id, a rodada daquela sessão; um texto
     que não é id ficou na caixa, com o aviso. E o painel voltou no mesmo runbook depois de recarregar a janela e de
     fechar e abrir o VS Code, com um servidor novo e o antigo parado. O Remote - SSH não foi testado.
-- **Fica para depois:** na interface, o chat conversando com o editor.
+- **Depois veio:** o chat conversando com o editor, na 0.28.0 (ver "O editor ligado").
 
 ### O depurador: `kli dap`
 
@@ -2133,6 +2170,65 @@ ponto, ver o pedido e a resposta de cada pergunta, trocar uma resposta e voltar 
   perguntar ao modelo, e um `yes` forçado antes do pedido levou ao primeiro ramo, também sem pergunta; o Ctrl+F5 rodou
   sem parar no breakpoint; o Stop com a rodada parada saiu interrompido. Outros editores não foram testados.
 
+### O editor ligado: o `kli` no terminal do VS Code
+
+A quinta parte da interface (07/12/2026, Kli 0.28.0), que vale para o Kli inteiro, não só para os runbooks. A régua é
+o Claude Code, cujo CLI no terminal conversa com a extensão dele: o `kli` da tela cheia, aberto no terminal do VS Code,
+mostra no editor o que quer mudar, recebe o arquivo e as linhas selecionadas e lê os problemas que o editor mostra.
+
+- **A ligação:**
+  - **a extensão escuta** num socket desta máquina e escreve onde, com um token, em `~/.kli/ide/<processo>.json`: um
+    arquivo por janela, que só a pessoa lê (0600, numa pasta 0700). Os terminais da janela recebem esse arquivo em
+    `KLI_IDE`, e o `kli` aberto num deles se liga sozinho, sem dizer nada além do rodapé;
+  - **num terminal de fora,** o `/ide` acha as janelas com a pasta do `kli` aberta (a da pasta mais perto primeiro;
+    com várias, uma lista), e o `/ide off` desliga. Uma janela recarregada desde que o terminal abriu é achada pela
+    pasta;
+  - **o protocolo é do Kli:** JSON-RPC 2.0, cada mensagem com o `Content-Length` antes, como o `kli lsp`, sem
+    dependência dos dois lados. O Claude Code usa WebSocket, que pediria um pacote na extensão. O `kli` cumprimenta
+    com o token e a versão do protocolo; sem eles, a janela fecha a conexão;
+  - **o `kli.ide`** (ligado por padrão) desliga a ligação na janela. Para escutar desde o começo, a extensão sobe com o
+    VS Code (`onStartupFinished`); o `kli lsp` espera o primeiro runbook aberto, e uma janela sem nenhum não tem
+    servidor. No Windows não há ligação: o Kli não roda lá;
+  - **quando a janela some** (fechada, ou o `kli.ide` desligado), a tela diz que a ligação acabou, e o arquivo e o
+    socket saem com ela.
+- **A diferença no editor:** um **Write** ou um **Edit** que pediria permissão abre também no editor, como uma
+  diferença (`Kli: Edit a.py`), com **✓ Accept** e **✗ Reject** no título. A pergunta do terminal continua, com a linha
+  `also open in Visual Studio Code: Accept or Reject it there, or answer here`, e **vale a primeira resposta**: a outra
+  sai sozinha (a aba fecha, ou a pergunta deixa a tela).
+  - **Accept é o Yes e Reject é o No,** que para o turno como no terminal. O "Yes, allow all edits" só existe no
+    terminal;
+  - **o foco fica no terminal,** e a diferença é a do Kli (o antes e o depois que ele compara), só para ler. Trocar a
+    proposta antes de aceitar, como o Claude Code deixa, fica para depois;
+  - **fechar a aba sem escolher** deixa o terminal responder;
+  - **o editor não é perguntado** do que a tela não perguntaria: no accept edits, depois de um "allow all edits", no
+    `kli run` e no `kli -p`. Um comando (Bash) pergunta só no terminal.
+- **O arquivo e a seleção vão com a mensagem:** o arquivo à frente no editor e as linhas selecionadas nele vão com a
+  próxima mensagem da pessoa, numa nota (`<note from="kli">`): `The person selected lines 12-20 of src/x.ts in Visual
+  Studio Code:` e o texto num bloco `<selection>`, ou só `The person has src/x.ts open`.
+  - **Só quando mudam:** a mesma seleção não vai de novo na mensagem seguinte;
+  - **só um arquivo de dentro da pasta,** onde ler é livre: um arquivo aberto de fora (um de chaves, por exemplo) não
+    manda nada, nem o nome, e o rodapé diz `the file in front is outside the folder: not sent`;
+  - **até 20 mil caracteres** da seleção, com o meio cortado e o corte dito;
+  - **o rodapé mostra** o que vai: `⧉ In a.py` ou `⧉ 3 lines selected in a.py`; ligado sem arquivo, `⧉ Visual Studio
+    Code`. O `/status` tem a linha `editor`;
+  - **o rastro** marca o `prompt` com `editor: { file, lines }`, e o `kli sessions` diz `with lines 12-20 of src/x.ts
+    from the editor`;
+  - **uma stack não recebe:** ela recebe a mensagem como foi escrita.
+- **A ferramenta Diagnostics:** os problemas que o editor mostra (os erros e avisos dos servidores de linguagem dele),
+  oferecida ao modelo só enquanto o editor está ligado, também no plan (só lê). Com `file_path`, os de um arquivo;
+  sem, os de todos os arquivos da pasta que o editor tem. Um arquivo de fora da pasta pede permissão, como no Read. A
+  janela espera os problemas assentarem (meio segundo sem mudança, até 3 s) e abre, sem mostrar, um arquivo que
+  nenhum editor tem aberto, para os servidores de linguagem o conferirem. O resultado: `src/a.ts`, depois
+  `  12:5 error Type 'string' is not assignable to type 'number'. (ts 2322)`. No Claude Code ela é a `getDiagnostics`,
+  uma ferramenta MCP da extensão; o Kli ainda não tem MCP, e ela é uma ferramenta dele.
+- **Conferido no VS Code 1.148** (7/12), com o `.vsix` aberto, um binário da branch e o qwen2.5:7b num Ollama: o
+  terminal da janela recebeu o `KLI_IDE` e o `kli` se ligou sozinho; o rodapé disse `⧉ 1 line selected in a.py`; um
+  Edit pedido ao modelo abriu a diferença no editor, com ✓ e ✗, e o clique no ✓ gravou o arquivo, fechou a aba e tirou
+  a pergunta do terminal; o Yes do terminal fechou a aba do editor; o ✗ parou o turno sem mudar o arquivo; o modelo usou
+  a Diagnostics e recebeu o erro do TypeScript do `b.ts`; o `kli.ide` desligado fechou a ligação, e o `/ide` ligou de
+  novo; o `kli lsp` só subiu com o primeiro runbook aberto; ao fechar o VS Code, o arquivo e o socket saíram. O
+  Remote - SSH não foi testado.
+
 ## Peças
 
 - **Motor:** cada provedor fala o próprio protocolo por HTTP direto, sem SDK. O roteador acha o modelo na
@@ -2162,13 +2258,16 @@ ponto, ver o pedido e a resposta de cada pergunta, trocar uma resposta e voltar 
   configurações prontas só com Ollama, só com CLIs e só com APIs. Bedrock fica para depois (exige assinatura SigV4 da AWS).
 - **Laço:** planejar, chamar ferramenta, observar e responder, sem teto de passos nem de tempo: só a pessoa para.
 - **Ferramentas:** as do Claude Code (Read, Glob, Grep, Write, Edit, Bash, BashOutput e KillBash), que o Kli executa
-  nesta máquina (ver "Ferramentas"). O MCP vem depois ("Próximas fatias"), com os servidores declarados numa lista: um
+  nesta máquina (ver "Ferramentas"), e a Diagnostics, só com o VS Code ligado. O MCP vem depois ("Próximas fatias"), com os servidores declarados numa lista: um
   servidor fora dela não conecta, e uma ferramenta sem recurso declarado não é oferecida ao modelo.
 - **Conhecimento:** hoje, o balizamento das stacks (o nó `ground`, com a fonte de arquivos locais). A busca antes da
   inferência, num Qdrant local com `bge-m3`, vem com as outras fontes ("Balizamento (`ground`): desenho").
 - **Runbooks:** `src/core/runbook/` (parser, conferência, pedido de cada marcador, execução) e a tela do `kli run` em
   `src/cli/runbook-view.ts`; o editor em `src/core/runbook/lang.ts` e `src/cli/lsp.ts`, e a extensão em
   `editors/vscode/` (ver "Runbooks").
+- **Editor ligado:** o lado do Kli em `src/core/editor.ts` (achar a janela, a conexão, o que vai com a mensagem), a
+  pergunta nos dois lugares no `Workspace` (`src/core/tools.ts`) e, na extensão, `editors/vscode/src/link.ts` (o
+  socket e as mensagens, sem nada do VS Code) e `ide.ts` (a diferença, a seleção, os problemas).
 - **Rastro:** JSONL em `~/.kli/sessions/<id>.jsonl`.
 - **Página do `/stackbuilder`:** `src/cli/stackbuilder/`. O `server.ts` sobe o `Bun.serve` com a página (import de
   `.html`, que o Bun empacota e o `bun build --compile` embute no binário) e a API (estado, conferir, salvar, apagar,
@@ -2272,8 +2371,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
    0.18.0). O motor combinatório está feito: os fatores, os desenhos, a análise e o solver (Kli 0.20.0 a 0.22.0).
    A sétima fatia está feita: o replay, o voto e o `parallel foreach` (Kli 0.23.0 a 0.25.0). Na interface, depois do
-   `kli lsp`, da extensão do VS Code, do runbookbuilder, da página dele no VS Code (Kli 0.26.0) e do `kli dap`, o
-   depurador (Kli 0.27.0), vem o chat com o editor.
+   `kli lsp`, da extensão do VS Code, do runbookbuilder, da página dele no VS Code (Kli 0.26.0), do `kli dap`, o
+   depurador (Kli 0.27.0), e do chat ligado ao editor (Kli 0.28.0), as cinco partes estão feitas.
 
 ## Balizamento (`ground`): desenho
 

@@ -25,7 +25,9 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
 - **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts,
   Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it
-  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`.
+  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. In VS Code's terminal
+  it links to the editor, as Claude Code does: its edits open there as diffs to accept or reject, the file and the
+  lines you selected go with your message, and the editor's problems are a tool.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
@@ -58,7 +60,8 @@ bun install && bun test && bun run build      # dist/kli
 Prefer to let your AI do it? Tell Claude Code or Antigravity: *"Read docs/instalacao.md from
 https://github.com/pacmanalx/kli and install Kli for me."* (The guide is in Portuguese; your AI will cope.)
 
-The VS Code extension for runbooks is in each release too: `code --install-extension kli-runbook-<version>.vsix`.
+The VS Code extension is in each release too: `code --install-extension kli-runbook-<version>.vsix`. It links VS Code
+to a `kli` in its terminal and brings the runbook language and debugger.
 
 ## Quickstart
 
@@ -368,11 +371,12 @@ servers by itself, here or over SSH.
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
 | `/jobs` | the commands and runbooks running in the background (`/jobs stop b1`, `/jobs stop all`) |
+| `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | as you would expect |
 | Shift+Tab | default → accept edits → plan mode |
 | `!command` | you run a command yourself, with the terminal (a password or a login works); the model gets what it showed |
 | Esc | stops the answer (every node of a stack) |
-| Ctrl+B | sends a running command or runbook to the background |
+| Ctrl+B | sends a running command, runbook or CLI agent to the background |
 
 The coding CLIs work as agents in the folder where `kli` runs, with their own tools, permissions and logins (Claude
 Code and Antigravity with `--dangerously-skip-permissions`; in plan mode they only read). The local models and the
@@ -426,3 +430,8 @@ only the lab keeps the experiments, the learnings and the design notes that are 
 ## License
 
 [MIT](LICENSE.md) © 2026 Alexandre Pereira
+
+The portrait `/jobs` shows (`src/cli/portrait.ts`) is drawn in text from the photo
+[Steve Jobs Headshot 2010](https://commons.wikimedia.org/wiki/File:Steve_Jobs_Headshot_2010-CROP_(cropped_2).jpg) by
+Matt Yohe, licensed [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). That drawing is shared under the
+same license, CC BY-SA 3.0, not under MIT.

@@ -179,8 +179,11 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
 - **Stacks no navegador:** `kli stackbuilder` abre uma página para desenhar, testar e salvar stacks.
 - **Runbooks no navegador:** `kli runbookbuilder` abre uma página para escrever, experimentar e rodar os runbooks da
   pasta.
-- **Runbooks no VS Code (opcional):** baixe o `kli-runbook-<versão>.vsix` do mesmo release e instale com
-  `code --install-extension kli-runbook-<versão>.vsix`. A extensão usa o `kli` do PATH (o `kli lsp`): as cores, os
+- **O VS Code (opcional):** baixe o `kli-runbook-<versão>.vsix` do mesmo release e instale com
+  `code --install-extension kli-runbook-<versão>.vsix`. Um `kli` aberto no terminal do VS Code se liga à janela
+  sozinho (em outro terminal, `/ide`): as edições que ele pede abrem no editor como diferenças, com Accept e Reject; o
+  arquivo e as linhas selecionadas vão com a mensagem; e os problemas do editor viram a ferramenta Diagnostics. A
+  configuração `kli.ide` desliga isso. Para os runbooks, a extensão usa o `kli` do PATH (o `kli lsp`): as cores, os
   problemas enquanto se escreve, o hover, o completar e os botões Run, Dry e Replay, que rodam o `kli run` como uma
   task do VS Code; o F5 depura o runbook aberto com o `kli dap` (breakpoints, as variáveis, o pedido e a resposta de
   cada pergunta, voltar no tempo), e o Ctrl+F5 o roda sem parar. O botão Open runbook builder abre a página do `kli

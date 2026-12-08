@@ -43,6 +43,8 @@ export interface ChatOptions {
   workspace?: ChatRequest["workspace"];
   /** A CLI that stays after its answer goes on in the background here (only where someone has the prompt). */
   onLater?: ChatRequest["onLater"];
+  /** Ctrl+B: a CLI agent at work offers to go on in the background (with onLater). */
+  onForeground?: ChatRequest["onForeground"];
   /** A tool a CLI agent used. */
   onAgentTool?: ChatRequest["onAgentTool"];
 }

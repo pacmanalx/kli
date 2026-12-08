@@ -272,6 +272,38 @@ test("Kimi with a schedule of its own: the answer comes back, the schedule's tur
     expect(handed).toBe(false);
   }));
 
+test("Ctrl+B on a CLI at work: what it said is the answer, and the rest of its turn, tool included, goes to its job", async () => {
+  let job: CliJob | undefined;
+  const turns: LaterTurn[] = [];
+  const offered: ((() => boolean) | undefined)[] = [];
+  let pressed = false;
+  const started = performance.now();
+  const r = await harness("claude-working", { format: "claude" }).chat({
+    messages: ask,
+    workspace: here,
+    onLater: (j) => ((job = j as CliJob), (j.onTurn = (t) => turns.push(t))),
+    onForeground: (hand) => offered.push(hand),
+    // the person presses Ctrl+B while its command runs
+    onAgentTool: (e) => {
+      if (e.phase === "start" && !pressed) pressed = offered.at(-1)!();
+    },
+  });
+  expect(pressed).toBe(true);
+  expect(r.text).toBe("Vou rodar os testes.");
+  expect(performance.now() - started).toBeLessThan(750); // not the 0.8 s its command takes
+  expect(offered.at(-1)).toBeUndefined(); // taken back once the answer is back
+  expect(job!.running).toBe(true);
+  await job!.done;
+  // the tool's end came with only its id: its name and command are from the start, before Ctrl+B
+  expect(turns).toEqual([{ text: "Passaram 12.", tools: [expect.objectContaining({ phase: "end", label: "Bash(bun test)", ok: true })] }]);
+  expect(job!.status()).toMatch(/^exited with code 0 after/);
+  // nowhere to go without someone at the prompt (kli -p, a stack's node): nothing is offered
+  const alone: unknown[] = [];
+  const whole = await harness("claude-working", { format: "claude" }).chat({ messages: ask, onForeground: (h) => alone.push(h) });
+  expect(whole.text).toBe("Vou rodar os testes.Passaram 12.");
+  expect(alone).toEqual([]);
+});
+
 test("a CLI that stays is stopped with the workspace's other background work (/jobs stop, Kli leaving)", () =>
   quick(async () => {
     const ws = new Workspace(process.cwd());

@@ -35,6 +35,8 @@ export class Session {
   private notes: string[] = [];
   /** The model chosen for this session (`--model`); undefined = the config's. */
   model?: string;
+  /** What the model last heard of the linked editor: the same file and selection do not go again. */
+  private editorSaid?: string;
 
   constructor(
     private readonly router: Router,
@@ -122,11 +124,16 @@ export class Session {
     const start = this.messages.length;
     // what happened since the last prompt (a command the person ran, a background command that ended) goes first
     const notes = [...this.notes.splice(0), ...(this.workspace?.endedNotes() ?? [])];
-    const told = notes.map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
-    const content = !notes.length ? text : text ? `${told}\n\n${text}` : told;
+    // with the person's words, the file open in the linked editor and the lines selected there, when they changed
+    const saidBefore = this.editorSaid;
+    const seen = text && this.workspace ? this.workspace.editor?.context?.(this.workspace.root) : undefined;
+    const editor = seen && seen.text !== this.editorSaid ? seen : undefined;
+    if (editor) this.editorSaid = editor.text;
+    const told = [...notes, ...(editor ? [editor.text] : [])].map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
+    const content = !told ? text : text ? `${told}\n\n${text}` : told;
     if (!content) throw new Error("nothing to send");
     this.messages.push({ role: "user", content });
-    trace.record({ type: "prompt", content: text || content });
+    trace.record({ type: "prompt", content: text || content, ...(editor && { editor: { file: editor.file, ...(editor.lines && { lines: editor.lines }) } }) });
     const started = performance.now();
     const totals = { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0, counted: false, cost: false };
     const notices: string[] = [];
@@ -175,6 +182,7 @@ export class Session {
       // A prompt without an answer stays out of the history, so the next attempt starts clean (with its notes).
       this.messages.splice(start);
       this.notes.unshift(...notes);
+      this.editorSaid = saidBefore;
       throw e;
     }
   }

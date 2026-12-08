@@ -61,6 +61,9 @@ export function wrap(text: string, max: number): string[] {
           if (Bun.stringWidth(cut + ch) > max) break;
           cut += ch;
         }
+        // a path too long for the row breaks after a slash, not inside a name
+        const slash = cut.lastIndexOf("/");
+        if (slash > 0) cut = cut.slice(0, slash + 1);
         out.push(cut);
         rest = rest.slice(cut.length);
       }
@@ -69,6 +72,112 @@ export function wrap(text: string, max: number): string[] {
     out.push(line.trimEnd());
   }
   return out;
+}
+
+/** A name and what it is: a command and what it does, a field of /status and its value. */
+export type Pair = readonly [name: string, text: string];
+/** Something Kli says in parts: a title, pairs in two columns, and lines of text. */
+export interface Block {
+  title?: string;
+  pairs?: readonly Pair[];
+  lines?: readonly string[];
+}
+
+/** The narrowest the text beside the names can be; narrower, each text goes under its name. */
+const PAIR_TEXT_MIN = 24;
+
+/**
+ * Pairs as a table without borders: the names in a column, each text wrapped beside its name, so a long one never runs
+ * under the next name. A name wider than its column (a third of the width, at least 12) goes alone on its row.
+ */
+export function pairRows(pairs: readonly Pair[], width: number, color: boolean, widest = widestName(pairs)): string[] {
+  const column = Math.min(widest, Math.max(12, Math.floor(width / 3)));
+  const textWidth = width - column - 2;
+  const rows: string[] = [];
+  for (const [name, text] of pairs) {
+    const named = Bun.stringWidth(name);
+    if (textWidth < PAIR_TEXT_MIN) {
+      rows.push(bold(name, color), ...wrap(text, width - 2).map((l) => "  " + l));
+      continue;
+    }
+    const lines = wrap(text, textWidth);
+    const pad = " ".repeat(column + 2);
+    if (named > column) rows.push(bold(name, color));
+    for (const [j, l] of lines.entries())
+      rows.push(j === 0 && named <= column ? bold(name, color) + " ".repeat(column - named + 2) + l : pad + l);
+  }
+  return rows;
+}
+
+const widestName = (pairs: readonly Pair[]) => Math.max(0, ...pairs.map(([name]) => Bun.stringWidth(name)));
+
+/** How much shorter a block's names can be and still start its texts where the other blocks do. */
+const ALIGN_SLACK = 8;
+
+/**
+ * Blocks one under the other, a blank row between them: the title in bold, the pairs, the lines wrapped. The texts of
+ * blocks whose names are about as wide start at the same column; a block of much shorter names (the sources of
+ * /entropy beside its commands) keeps its texts near them.
+ */
+export function blockRows(blocks: readonly Block[], width: number, color: boolean, indent = 0): string[] {
+  const widest = widestName(blocks.flatMap((b) => b.pairs ?? []));
+  const pad = " ".repeat(indent);
+  const rows: string[] = [];
+  for (const b of blocks) {
+    if (rows.length) rows.push("");
+    if (b.title) rows.push(bold(b.title, color));
+    if (b.pairs?.length) {
+      const own = widestName(b.pairs);
+      rows.push(...pairRows(b.pairs, width - indent, color, widest - own <= ALIGN_SLACK ? widest : own).map((r) => pad + r));
+    }
+    for (const l of b.lines ?? []) rows.push(...wrap(l, width - indent).map((r) => pad + r));
+  }
+  return rows;
+}
+
+/** Two columns of rows side by side, the left ones padded to `width`: the shorter column ends in blanks. */
+export function beside(left: readonly string[], width: number, right: readonly string[], gap = 3): string[] {
+  const rows: string[] = [];
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const l = left[i] ?? "";
+    const r = right[i] ?? "";
+    rows.push(r ? l + " ".repeat(Math.max(0, width - Bun.stringWidth(l)) + gap) + r : l.trimEnd());
+  }
+  return rows;
+}
+
+const SGR = /\x1b\[[0-9;]*m/g;
+
+/**
+ * A line too long for the width, broken at spaces with the rows after the first `indent` columns further in than the
+ * line starts: the rest of a row of a table goes under its own column. Colors carry over the break. A line that fits,
+ * or an endless width, comes back as it was.
+ */
+export function hang(line: string, width: number, indent: number): string[] {
+  if (!Number.isFinite(width) || Bun.stringWidth(line) <= width) return [line];
+  const lead = /^ */.exec(line.replace(SGR, ""))![0].length;
+  const pad = " ".repeat(lead + indent);
+  const rows: string[] = [];
+  let row = "";
+  let open = "";
+  for (const token of line.match(/\x1b\[[0-9;]*m|\s+|[^\s\x1b]+/g) ?? []) {
+    if (token.startsWith("\x1b[")) {
+      open = token === "\x1b[0m" ? "" : token;
+      row += token;
+      continue;
+    }
+    if (/^\s/.test(token)) {
+      row += token;
+      continue;
+    }
+    if (Bun.stringWidth(row + token) > width && row.replace(SGR, "").trim()) {
+      rows.push(row.trimEnd() + (open ? "\x1b[0m" : ""));
+      row = pad + open;
+    }
+    row += token;
+  }
+  rows.push(row.trimEnd());
+  return rows;
 }
 
 /** provider · model · seconds · tokens */

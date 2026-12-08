@@ -300,6 +300,11 @@ class Turn {
     if (reading.end) this.ended = true;
   }
 
+  /** Its tools that started and have not ended: a turn that goes on elsewhere (Ctrl+B) still knows what they were. */
+  carry(from: Turn): void {
+    for (const [id, step] of from.started) this.started.set(id, step);
+  }
+
   /** No partial messages: the whole answer arrives in the result, at the end. */
   finish(): void {
     if (!this.text && this.result?.text) this.emit(this.result.text);
@@ -345,8 +350,11 @@ export class CliJob implements CliJobLike {
     exited: Promise<number>,
     /** A signal stopped it (Esc never reaches it: its answer already came back). */
     private readonly signalled: () => boolean,
+    /** Sent here mid-turn (Ctrl+B): the turn it was in, whose tools may end here. */
+    from?: Turn,
   ) {
     this.fresh();
+    if (from) this.turn.carry(from);
     goingOn.add(this);
     this.done = exited.then((code) => {
       if (this.turn.text || this.tools.length) this.flush(); // a turn cut short when it left
@@ -448,7 +456,7 @@ export class HarnessProvider implements Provider {
     return { mode: "agent", args: modes?.agent ?? [], root: workspace.root };
   }
 
-  async chat({ messages, signal, onDelta, workspace, onAgentTool, onLater }: ChatRequest): Promise<ChatResponse> {
+  async chat({ messages, signal, onDelta, workspace, onAgentTool, onLater, onForeground }: ChatRequest): Promise<ChatResponse> {
     const executable = this.executable;
     if (!executable) throw new ProviderError(this.name, `command not found: ${this.config.ssh ? this.config.ssh[0] : this.config.command}`);
     const template = this.config.args ?? [];
@@ -534,27 +542,38 @@ export class HarnessProvider implements Provider {
 
     // A CLI may end its turn and stay: a command it left in the background, a schedule of its own. Waiting for it
     // to leave held the prompt for as long (41 min on 23/11/2026, Kimi with a CronCreate). Where someone has the
-    // prompt (onLater), its answer comes back now, and what it does later goes to its job.
-    const handed =
-      onLater && reader
-        ? await new Promise<boolean>((resolve) => {
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            void exited.then(() => {
-              clearTimeout(timer);
-              resolve(false);
-            });
-            turnEnded = () => {
-              clearTimeout(timer);
-              timer = setTimeout(() => {
-                if (exiting || proc.exitCode !== null || signal?.aborted || turn.result?.error) return resolve(false);
-                job = new CliJob(this.name, this.config.command, run.root, group, exited, () => proc.signalCode !== null);
-                onLater(job);
-                resolve(true);
-              }, LATER.afterMs);
-            };
-            if (turn.ended) turnEnded();
-          })
-        : false;
+    // prompt (onLater), its answer comes back now, and what it does later goes to its job. The person may also send
+    // it there while it works (Ctrl+B, onForeground): what it said so far is the answer, and the rest of the turn
+    // comes later, as the turns it takes on its own.
+    let handed = false;
+    if (onLater && reader) {
+      try {
+        handed = await new Promise<boolean>((resolve) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const hand = (): boolean => {
+            if (job) return true;
+            if (exiting || proc.exitCode !== null || signal?.aborted || turn.result?.error) return false;
+            clearTimeout(timer);
+            job = new CliJob(this.name, this.config.command, run.root, group, exited, () => proc.signalCode !== null, turn.ended ? undefined : turn);
+            onLater(job);
+            resolve(true);
+            return true;
+          };
+          void exited.then(() => {
+            clearTimeout(timer);
+            resolve(false);
+          });
+          turnEnded = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => hand() || resolve(false), LATER.afterMs);
+          };
+          onForeground?.(hand);
+          if (turn.ended) turnEnded();
+        });
+      } finally {
+        onForeground?.(undefined);
+      }
+    }
     if (handed) {
       signal?.removeEventListener("abort", kill);
       pump.catch(() => {});

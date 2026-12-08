@@ -1,6 +1,6 @@
 import type { Checked, DesignInfo, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
 import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, markerSign, shortModel, STACK, tokenLabel } from "../core/index.ts";
-import { clip, dim, green, red, yellow } from "./output.ts";
+import { clip, dim, green, hang, red, yellow } from "./output.ts";
 
 export { shortModel, tokenLabel };
 
@@ -77,6 +77,8 @@ export function dryRun(
   given: Record<string, string> = {},
   /** The config's solvers and the fence they run in (`solverFence`), for what solve() runs. */
   solve?: { solvers: Record<string, { command: string }>; fence: { none: string } | object },
+  /** The screen's width: a longer line breaks, the rest of a point under its column; endless, nothing breaks. */
+  width = Infinity,
 ): string {
   const { main, points, calls, pulses, program, skills } = checked;
   const args = main?.params.map((p) => (given[p.name] !== undefined ? `${p.name} = ${given[p.name]}` : p.default ? `${p.name} = ${program.source.slice(p.default.span.start, p.default.span.end)}` : p.name)).join(", ") ?? "";
@@ -111,7 +113,14 @@ export function dryRun(
       : (p.voters ?? [p.who]).map((v) => fullModel(models.vars?.[v] ?? checked.models.vars[v] ?? `${v} (set as it runs)`)).join(", ");
   const rows = points.map((p) => [`L${p.marker.span.line}`, markerLabel(p, program.source), p.runbook ? "runbook" : tokenLabel(p.token), who(p), p.where]);
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
-  const lines = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
+  // a table too wide for the terminal: each point on two rows, the question, then its token, model and where under it
+  const table = rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : dim(cell, color))).join("  ")}`);
+  const lines = table.every((l) => Bun.stringWidth(l) <= width)
+    ? table
+    : rows.flatMap((r) => [
+        ...hang(`  ${r[0]!.padEnd(widths[0]!)}  ${r[1]}`, width, widths[0]! + 2),
+        ...hang(`  ${" ".repeat(widths[0]! + 2)}${r[2]} · ${r[3]} · ${dim(r[4]!, color)}`, width, 2),
+      ]);
   // a superpose whose worlds change the folder: each works in a copy, and only the chosen one comes to the folder
   const copies = [...checked.copies].map((s) => dim(`  L${s.span.line} superpose: each world works in a copy of the folder; only the one collapse chooses comes to it, as an edit (it asks; kli run, with --permission-mode acceptEdits)`, color));
   // a design's cases and runs, counted before anything runs, and the points asked in a loop over it
@@ -143,7 +152,8 @@ export function dryRun(
   const through = inCalls ? `, ${inCalls} of them in the runbooks it calls` : "";
   const count = asked ? `${asked} point${asked === 1 ? "" : "s"} where a model is asked${through}${alone}; nothing was asked now` : "no point where a model is asked";
   if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
-  return [head, ...lines, ...copies, ...designs, ...looped, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)].join("\n");
+  const rest = [...copies, ...designs, ...looped, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)];
+  return [...hang(head, width, 2), ...lines, ...rest.flatMap((l) => hang(l, width, 2))].join("\n");
 }
 
 /**
@@ -289,7 +299,7 @@ function answeredBy(model: string, fallbackOf: string | undefined, color: boolea
  * Each line's measures, after the run: how many times it ran, the time, the answers and how often (what shows the
  * decision that is dear, the one that wavers, and the one that never changes and may not need a model).
  */
-export function measuresRows(lines: LineMeasure[], color: boolean, first?: string): string[] {
+export function measuresRows(lines: LineMeasure[], color: boolean, first?: string, width = Infinity): string[] {
   if (!lines.length) return [];
   const at = (l: LineMeasure) => `${first !== undefined && l.runbook !== first ? `${l.runbook}:` : ""}L${l.line}`;
   const rows = lines.map((l) => {
@@ -306,7 +316,9 @@ export function measuresRows(lines: LineMeasure[], color: boolean, first?: strin
     return [at(l), l.kind, `${l.runs}×`, `${(l.ms / 1000 / l.runs).toFixed(1)}s each`, [more.join(" · "), ...extra].filter(Boolean).join(" · ")];
   });
   const widths = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c]!.length)));
-  return [dim("by line", color), ...rows.map((r) => `  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : cell)).join("  ")}`)];
+  // the answers and the tokens go under their own column when the row is too long
+  const before = 2 + widths.reduce((n, w) => n + w + 2, 0);
+  return [dim("by line", color), ...rows.flatMap((r) => hang(`  ${r.map((cell, c) => (c < 4 ? cell.padEnd(widths[c]!) : cell)).join("  ")}`, width, before <= width - 24 ? before - 2 : 2))];
 }
 
 /** A call to another runbook, measured: the inferences it made in all, with no count after (it is not an answer). */
