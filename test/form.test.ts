@@ -22,8 +22,17 @@ test("typing edits the focused text field, with a caret", () => {
   expect(value(f, "name")).toBe("gibobr"); // the b went before the r
   formKey(f, "\x7f");
   expect(value(f, "name")).toBe("gibor");
+  // Ctrl+U erases back to the start, as in the prompt (and Claude Code); Ctrl+Y pastes it back
   formKey(f, "\x15");
-  expect(value(f, "name")).toBe("");
+  expect(value(f, "name")).toBe("r");
+  formKey(f, "\x19");
+  expect(value(f, "name")).toBe("gibor");
+  // Option+← goes a word back
+  formKey(f, "\x05");
+  formKey(f, "text: rack");
+  formKey(f, "\x1bb");
+  formKey(f, "text:big");
+  expect(value(f, "name")).toBe("gibor bigrack");
 });
 
 test("↑/↓ move between fields and buttons; ←/→ change a choice; Space toggles a check", () => {

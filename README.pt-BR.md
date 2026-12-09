@@ -26,9 +26,10 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
 - **Um harness que funciona como o Claude Code.** Read, Glob, Grep, Write, Edit e Bash com pedido de permissão,
   Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano
   (o modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
-  `CLAUDE.local.md`. No terminal do VS Code, ele se liga ao editor, como o Claude Code: as edições abrem lá como
-  diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, e os problemas do
-  editor viram uma ferramenta.
+  `CLAUDE.local.md`. O prompt edita como o do Claude Code: quebra e cresce até 8 linhas, Option+←/→ anda por
+  palavra, Ctrl+K/U/Y cortam e colam de volta, Ctrl+_ desfaz. No terminal do VS Code, ele se liga ao editor, como o
+  Claude Code: as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão
+  com a mensagem, e os problemas do editor viram uma ferramenta.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -381,6 +382,9 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `!comando` | você roda um comando, com o terminal (senha e login funcionam); o modelo recebe o que apareceu |
 | Esc | para a resposta (todos os nós de uma stack) |
 | Ctrl+B | manda para o segundo plano um comando, um runbook ou um CLI que está trabalhando |
+| `\` + Enter, Ctrl+J, Option+Enter | uma linha nova no prompt, que quebra e cresce até 8 linhas |
+| Option+←/→ · Ctrl+A, Ctrl+E · ↑/↓ | uma palavra para trás ou para a frente · o começo e o fim da linha · as linhas do prompt, depois os prompts enviados |
+| Ctrl+W, Option+Delete, Alt+D · Ctrl+U, Ctrl+K · Ctrl+Y, Alt+Y · Ctrl+_ | apagam até o espaço, a palavra, a palavra da frente · até o começo, até o fim da linha · colam de volta · desfazem (as teclas do Claude Code) |
 
 Os CLIs de programação trabalham como agentes na pasta onde o `kli` roda, com as próprias ferramentas, permissões e
 logins (o Claude Code e o Antigravity com `--dangerously-skip-permissions`; no plan mode, só leem). Os modelos locais

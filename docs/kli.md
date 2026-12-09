@@ -113,7 +113,36 @@ que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfen
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
 `/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
-↑/↓ trazem os prompts anteriores.
+o prompt edita como o do Claude Code (abaixo).
+
+**O prompt edita como o do Claude Code** (09/12/2026, Kli 0.29.0). O texto quebra na largura e cresce para baixo até
+8 linhas (decisão do Alexandre: "8 linhas, é o suficiente"). Um prompt mais alto mostra as linhas em volta do cursor,
+com `↑` ou `↓` na margem onde há mais. Antes, a linha corria na horizontal e o começo sumia. As teclas são as da
+página "Interactive mode" do Claude Code:
+- **uma linha nova:** `\` + Enter e Ctrl+J, em todo terminal; Option+Enter, com o Option como Meta; Shift+Enter, onde
+  o terminal o manda diferente do Enter. O Enter sozinho envia. O Kli não grava atalho na configuração do terminal de
+  ninguém (o Claude Code tem o `/terminal-setup` para isso): no terminal do VS Code, o Shift+Enter chega como o Enter
+  e envia;
+- **andar:** ←/→ vão um caractere; Option+←/→ (e Alt+B e Alt+F, Ctrl+←/→) vão uma palavra, feita de letras e dígitos
+  (o `_`, o `.` e a `/` separam); Ctrl+A e Ctrl+E vão ao começo e ao fim da linha; ↑/↓ (e Ctrl+P e Ctrl+N) andam
+  pelas linhas do prompt e, da primeira ou da última, trazem os prompts enviados. O que você digitava volta depois do
+  mais novo;
+- **apagar:** Ctrl+W apaga até o espaço anterior (um caminho sai inteiro); Option+Delete, só a palavra; Alt+D, a
+  palavra da frente; Ctrl+U, até o começo da linha; Ctrl+K, até o fim. No começo ou no fim, o Ctrl+U e o Ctrl+K apagam
+  a quebra de linha: apertando de novo, sobem ou descem pelas linhas. **O Ctrl+U mudou:** apagava o prompt inteiro, e
+  agora faz como no Claude Code (decisão do Alexandre); apagar tudo é o Ctrl+C;
+- **colar de volta e desfazer:** o que essas teclas apagam vai para uma lista, a mesma no Kli inteiro (o que o prompt
+  cortou cola num formulário). O Ctrl+Y cola o último, e o Alt+Y logo depois troca pelo anterior; o que se apagou em
+  sequência cola como um só. O Ctrl+_ desfaz a digitação uma palavra por vez, uma colagem de uma vez, e também o
+  prompt que o Ctrl+C limpou.
+
+Cada terminal manda bytes diferentes para a mesma tecla: o Option+← chega como `ESC b`, como `ESC [1;3D` ou, com o
+Option como Meta, com um `ESC` antes da seta, e o Kli aceita todos. Com o Option como Meta, o terminal põe um `ESC`
+antes da tecla, e o Kli lia esse `ESC` sozinho, como o Esc: até a 0.28.0, o Option+Delete e o Option+Enter **paravam
+a resposta** que estava chegando. Agora o `ESC` seguido de Delete, de Enter ou de uma seta é uma tecla só. O cursor
+anda por grafemas (um emoji com tom de pele ou uma letra com acento contam como um), e o texto colado perde os
+caracteres de controle, menos a quebra de linha e o tab: um `ESC` colado redesenharia a tela. Os campos de texto dos
+formulários (o `/model`, os locais) editam com as mesmas teclas, numa linha.
 
 **A conversa fica no terminal**, como no Claude Code: cada pergunta, resposta, ferramenta e stack que termina vai para
 o histórico de rolagem do próprio terminal, então rolar para cima (a roda do mouse, o trackpad, Shift+PgUp) chega até

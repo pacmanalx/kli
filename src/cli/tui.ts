@@ -16,6 +16,7 @@ import { PORTRAIT_WIDTH, portraitRows } from "./portrait.ts";
 import { takeTypedAhead, TOKENS, type Tokens } from "./theme.ts";
 import { beside, blockRows, bold, changesSummary, clay, clip, dim, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow, type Block, type Pair } from "./output.ts";
 import { markdown, type Rendered } from "./markdown.ts";
+import { editKey, PromptInput, rowText } from "./input.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
@@ -32,6 +33,8 @@ import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/serve
  */
 
 const SPINNER = "◐◓◑◒";
+/** The most rows the prompt takes before it scrolls under the caret (Alexandre, 09/12/2026: "8 linhas, é o suficiente"). */
+const INPUT_ROWS = 8;
 const HINTS = "Enter send · Esc/Ctrl+C stop · ! command · /model · /stack · /stats · /new · /status · /help · /exit";
 /** How many of a stack's answers the model hears when it is asked again (the last ones). */
 const MISSED = 5;
@@ -82,10 +85,16 @@ const SESSION_HELP: readonly Block[] = [
   {
     title: "Keys",
     pairs: [
-      ["Esc or Ctrl+C", "stops the response"],
+      ["Enter", "sends · \\ + Enter, Ctrl+J or Option+Enter: a new line (the prompt wraps and grows up to 8 lines)"],
+      ["Esc or Ctrl+C", "stops the response (on a prompt, Ctrl+C clears it, and Ctrl+_ brings it back)"],
       ["Ctrl+B", "while a command, a runbook or a CLI agent works: it goes on in the background, and you get the prompt back"],
       ["Shift+Tab", "ask before edits → accept edits → plan mode (read only)"],
-      ["↑ ↓", "the prompts you sent"],
+      ["↑ ↓", "the prompt's lines, then the prompts you sent"],
+      ["Option+← →", "a word back or on (Alt+B and Alt+F, Ctrl+← → too)"],
+      ["Ctrl+A Ctrl+E", "the start and the end of the line"],
+      ["Ctrl+W", "erases back to the space (Option+Delete: the word · Alt+D: the word after)"],
+      ["Ctrl+U Ctrl+K", "erase to the start or the end of the line · Ctrl+Y pastes it back, then Alt+Y the one before"],
+      ["Ctrl+_", "undoes the last edit"],
       ["scroll", "the terminal's scroll shows the whole session"],
     ],
   },
@@ -146,7 +155,8 @@ export function* keys(data: string): Generator<string> {
       yield "paste:" + data.slice(i + 6, end < 0 ? data.length : end);
       i = end < 0 ? data.length : end + 6;
     } else if (data[i] === "\x1b") {
-      const seq = /^\x1b(?:\[[0-9;?]*[A-Za-z~]|O[A-Za-z]|[\x20-\x7e])?/.exec(data.slice(i))![0];
+      // with Option as Meta, an ESC comes before the key: ESC Delete, ESC Enter and ESC ← are one key, not an Esc
+      const seq = /^\x1b(?:\x1b?\[[0-9;?]*[A-Za-z~]|\x1b?O[A-Za-z]|[\x20-\x7e\r\n\x7f])?/.exec(data.slice(i))![0];
       yield seq;
       i += seq.length;
     } else if (data.charCodeAt(i) < 32 || data.charCodeAt(i) === 127) {
@@ -161,68 +171,10 @@ export function* keys(data: string): Generator<string> {
   }
 }
 
-/** The input line: text as code points, a cursor, and the prompt history. */
-class Editor {
-  chars: string[] = [];
-  cursor = 0;
-  private history: string[] = [];
-  private back = 0;
-
-  get text(): string {
-    return this.chars.join("");
-  }
-
-  insert(text: string): void {
-    const add = Array.from(text.replace(/\r\n?/g, "\n"));
-    this.chars.splice(this.cursor, 0, ...add);
-    this.cursor += add.length;
-  }
-
-  set(text: string): void {
-    this.chars = Array.from(text);
-    this.cursor = this.chars.length;
-  }
-
-  backspace(): void {
-    if (this.cursor > 0) this.chars.splice(--this.cursor, 1);
-  }
-
-  del(): void {
-    this.chars.splice(this.cursor, 1);
-  }
-
-  deleteWord(): void {
-    let start = this.cursor;
-    while (start > 0 && this.chars[start - 1] === " ") start--;
-    while (start > 0 && this.chars[start - 1] !== " ") start--;
-    this.chars.splice(start, this.cursor - start);
-    this.cursor = start;
-  }
-
-  move(delta: number): void {
-    this.cursor = Math.max(0, Math.min(this.chars.length, this.cursor + delta));
-  }
-
-  submit(): string {
-    const text = this.text;
-    if (text.trim()) this.history.push(text);
-    this.back = 0;
-    this.set("");
-    return text;
-  }
-
-  recall(direction: -1 | 1): void {
-    const next = this.back - direction;
-    if (next < 0 || next > this.history.length) return;
-    this.back = next;
-    this.set(next === 0 ? "" : this.history[this.history.length - next]!);
-  }
-}
-
 export async function fullscreen(core: Core, model?: string, tokens: Tokens = TOKENS.dark): Promise<number> {
   const out = process.stdout;
   const input = process.stdin;
-  const editor = new Editor();
+  const editor = new PromptInput();
   // the folder where kli runs is where the tools work; they ask here, in the terminal
   const workspace = new Workspace(process.cwd());
   // one trace per session, whoever answers in it: the model or a stack
@@ -451,19 +403,27 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     return Math.max(0, Math.min(Math.max(0, last), before + drawnRows.settled));
   }
 
-  function inputLine(cols: number): { line: string; cursorCol: number } {
-    const shown = editor.chars.map((c) => (c === "\n" ? "↵" : c));
-    const room = cols - 4;
-    let start = 0;
-    while (Bun.stringWidth(shown.slice(start, editor.cursor).join("")) > room) start++;
-    let end = start;
-    while (end < shown.length && Bun.stringWidth(shown.slice(start, end + 1).join("")) <= room) end++;
-    const before = shown.slice(start, editor.cursor).join("");
+  /** The prompt's text width: after " › ", with the last column free for the caret. */
+  const inputWidth = (cols: number) => Math.max(1, cols - 4);
+
+  /**
+   * The prompt, whole: it wraps at the width and grows down, as in Claude Code, up to `room` rows (INPUT_ROWS, or
+   * fewer on a short screen); a taller one shows the rows around the caret, with ↑ or ↓ where more is hidden.
+   */
+  function inputRows(cols: number, room: number): { rows: string[]; cursor: [number, number] } {
+    const width = inputWidth(cols);
+    const { rows, total, top, caret } = editor.view(width, room);
     const busy = status.kind === "waiting" || status.kind === "streaming" || status.kind === "asking" || status.kind === "running";
     const promptMark = busy ? dim("› ", true) : editor.chars[0] === "!" ? yellow("› ", true) : clay("› ", true);
-    const text = shown.slice(start, end).join("");
-    const placeholder = !text && !busy ? dim("ask anything · /help", true) : "";
-    return { line: " " + promptMark + text + placeholder, cursorCol: 4 + Bun.stringWidth(before) };
+    const end = Math.min(total, top + room);
+    const shown: string[] = [];
+    for (let r = top; r < end; r++) {
+      const row = rows[r];
+      const gutter = r === top && top > 0 ? dim("↑ ", true) : r === end - 1 && end < total ? dim("↓ ", true) : r === 0 ? promptMark : "  ";
+      shown.push(" " + gutter + (row ? rowText(editor.chars, row, width) : ""));
+    }
+    if (!editor.chars.length && !busy) shown[0] += dim("ask anything · /help", true);
+    return { rows: shown, cursor: [caret[0] - top, 4 + caret[1]] };
   }
 
   /** What settled since the last frame: its rows go to the scrollback, once. */
@@ -498,7 +458,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const { look, next } = animator.look(now);
     const withGolem = rows >= 20;
     const top = withGolem ? panel(cols, look) : [clip(` ${bold("Kli", true)} · ${providerLine()} · ${statusLine()}`, cols)];
-    const { line, cursorCol } = inputLine(cols);
+    // the two rules, the status and the hints stay, and one row is left for the terminal
+    const prompt = inputRows(cols, Math.max(1, Math.min(INPUT_ROWS, rows - top.length - 4)));
     const rule = dim("─".repeat(cols), true);
     // an open picker or form takes the place of the input line and the hints (cut from the top when too tall)
     const overlay = overlays.at(-1);
@@ -507,8 +468,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
     const linked = editorNote();
     const hints = editor.chars[0] === "!" ? yellow("! runs it yourself in this terminal (passwords, sudo and logins work) · the model sees it with your next message", true) : dim(HINTS, true);
-    let bottom = [line, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + (linked ? linked + dim(" · ", true) : "") + hints, cols - 1)];
-    let bottomCursor: [number, number] | undefined = [0, cursorCol];
+    let bottom = [...prompt.rows, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + (linked ? linked + dim(" · ", true) : "") + hints, cols - 1)];
+    let bottomCursor: [number, number] | undefined = prompt.cursor;
     if (overlay) {
       const room = rows - top.length - 4;
       const drawn = overlay.rows(cols, room);
@@ -1892,11 +1853,12 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return schedule();
     }
     const busy = !!controller;
-    if (key.startsWith("text:")) editor.insert(key.slice(5));
-    else if (key.startsWith("paste:")) editor.insert(key.slice(6));
-    else
+    // the editing keys are Claude Code's (input.ts); Enter, Esc, Ctrl+C, ↑/↓ and the rest are the screen's
+    if (!editKey(editor, key))
       switch (key) {
         case "\r": {
+          // a backslash before Enter makes a new line, also while an answer comes
+          if (editor.continued()) break;
           if (busy) {
             entries.push({ kind: "info", text: "still answering · Esc or Ctrl+C stops it" });
             break;
@@ -1913,9 +1875,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           else void send(text);
           break;
         }
-        case "\x03": // Ctrl+C
+        case "\x03": // Ctrl+C: Ctrl+_ brings back a prompt it cleared
           if (busy) controller!.abort();
-          else if (editor.chars.length) editor.set("");
+          else if (editor.chars.length) editor.clear();
           else finish(0);
           break;
         case "\x1b": // Esc
@@ -1940,46 +1902,16 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           if (!editor.chars.length && !busy) finish(0);
           else editor.del();
           break;
-        case "\x7f":
-        case "\b":
-          editor.backspace();
-          break;
-        case "\x1b[3~":
-          editor.del();
-          break;
-        case "\x17":
-          editor.deleteWord();
-          break;
-        case "\x15":
-          editor.set("");
-          break;
-        case "\x1b[D":
-        case "\x1bOD":
-          editor.move(-1);
-          break;
-        case "\x1b[C":
-        case "\x1bOC":
-          editor.move(1);
-          break;
-        case "\x01":
-        case "\x1b[H":
-        case "\x1bOH":
-        case "\x1b[1~":
-          editor.move(-Infinity);
-          break;
-        case "\x05":
-        case "\x1b[F":
-        case "\x1bOF":
-        case "\x1b[4~":
-          editor.move(Infinity);
-          break;
+        // ↑/↓ (and Ctrl+P/Ctrl+N) go over the prompt's rows; from the first or the last, through the prompts sent
         case "\x1b[A":
         case "\x1bOA":
-          editor.recall(-1);
+        case "\x10":
+          if (!editor.vertical(-1, inputWidth(size().cols))) editor.recall(-1);
           break;
         case "\x1b[B":
         case "\x1bOB":
-          editor.recall(1);
+        case "\x0e":
+          if (!editor.vertical(1, inputWidth(size().cols))) editor.recall(1);
           break;
         case "\x0c": // Ctrl+L
           reprint();

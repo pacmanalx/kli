@@ -49,6 +49,10 @@ test("keys splits escape sequences, control keys, paste and text", () => {
   expect([...keys("olá\x1b[D\x7f\r")]).toEqual(["text:olá", "\x1b[D", "\x7f", "\r"]);
   expect([...keys("\x1b[200~a\nb\x1b[201~x")]).toEqual(["paste:a\nb", "text:x"]);
   expect([...keys("\x1b[5~\x1b\x03")]).toEqual(["\x1b[5~", "\x1b", "\x03"]);
+  // with Option as Meta, ESC comes before the key: Option+Delete, Option+Enter and Option+← are one key each, never an
+  // Esc (which stopped the answer) and then the key
+  expect([...keys("\x1b\x7f\x1b\r\x1b\x1b[D\x1bb")]).toEqual(["\x1b\x7f", "\x1b\r", "\x1b\x1b[D", "\x1bb"]);
+  expect([...keys("\x1b\x1b")]).toEqual(["\x1b", "\x1b"]);
 });
 
 test("a long line hangs under its column when it breaks, and its color carries over the break", () => {
