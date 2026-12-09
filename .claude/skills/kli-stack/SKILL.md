@@ -49,7 +49,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 | CLI novo | preset em `src/core/presets.ts`, leitor em `providers/harness.ts`, caso no `test/fixtures/fake-harness.ts` |
 | Ferramenta do modelo | `src/core/tools.ts`, com as regras de comando em `src/core/shell.ts` (skill `kli-ferramentas`) |
 | Subcomando (`kli xyz`) | `src/cli/args.ts` e `src/cli/main.ts` |
-| Tela cheia | `src/cli/tui.ts`, mais `picker`, `form`, `overlay`, `permission`, `model-browser`, `output` (`clip` e `wrap`) e `markdown` (a resposta do modelo, na tela e nas colunas da stack) |
+| Tela cheia | `src/cli/tui.ts`, mais `picker`, `form`, `overlay`, `permission`, `model-browser`, `output` (`clip` e `wrap`), `markdown` (a resposta do modelo, na tela e nas colunas da stack) e `input` (o prompt e os campos de texto, com as teclas do Claude Code) |
 | Página no navegador | `src/cli/stackbuilder/`: só em `127.0.0.1`, com token no endereço e conferência do `Host`; a lógica pura fica fora do React (`graph.ts`), testada em `test/` |
 | Triagem antes da stack | `src/core/triage.ts` (o texto medido), chamada pelo `StackRunner.triage` (skill `kli-stacks`, 2e) |
 | Fontes de entropia (o farol do NIST) | `src/core/entropy.ts`: o pulso e a conferência dele, com o `node:crypto` do Bun, sem dependência (skill `kli-runbooks`) |

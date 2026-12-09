@@ -183,6 +183,21 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 
 ## 7. Tela
 
+- **O prompt edita como o do Claude Code** (`src/cli/input.ts`, Kli 0.29.0, pedido do Alexandre em 09/12/2026):
+  - o `TextInput` guarda grafemas e o cursor, as palavras (letras e dígitos; `_`, `.` e `/` separam), a lista do que
+    se apagou (uma só para o Kli inteiro, como a do readline) e o desfazer; o `PromptInput` acrescenta as linhas, a
+    quebra na largura, a vista de até 8 linhas (`INPUT_ROWS` na `tui.ts`, decisão dele: "8 linhas, é o suficiente"),
+    ↑/↓ pelas linhas e pelo histórico;
+  - o `editKey` traduz as teclas, e os campos de texto dos formulários usam o mesmo, numa linha. Enter, Esc, Ctrl+C,
+    Ctrl+D e ↑/↓ ficam com a tela;
+  - as teclas são as da página "Interactive mode" do Claude Code. O Ctrl+U apaga até o começo da linha, como lá, e
+    não mais o prompt inteiro: apagar tudo é o Ctrl+C, e o Ctrl+_ traz de volta;
+  - cada terminal manda bytes diferentes (o Option+← é `ESC b`, `ESC [1;3D` ou `ESC ESC [D`). Tecla nova entra no
+    `editKey` com os bytes conferidos de verdade (`cat -v` em cada terminal) e um teste em `test/input.test.ts`;
+  - o `keys()` lê o `ESC` seguido de Delete, Enter ou de uma sequência como uma tecla só. Lido sozinho, ele é o Esc,
+    que para a resposta: até a 0.28.0, o Option+Delete e o Option+Enter paravam a resposta com o Option como Meta;
+  - o Shift+Enter vale só onde o terminal o manda diferente do Enter. O Kli não grava atalho na configuração do
+    terminal de ninguém (o Claude Code faz isso com o `/terminal-setup`).
 - **Tabulação:** ela é expandida antes de desenhar; sem isso, ficam restos da linha anterior.
 - **Mensagens longas:** quebram em linhas (`wrap`, em `output.ts`), sem cortar na borda.
 - **Relógio:** o "running" não corre enquanto a permissão espera a resposta.

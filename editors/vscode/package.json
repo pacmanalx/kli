@@ -2,7 +2,7 @@
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
   "description": "Kli in VS Code: a kli in the terminal links to the window (its edits open as diffs to accept or reject, the file and the lines selected go with your message, VS Code's problems are a tool), and the .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,

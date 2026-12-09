@@ -1,3 +1,4 @@
+import { editKey, TextInput, units } from "./input.ts";
 import { bold, clay, clip, dim, green, red, yellow } from "./output.ts";
 
 /**
@@ -56,7 +57,17 @@ function focus(form: Form, index: number): void {
   const stops = form.fields.length + form.buttons.length;
   form.index = (index + stops) % stops;
   const f = form.fields[form.index];
-  form.cursor = f?.type === "text" ? Array.from(f.value).length : 0;
+  form.cursor = f?.type === "text" ? units(f.value).length : 0;
+}
+
+/** Each text field edits with the prompt's keys (input.ts), on one line; a value the caller changed starts anew. */
+const inputs = new WeakMap<FormField, TextInput>();
+
+function inputOf(field: FormField & { type: "text" }, cursor: number): TextInput {
+  let input = inputs.get(field);
+  if (!input || input.text !== field.value) inputs.set(field, (input = new TextInput(field.value, false)));
+  input.cursor = Math.max(0, Math.min(input.chars.length, cursor));
+  return input;
 }
 
 /** Applies a key; says when a button was pressed, a list was asked for, a choice changed, or the form was left. */
@@ -105,57 +116,18 @@ export function formKey(form: Form, key: string): FormAction {
     } else if (key === "\r") focus(form, form.index + 1);
     return;
   }
-  // a text field
-  const chars = Array.from(field.value);
-  const set = (next: string[], cursor: number) => {
-    field.value = next.join("");
-    form.cursor = Math.max(0, Math.min(next.length, cursor));
-  };
-  if (key.startsWith("text:") || key.startsWith("paste:")) {
-    const add = Array.from(key.slice(key.indexOf(":") + 1).replace(/[\r\n]+/g, ""));
-    chars.splice(form.cursor, 0, ...add);
-    set(chars, form.cursor + add.length);
-    return { kind: "change", key: field.key };
+  // a text field: Enter goes on (or asks for the list), the rest are the prompt's editing keys
+  if (key === "\r") {
+    if (field.list) return { kind: "list", key: field.key };
+    focus(form, form.index + 1);
+    return;
   }
-  switch (key) {
-    case "\r":
-      if (field.list) return { kind: "list", key: field.key };
-      focus(form, form.index + 1);
-      return;
-    case "\x7f":
-    case "\b":
-      if (form.cursor > 0) {
-        chars.splice(form.cursor - 1, 1);
-        set(chars, form.cursor - 1);
-        return { kind: "change", key: field.key };
-      }
-      return;
-    case "\x1b[3~":
-      chars.splice(form.cursor, 1);
-      set(chars, form.cursor);
-      return { kind: "change", key: field.key };
-    case "\x15": // Ctrl+U
-      set([], 0);
-      return { kind: "change", key: field.key };
-    case "\x1b[D":
-    case "\x1bOD":
-      form.cursor = Math.max(0, form.cursor - 1);
-      return;
-    case "\x1b[C":
-    case "\x1bOC":
-      form.cursor = Math.min(chars.length, form.cursor + 1);
-      return;
-    case "\x01":
-    case "\x1b[H":
-    case "\x1bOH":
-      form.cursor = 0;
-      return;
-    case "\x05":
-    case "\x1b[F":
-    case "\x1bOF":
-      form.cursor = chars.length;
-      return;
-  }
+  const input = inputOf(field, form.cursor);
+  const before = field.value;
+  if (!editKey(input, key)) return;
+  field.value = input.text;
+  form.cursor = input.cursor;
+  return field.value !== before ? { kind: "change", key: field.key } : undefined;
 }
 
 /** The form's rows, and where the caret goes (row and column, both from 0) when a text field has focus. */
@@ -175,7 +147,7 @@ export function formRows(form: Form, cols: number, color = true): { rows: string
       const shown = f.value ? f.value : f.placeholder ? dim(f.placeholder, color) : "";
       const hint = on && f.hint ? "   " + dim(f.hint, color) : "";
       // a long value scrolls so the caret stays in view
-      const chars = f.secret ? Array.from(f.value, () => "•") : Array.from(f.value);
+      const chars = f.secret ? units(f.value).map(() => "•") : units(f.value);
       let start = 0;
       if (on) while (width(chars.slice(start, form.cursor).join("")) > room - 1) start++;
       const visible = f.value ? chars.slice(start).join("") : shown;

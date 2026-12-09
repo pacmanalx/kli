@@ -25,9 +25,10 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
 - **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts,
   Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it
-  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. In VS Code's terminal
-  it links to the editor, as Claude Code does: its edits open there as diffs to accept or reject, the file and the
-  lines you selected go with your message, and the editor's problems are a tool.
+  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. The prompt edits like
+  Claude Code's: it wraps and grows up to 8 lines, Option+←/→ moves by word, Ctrl+K/U/Y cut and paste back, Ctrl+_
+  undoes. In VS Code's terminal it links to the editor, as Claude Code does: its edits open there as diffs to accept
+  or reject, the file and the lines you selected go with your message, and the editor's problems are a tool.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
@@ -377,6 +378,9 @@ servers by itself, here or over SSH.
 | `!command` | you run a command yourself, with the terminal (a password or a login works); the model gets what it showed |
 | Esc | stops the answer (every node of a stack) |
 | Ctrl+B | sends a running command, runbook or CLI agent to the background |
+| `\` + Enter, Ctrl+J, Option+Enter | a new line in the prompt, which wraps and grows up to 8 lines |
+| Option+←/→ · Ctrl+A, Ctrl+E · ↑/↓ | a word back or on · the start and the end of the line · the prompt's lines, then the prompts you sent |
+| Ctrl+W, Option+Delete, Alt+D · Ctrl+U, Ctrl+K · Ctrl+Y, Alt+Y · Ctrl+_ | erase to the space, the word, the word after · to the start, to the end of the line · paste it back · undo (Claude Code's keys) |
 
 The coding CLIs work as agents in the folder where `kli` runs, with their own tools, permissions and logins (Claude
 Code and Antigravity with `--dangerously-skip-permissions`; in plan mode they only read). The local models and the
