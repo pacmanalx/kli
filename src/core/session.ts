@@ -5,6 +5,19 @@ import type { ToolResult, Workspace } from "./tools.ts";
 import type { RescueMode, TraceSink } from "./trace.ts";
 import type { Message, ToolCall } from "./types.ts";
 
+/**
+ * What the model hears of the MCP servers: where the mcp__ tools come from, that they are for what the request needs
+ * even when it is not about the folder's files (the line above says to use tools only for those), and each server's
+ * instructions.
+ */
+export function mcpNote(servers: { name: string; instructions?: string }[]): string {
+  const said = servers.filter((s) => s.instructions).map((s) => `<mcp-server name="${s.name}">\n${s.instructions!.slice(0, 4000)}\n</mcp-server>`);
+  return [
+    `Tools whose names start with mcp__ come from MCP servers the person connected (${servers.map((s) => s.name).join(", ")}): use one when the request needs what it does, even if the request is not about the files here.`,
+    ...said,
+  ].join("\n");
+}
+
 /** A tool being used: when it starts (before any permission question), what a command prints, and when it ends. */
 export interface ToolEvent {
   phase: "start" | "output" | "end";
@@ -37,6 +50,8 @@ export class Session {
   model?: string;
   /** What the model last heard of the linked editor: the same file and selection do not go again. */
   private editorSaid?: string;
+  /** The system prompt as it was made, before what it says of the MCP servers connected. */
+  private readonly system: string;
 
   constructor(
     private readonly router: Router,
@@ -57,11 +72,25 @@ export class Session {
     // the project's AGENTS.md and CLAUDE.md, read again for each new session
     const project = workspace ? instructionsPrompt(workspace.instructions()) : "";
     const system = [instructions, env, project].filter(Boolean).join("\n\n");
+    this.system = system;
     if (system) this.messages.push({ role: "system", content: system });
   }
 
   get id(): string {
     return this.trace.id;
+  }
+
+  /**
+   * The system prompt says which MCP servers are connected (their tools are mcp__<server>__<tool>) and what each
+   * server's instructions are, as Claude Code does; without servers connected, or in plan mode, it says nothing of
+   * them. The tools themselves go with each request.
+   */
+  private sayMcp(): void {
+    const first = this.messages[0];
+    if (first?.role !== "system") return;
+    const servers = this.workspace?.mode === "plan" ? [] : (this.workspace?.mcp?.connected() ?? []);
+    const note = servers.length ? mcpNote(servers) : "";
+    first.content = note ? `${this.system}\n\n${note}` : this.system;
   }
 
   /** Switches the model for the next prompts ("location/provider/model"). Throws when the config has no such thing. */
@@ -120,6 +149,9 @@ export class Session {
    */
   async send(text: string, options: SendOptions = {}): Promise<RoutedResponse & { steps: number }> {
     const { onTool, rescue, ...chat } = options;
+    // the MCP servers started with the session: their tools go from the first prompt
+    await this.workspace?.mcp?.ready();
+    this.sayMcp();
     const trace: TraceSink = rescue ? { id: this.trace.id, file: this.trace.file, record: (event, more) => this.trace.record(event, { ...more, rescue }) } : this.trace;
     const start = this.messages.length;
     // what happened since the last prompt (a command the person ran, a background command that ended) goes first

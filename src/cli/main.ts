@@ -57,6 +57,7 @@ import {
   type StackResult,
   type StackRunner,
   type StoredEvent,
+  type McpHub,
 } from "../core/index.ts";
 import { ArgsError, buildPrompt, helpText, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
@@ -70,6 +71,7 @@ import { langContext, serveLsp } from "./lsp.ts";
 import { serveDap } from "./dap.ts";
 import { openInBrowser, startBuilder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder } from "./runbookbuilder/server.ts";
+import { mcpCommand } from "./mcp-command.ts";
 import { bold, dim, footer, green, measures, nodeLine, red, rescueLine, stackFailure, stackFooter, useColor, visibleWidth, yellow } from "./output.ts";
 
 export const EXIT = { ok: 0, failure: 1, usage: 2, interrupted: 130 } as const;
@@ -119,6 +121,7 @@ async function prompt(core: Core, args: Args): Promise<number> {
   // no one to ask here: what needs permission is refused, unless the mode lets file edits through
   const workspace = new Workspace(process.cwd());
   workspace.mode = args.permissionMode ?? "default";
+  workspace.mcp = await startMcp(core, workspace.root, trace);
   const session = core.session("cli", workspace, trace);
   if (args.model) session.use(args.model);
   try {
@@ -168,7 +171,25 @@ async function prompt(core: Core, args: Args): Promise<number> {
     const rescue = await explain(core, trace, { of: "model", where: failed ?? "the model", errors: [error], request: text }, args, controller.signal, failed);
     if (args.json) console.log(JSON.stringify({ session: session.id, error, ...(rescue && { rescue }) }, null, 2));
     return EXIT.failure;
+  } finally {
+    await workspace.close();
   }
+}
+
+/**
+ * The MCP servers of kli -p and kli run, started and waited for: a server that did not start, and the folder's
+ * servers not approved yet, are said on stderr (there is no one to ask here).
+ */
+async function startMcp(core: Core, root: string, trace: TraceSinkLike): Promise<McpHub | undefined> {
+  const hub = core.mcp(root, pkg.version, trace);
+  if (!hub) return undefined;
+  const err = useColor(process.stderr);
+  if (hub.projectError) process.stderr.write(yellow(`kli: ${hub.projectError}`, err) + "\n");
+  await hub.ready();
+  for (const s of hub.list()) if (s.state === "failed" || s.state === "needs-login") process.stderr.write(yellow(`kli: MCP server ${s.name}: ${s.why}`, err) + "\n");
+  const waiting = hub.unapproved().map((s) => s.name);
+  if (waiting.length) process.stderr.write(dim(`kli: this folder's .mcp.json has MCP servers not approved yet (${waiting.join(", ")}): kli in this folder asks, or kli mcp approve <name>`, err) + "\n");
+  return hub;
 }
 
 /**
@@ -480,6 +501,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  tool         ${e.detail} · ${e.replayed ? "replayed" : secs(e.ms)} · ${e.ok ? "" : "✕ "}${e.summary}`;
     case "shell":
       return `${time}  shell        ! ${e.command} · ${secs(e.ms)} · exit ${e.code ?? "none"}`;
+    case "mcp":
+      return `${time}  mcp          ${e.server} · ${secs(e.ms)} · ${e.ok ? `connected · ${e.tools ?? 0} tool${e.tools === 1 ? "" : "s"}` : `✕ ${e.error}`}`;
     case "later":
       return `${time}  later        ${e.provider} went on in the background${e.error ? ` · ✕ ${e.error}` : ""}  ${short(e.content)}`;
     case "apply":
@@ -733,6 +756,7 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === "runbookbuilder") return serveRunbookBuilder(core, args.id, args.json);
   if (args.command === "run") return runRunbook(core, args);
   if (args.command === "prereg") return preregRunbook(core, args);
+  if (args.command === "mcp") return mcpCommand(core, args.mcp ?? [], pkg.version);
   return prompt(core, args);
 }
 
@@ -949,6 +973,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   workspace.mode = args.permissionMode ?? "default";
   workspace.alone = "kli run has no one to ask (with --permission-mode acceptEdits, file edits go through)";
   const trace = core.trace("run");
+  // the tasks (!("…")) get the MCP tools too, with the same permission
+  workspace.mcp = await startMcp(core, workspace.root, trace);
   const runner = new RunbookRunner(checked, {
     router: core.router,
     trace,

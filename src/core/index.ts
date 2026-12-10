@@ -5,6 +5,7 @@ import { serverSlots } from "./discover.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
 import { createProvider, describeProvider, type ProviderFactory, type ProviderInfo } from "./providers/index.ts";
+import { McpHub } from "./mcp/hub.ts";
 import { fileModelName, listModels, type ModelInfo } from "./providers/models.ts";
 import { Router, type ChatOptions, type RoutedResponse } from "./router.ts";
 import { openSource, sourceProblems, type Excerpt } from "./sources/index.ts";
@@ -264,6 +265,17 @@ export class Core {
     return new StackRunner(this.router, trace, name, stack, { instructions: this.config.instructions, root, sources: this.config.sources });
   }
 
+  /**
+   * The MCP servers of a session in `root` (the config's, and the approved ones of the folder's .mcp.json), started;
+   * undefined when there is none. `version` is Kli's, which goes to each server at initialize.
+   */
+  mcp(root: string, version: string, trace?: TraceSink): McpHub | undefined {
+    const hub = new McpHub({ root, version, ...(this.config.mcpServers && { servers: this.config.mcpServers }), ...(trace && { trace }) });
+    if (!hub.size) return undefined;
+    hub.start();
+    return hub;
+  }
+
   /** A new conversation; with a workspace, the model gets the tools to work on its files. */
   session(surface = "cli", workspace?: Workspace, trace = this.trace(surface)): Session {
     return new Session(this.router, trace, this.config.instructions, workspace);
@@ -280,7 +292,10 @@ function resolveProvider(config: Config, location: string, provider?: string): T
   return { ref: `${location}/${name}`, location, provider: name, model: "", label: `${location}/${name}` };
 }
 
-export { entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, putLocation, putProvider, putSource, putStack, removeLocation, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, mcpServerProblems, putLocation, putMcpServer, putProvider, putSource, putStack, removeLocation, removeMcpServer, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { expand, McpHub, projectServers, resultText, STARTUP_MS, type HubOptions, type McpServerStatus, type McpState } from "./mcp/hub.ts";
+export { McpStore } from "./mcp/store.ts";
+export { PROTOCOL as MCP_PROTOCOL } from "./mcp/client.ts";
 export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";
 export { HERE, lookAround, starterConfig, STARTER_APIS, type Found } from "./starter.ts";
 export type { Excerpt } from "./sources/index.ts";
@@ -341,4 +356,4 @@ export { cutMiddle, duration, Job, plainText } from "./jobs.ts";
 export { describeRules, parseCommand, ruleFor, type CommandRule } from "./shell.ts";
 export { INSTRUCTION_FILES, type InstructionFile } from "./instructions.ts";
 export type { ProviderInfo } from "./providers/index.ts";
-export { ConfigError, ProviderError, type Config, type FallbackConfig, type LocationConfig, type MachineProvider, type ProviderConfig, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
+export { ConfigError, ProviderError, type Config, type McpServerConfig, type FallbackConfig, type LocationConfig, type MachineProvider, type ProviderConfig, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";

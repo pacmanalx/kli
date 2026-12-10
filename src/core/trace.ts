@@ -50,6 +50,8 @@ export type TraceEvent =
     }
   /** A command the person ran with ! (`content` is what it printed). */
   | { type: "shell"; command: string; code: number | null; ms: number; content?: string }
+  /** An MCP server connected (with how many tools) or failed, at the start of a session or later. */
+  | { type: "mcp"; server: string; ok: boolean; ms: number; tools?: number; error?: string }
   /** A CLI that stayed after its answer took a turn of its own (work it left running ended, a schedule fired). */
   | { type: "later"; provider: string; content?: string; error?: string }
   /**

@@ -5,6 +5,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** The parameters are a whole JSON Schema from elsewhere (an MCP server), not Kli's plain ones: Gemini takes it as such. */
+  json?: boolean;
 }
 
 export interface ChatRequest {

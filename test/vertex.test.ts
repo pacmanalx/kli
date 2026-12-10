@@ -75,3 +75,17 @@ test("a Vertex error message comes through", async () => {
     message: "HTTP 404: Publisher model not found",
   });
 });
+
+test("an MCP tool's schema goes whole to Gemini (parametersJsonSchema); Kli's own go as parameters", async () => {
+  await vertex("google/gemini-2.5-flash-lite").chat({
+    messages: [{ role: "user", content: "oi" }],
+    tools: [
+      { name: "Read", description: "reads", parameters: { type: "object", properties: { file_path: { type: "string" } } } },
+      { name: "mcp__fake__dotted_name", description: "dotted", parameters: { $schema: "http://json-schema.org/draft-07/schema#", type: "object", properties: { a: { anyOf: [{ type: "string" }, { type: "number" }] } } }, json: true },
+    ],
+  });
+  const [own, mcp] = seen.at(-1)!.body.tools[0].functionDeclarations;
+  expect(own).toEqual({ name: "Read", description: "reads", parameters: { type: "object", properties: { file_path: { type: "string" } } } });
+  expect(mcp.parameters).toBeUndefined();
+  expect(mcp.parametersJsonSchema.properties.a.anyOf).toHaveLength(2);
+});

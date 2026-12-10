@@ -106,7 +106,8 @@ export class VertexProvider implements Provider {
         ...extra,
         contents: geminiContents(messages),
         ...(system && { systemInstruction: { parts: [{ text: system }] } }),
-        ...(tools?.length && { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }] }),
+        // an MCP server's schema goes whole, as JSON Schema: Gemini's own form (OpenAPI's) has no $ref, anyOf…
+        ...(tools?.length && { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, ...(t.json ? { parametersJsonSchema: t.parameters } : { parameters: t.parameters }) })) }] }),
         generationConfig: {
           ...generationConfig,
           ...(temperature !== undefined && { temperature }),

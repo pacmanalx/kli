@@ -2,7 +2,7 @@ import { SEED_FORMAT, seedOf } from "../core/index.ts";
 import { blockRows, type Block } from "./output.ts";
 
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
-export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "lsp" | "dap" | "help" | "version";
+export type Command = "prompt" | "init" | "locations" | "models" | "check" | "sessions" | "stats" | "stackbuilder" | "runbookbuilder" | "golem" | "run" | "prereg" | "mcp" | "lsp" | "dap" | "help" | "version";
 
 export interface Args {
   command: Command;
@@ -35,6 +35,8 @@ export interface Args {
    * or its run in that session), giving its steps back up to the first one that is not its.
    */
   replay?: { session?: string };
+  /** `kli mcp <what> …`: what to do with the MCP servers, as the words came (list, get, add, remove, login…). */
+  mcp?: string[];
 }
 
 export class ArgsError extends Error {
@@ -52,6 +54,8 @@ export function parseArgs(argv: string[]): Args {
   // the editor starts the language server with its own flags (--stdio, --clientProcessId=…): all of them are its
   if (argv[0] === "lsp") return { command: "lsp", print: false, json: false };
   if (argv[0] === "dap") return { command: "dap", print: false, json: false };
+  // kli mcp add takes the server's own command and flags after its name: all of them are the subcommand's
+  if (argv[0] === "mcp") return { command: "mcp", mcp: argv.slice(1), print: false, json: argv.includes("--json") };
   const positional: string[] = [];
   let json = false;
   let print = false;
@@ -188,6 +192,12 @@ export const HELP: readonly Block[] = [
       ["kli prereg <file> [a=b…] --pulse <time>", "pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed"],
       ["kli lsp", "the language server of runbooks, for an editor (the VS Code extension starts it)"],
       ["kli dap", "the debugger of runbooks, for an editor (F5 in the VS Code extension starts it): breakpoints, the variables, a question's request and answer with its P, an answer forced, a step back in time"],
+      ["kli mcp [list]", "the MCP servers (the config's and this folder's .mcp.json): connect to each and say how it is"],
+      ["kli mcp get <name>", "one MCP server: how it is, its instructions and its tools"],
+      ["kli mcp add <name> <command…|url>", "add an MCP server to the config (--transport http, --env K=V, --header 'K: V', --allow <tool>, --client-id, --client-secret-env, --scope, --callback-port)"],
+      ["kli mcp remove <name>", "take an MCP server out of the config"],
+      ["kli mcp login|logout <name>", "sign in to an MCP server that asks for OAuth (the browser opens), or forget the sign-in"],
+      ["kli mcp approve <name>", "say yes to a server of this folder's .mcp.json"],
       ["kli golem", "show the mascot and its poses"],
     ],
   },

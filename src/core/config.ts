@@ -5,7 +5,7 @@ import { isMachine, resolveRef } from "./locations.ts";
 import { CLI_PRESETS } from "./presets.ts";
 import { sourceProblems } from "./sources/index.ts";
 import { stackProblems } from "./stack.ts";
-import { ConfigError, LOCATION_TYPES, type Config, type LocationConfig, type MachineProvider, type SourceConfig, type StackConfig } from "./types.ts";
+import { ConfigError, LOCATION_TYPES, type Config, type LocationConfig, type McpServerConfig, type MachineProvider, type SourceConfig, type StackConfig } from "./types.ts";
 
 export const KLI_DIR = join(homedir(), ".kli");
 
@@ -96,6 +96,7 @@ export function validateConfig(raw: unknown, source = "config"): Config {
   problems.push(...sourceProblems(c.sources));
   problems.push(...entropyProblems(c.entropy));
   problems.push(...solverProblems(c.solvers));
+  problems.push(...mcpProblems(c.mcpServers));
   if (problems.length) throw new ConfigError(`${source}:\n  - ${problems.join("\n  - ")}`);
   return c;
 }
@@ -109,6 +110,52 @@ function solverProblems(solvers: Config["solvers"]): string[] {
     if (!s || typeof s !== "object" || typeof s.command !== "string" || !s.command.trim()) return [`solver "${name}": "command" is the command line that runs it, as "python3 ~/solvers/horario.py"`];
     return [];
   });
+}
+
+const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const stringMap = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string");
+
+/** What is wrong with an MCP server, as the config or a folder's .mcp.json writes it (Claude Code's form). */
+export function mcpServerProblems(name: string, s: McpServerConfig): string[] {
+  const where = `MCP server "${name}"`;
+  if (!NAME.test(name)) return [`${where}: use letters, digits, dot, dash or underscore`];
+  if (!s || typeof s !== "object" || Array.isArray(s)) return [`${where}: is an object, { "command": "…" } or { "type": "http", "url": "…" }`];
+  const type = (s as { type?: unknown }).type;
+  if (type === "sse") return [`${where}: the old SSE transport is not supported; most servers also answer Streamable HTTP, at their /mcp address: "type": "http"`];
+  if (type !== undefined && type !== "stdio" && type !== "http") return [`${where}: "type" is stdio or http`];
+  const http = type === "http" || (!s.command && !!s.url);
+  const problems: string[] = [];
+  if (http) {
+    if (typeof s.url !== "string" || !/^(https?:\/\/|\$\{)/.test(s.url)) problems.push(`${where}: "url" is its address, as "https://example.com/mcp"`);
+    if (s.headers !== undefined && !stringMap(s.headers)) problems.push(`${where}: "headers" is an object of texts, as { "Authorization": "Bearer \${TOKEN}" }`);
+    if (s.command !== undefined || s.args !== undefined || s.env !== undefined) problems.push(`${where}: an http server has no "command", "args" or "env"`);
+  } else {
+    if (typeof s.command !== "string" || !s.command.trim()) problems.push(`${where}: "command" is what starts it, as "npx", with "args"; or "type": "http" and a "url"`);
+    if (s.args !== undefined && !strings(s.args)) problems.push(`${where}: "args" is a list of texts`);
+    if (s.env !== undefined && !stringMap(s.env)) problems.push(`${where}: "env" is an object of texts`);
+    if (s.url !== undefined || s.headers !== undefined || s.oauth !== undefined) problems.push(`${where}: a server that runs on this machine (stdio) has no "url", "headers" or "oauth"`);
+  }
+  const o = s.oauth;
+  if (o !== undefined) {
+    if (!o || typeof o !== "object" || Array.isArray(o)) problems.push(`${where}: "oauth" is { "clientId": "…", "clientSecretEnv": "…", "scopes": […], "callbackPort": 8765 }`);
+    else {
+      if (o.clientId !== undefined && (typeof o.clientId !== "string" || !o.clientId)) problems.push(`${where}: "oauth.clientId" is the id of the OAuth client made for Kli`);
+      if (o.clientSecretEnv !== undefined && (typeof o.clientSecretEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(o.clientSecretEnv)))
+        problems.push(`${where}: "oauth.clientSecretEnv" is the name of the variable that has the secret (in ~/.kli/.env), not the secret`);
+      if (o.clientSecretEnv && !o.clientId) problems.push(`${where}: "oauth.clientSecretEnv" goes with "oauth.clientId"`);
+      if (o.scopes !== undefined && !strings(o.scopes)) problems.push(`${where}: "oauth.scopes" is a list of texts`);
+      if (o.callbackPort !== undefined && (!Number.isInteger(o.callbackPort) || o.callbackPort < 1 || o.callbackPort > 65535)) problems.push(`${where}: "oauth.callbackPort" is a port, from 1 to 65535`);
+    }
+  }
+  if (s.allow !== undefined && !strings(s.allow)) problems.push(`${where}: "allow" is a list of its tools that run without asking, as ["search"] ("*": all)`);
+  if (s.disabled !== undefined && typeof s.disabled !== "boolean") problems.push(`${where}: "disabled" is true or false`);
+  return problems;
+}
+
+function mcpProblems(servers: Config["mcpServers"]): string[] {
+  if (servers === undefined) return [];
+  if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return ['"mcpServers" is an object: name → { "command": "…" } or { "type": "http", "url": "…" }'];
+  return Object.entries(servers).flatMap(([name, s]) => mcpServerProblems(name, s));
 }
 
 /** The sources of entropy: a name each, never "nist" nor "system" (built in), and the address of an rfentropy's API. */
@@ -329,6 +376,25 @@ export function removeSource(config: Config, name: string): Config {
   const next = structuredClone(config);
   delete next.sources![name];
   if (!Object.keys(next.sources!).length) delete next.sources;
+  return validateConfig(next);
+}
+
+/** A copy of the config with this MCP server added, or put in the place of the one with its name. */
+export function putMcpServer(config: Config, name: string, server: McpServerConfig): Config {
+  const next = structuredClone(config);
+  next.mcpServers = { ...next.mcpServers, [name]: server };
+  return validateConfig(next);
+}
+
+/** A copy of the config without this MCP server. */
+export function removeMcpServer(config: Config, name: string): Config {
+  if (!config.mcpServers?.[name]) {
+    const names = Object.keys(config.mcpServers ?? {});
+    throw new ConfigError(`there is no MCP server "${name}" in the config${names.length ? ` (there is ${names.join(", ")})` : ""}`);
+  }
+  const next = structuredClone(config);
+  delete next.mcpServers![name];
+  if (!Object.keys(next.mcpServers!).length) delete next.mcpServers;
   return validateConfig(next);
 }
 
