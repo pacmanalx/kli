@@ -189,6 +189,12 @@ kli --stack compare "o que é um golem?"   # dois modelos lado a lado, se o kli 
   cada pergunta, voltar no tempo), e o Ctrl+F5 o roda sem parar. O botão Open runbook builder abre a página do `kli
   runbookbuilder` num painel, no tema do VS Code, que volta quando o VS Code abre de novo. Em outro editor que fale os
   protocolos de linguagem e de depuração, aponte o servidor para `kli lsp` e o depurador para `kli dap`.
+- **Servidores MCP (opcional):** o `kli init` não os grava. Se a pessoa já usa servidores MCP no Claude Code
+  (`claude mcp list`), pergunte quais ela quer no Kli e cadastre cada um com `kli mcp add <nome> -- <comando…>` (ou
+  `kli mcp add --transport http <nome> <url>`), com as mesmas variáveis; uma chave vai no `~/.kli/.env` e entra como
+  `${NOME}`. `kli mcp` conecta a cada um e diz como está, e `kli mcp login <nome>` entra num que pede OAuth (o
+  navegador abre). Cada ferramenta pergunta antes de rodar; o `--allow <ferramenta>` libera uma sem perguntar.
+  Servidores com muitas ferramentas pesam no pedido: um modelo local com janela pequena perde o começo da conversa.
 - **O Kli não retoma uma conversa.** Ao sair, ela fica no histórico do terminal e o rastro, em `kli sessions`.
 
 ## 6. Atualizar

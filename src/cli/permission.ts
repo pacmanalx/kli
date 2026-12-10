@@ -36,7 +36,9 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
       ? "Yes, allow all edits during this session"
       : request.scope.kind === "command"
         ? `Yes, and don't ask again this session for ${describeRules(request.scope.rules)}`
-        : undefined;
+        : request.scope.kind === "mcp"
+          ? `Yes, and don't ask again this session for ${request.scope.server} - ${request.scope.tool}`
+          : undefined;
   const answers: Answer[] = always ? ["yes", "always", "no"] : ["yes", "no"];
   const picker: Picker = {
     title: "Do you want to go ahead?",
@@ -56,6 +58,13 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
       const room = Math.max(2, maxRows - choices - 2);
       const preview: string[] = [];
       if (request.command) preview.push(...wrapCommand(request.command, cols).slice(0, room));
+      // an MCP tool's arguments, as JSON
+      if (request.input) {
+        const all = request.input.split("\n");
+        const shown = all.slice(0, Math.max(1, room - preview.length - (all.length > room ? 1 : 0)));
+        preview.push(...shown.map((l) => clip("   " + l, cols)));
+        if (shown.length < all.length) preview.push("   " + dim(`… ${all.length - shown.length} more line${all.length - shown.length === 1 ? "" : "s"}`, true));
+      }
       if (request.diff?.length) preview.push(...diffRows(request.diff, cols, Math.max(1, room - preview.length - 1)));
       // why there is no "don't ask again"
       const once = request.scope.kind === "once" ? [clip("   " + dim(`asks every time: ${request.scope.why}`, true), cols)] : [];

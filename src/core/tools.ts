@@ -6,6 +6,7 @@ import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
+import type { McpHub } from "./mcp/hub.ts";
 import type { CliJobLike, ToolSpec } from "./providers/provider.ts";
 import type { ToolCall } from "./types.ts";
 
@@ -26,11 +27,15 @@ export interface PermissionRequest {
   command?: string;
   /** The file a Write or an Edit would change, whole before and after: a linked editor shows it as a diff. */
   file?: ProposedFile;
+  /** What an MCP tool would get: its arguments, as JSON. */
+  input?: string;
+  /** How to let it through without a question, said when there is no one to ask. */
+  hint?: string;
   /**
    * What "don't ask again" would cover in this session: every edit, the commands that start like this one (each
    * part of a line joined by && ; |), or nothing (outside the folder, or a command that can hide another: `why`).
    */
-  scope: { kind: "edits" } | { kind: "command"; rules: CommandRule[] } | { kind: "outside" } | { kind: "once"; why: string };
+  scope: { kind: "edits" } | { kind: "command"; rules: CommandRule[] } | { kind: "mcp"; server: string; tool: string } | { kind: "outside" } | { kind: "once"; why: string };
 }
 export type Answer = "yes" | "always" | "no";
 
@@ -183,6 +188,10 @@ export class Workspace {
   private asking: Promise<void> = Promise.resolve();
   /** The commands allowed for the session ("don't ask again"). */
   readonly rules: CommandRule[] = [];
+  /** The MCP servers of the session, whose tools the model gets besides these (not in plan mode). */
+  mcp?: McpHub;
+  /** The MCP tools allowed for the session ("don't ask again"), as server/tool. */
+  private readonly mcpAllowed = new Set<string>();
   private reader: InstructionReader;
   /** The AGENTS.md and CLAUDE.md files the model has, in the order it got them. */
   loaded: InstructionFile[] = [];
@@ -212,10 +221,15 @@ export class Workspace {
     return this.loaded;
   }
 
-  /** The tools to offer: in plan mode, only the ones that look. */
+  /**
+   * The tools to offer: in plan mode, only the ones that look. The MCP tools stay out of plan mode: what a server says
+   * a tool does (read only) is a hint, which the specification says not to trust.
+   */
   specs(): ToolSpec[] {
     const all = this.editor ? [...TOOL_SPECS, DIAGNOSTICS_SPEC] : TOOL_SPECS;
-    return this.mode === "plan" ? all.filter((t) => READ_ONLY.has(t.name)) : all;
+    if (this.mode === "plan") return all.filter((t) => READ_ONLY.has(t.name));
+    const mcp = this.mcp?.specs() ?? [];
+    return mcp.length ? [...all, ...mcp] : all;
   }
 
   /** "file_path" as an absolute path, and whether it is inside the working folder. */
@@ -229,6 +243,7 @@ export class Workspace {
 
   /** A short form of a call, for the screen: Read(src/x.ts), Bash(npm test). */
   label(call: ToolCall): string {
+    if (this.mcp?.target(call.name)) return this.mcp.label(call.name, call.input);
     const i = call.input;
     const arg = i.file_path ?? i.pattern ?? i.command ?? i.bash_id ?? "";
     const shown = typeof i.file_path === "string" ? this.where(i.file_path).shown : String(arg);
@@ -238,8 +253,9 @@ export class Workspace {
   private async allowed(request: PermissionRequest): Promise<ToolResult | undefined> {
     const s = request.scope;
     if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
+    if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
     if (!this.ask)
-      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively, or with --permission-mode acceptEdits for file edits)"}.`, summary: "needs permission" };
+      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively, or with --permission-mode acceptEdits for file edits)"}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
     // one question at a time, in the order they came (the tasks in the items of a runbook's parallel foreach ask at
     // once); an "always" to the one before may already cover this one
     const before = this.asking;
@@ -249,11 +265,13 @@ export class Workspace {
       await before;
       if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
       if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
+      if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
       const answer = await this.answer(request);
       if (answer === "no") return { ok: false, refused: true, output: "The person refused this action. Stop and wait for their instructions.", summary: "refused" };
       if (answer === "always") {
         if (s.kind === "edits") this.edits = true;
         if (s.kind === "command") this.rules.push(...s.rules.filter((r) => !this.rules.some((had) => sameRule(had, r))));
+        if (s.kind === "mcp") this.mcpAllowed.add(`${s.server}/${s.tool}`);
       }
     } finally {
       done();
@@ -300,6 +318,11 @@ export class Workspace {
     // a tool the mode does not offer is refused even if the model asks for it
     if (this.mode === "plan" && !READ_ONLY.has(call.name) && TOOL_SPECS.some((t) => t.name === call.name))
       return { ok: false, output: `${call.name} is not available in plan mode: only ${[...READ_ONLY].join(", ")} (Bash only for commands that read). Describe what you would do instead.`, summary: "plan mode: read only" };
+    const mcp = this.mcp?.target(call.name);
+    if (mcp) {
+      if (this.mode === "plan") return { ok: false, output: `MCP tools are not available in plan mode: only ${[...READ_ONLY].join(", ")}. Describe what you would do instead.`, summary: "plan mode: read only" };
+      return this.mcpCall(call, mcp, signal, onOutput);
+    }
     try {
       switch (call.name) {
         case "Read":
@@ -690,8 +713,33 @@ export class Workspace {
     this.agents.set(job.id, job);
   }
 
-  /** Stops every command and CLI still running (Kli is leaving). */
+  /**
+   * An MCP tool: it asks first, as a command does ("don't ask again" is for this tool, in this session), unless the
+   * config's "allow" of its server names it.
+   */
+  private async mcpCall(call: ToolCall, t: { server: string; tool: string }, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
+    if (!this.mcp!.allows(t.server, t.tool)) {
+      const input = JSON.stringify(call.input, null, 2);
+      const no = await this.allowed({
+        tool: "MCP",
+        title: `Use ${t.server} - ${t.tool}`,
+        ...(input !== "{}" && { input }),
+        hint: `To let it run without asking, put "${t.tool}" in the "allow" of the MCP server "${t.server}" in the config.`,
+        scope: { kind: "mcp", server: t.server, tool: t.tool },
+      });
+      if (no) return no;
+    }
+    try {
+      return await this.mcp!.call(call.name, call.input, signal, onOutput);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
+      return { ok: false, output: `The MCP server ${t.server} failed: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
+    }
+  }
+
+  /** Stops every command, CLI and MCP server still running (Kli is leaving). */
   async close(): Promise<void> {
     await Promise.all([...this.jobs.values(), ...(this.foreground ? [this.foreground.job] : []), ...this.agents.values()].map((j) => j.stop()));
+    await this.mcp?.close();
   }
 }

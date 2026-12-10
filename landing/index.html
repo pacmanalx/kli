@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v0.30.0 • Bun • Um binário, sem SDK</span>
+      <span>v1.0.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 0.30.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 1.0.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1345,6 +1345,14 @@ Hello, Ana
         <h3>CLIs como agentes</h3>
         <p>
           Escolha o Claude Code, o Antigravity, o OpenCode ou o Kimi Code como modelo. Ele trabalha na sua pasta com as ferramentas e as permissões dele, e cada passo aparece na conversa como os do Kli.
+        </p>
+      </div>
+
+      <div class="feature-card" style="grid-column: 1 / -1">
+        <div class="feature-icon">🔌</div>
+        <h3>Servidores MCP</h3>
+        <p>
+          Os do <code>mcpServers</code> da configuração e os do <code>.mcp.json</code> da pasta, depois de um sim, como no Claude Code: os que o Kli roda (stdio) e os da rede (HTTP), com o login OAuth no navegador. Cada ferramenta pergunta antes de rodar, com os argumentos à vista, a não ser que o <code>allow</code> do servidor a libere. <code>kli mcp add</code> cadastra, <code>kli mcp login</code> entra, e o <code>/mcp</code> mostra como cada um está.
         </p>
       </div>
 
@@ -1970,7 +1978,7 @@ Hello, Ana
         <div class="feature-icon">🧭</div>
         <h3>O que ainda falta</h3>
         <p>
-          MCP, retomar uma sessão, resumir o contexto quando a conversa cresce, imagens e sandbox do sistema. Nisso o Claude Code, o Codex e o OpenCode vão à frente, e o Kli os usa como peças.
+          Retomar uma sessão, resumir o contexto quando a conversa cresce, imagens, os recursos e prompts do MCP e sandbox do sistema. Nisso o Claude Code, o Codex e o OpenCode vão à frente, e o Kli os usa como peças.
         </p>
       </div>
     </div>
@@ -2169,7 +2177,7 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       <div class="feature-card">
         <div class="feature-icon">🔎</div>
         <h3>RAGnaRock</h3>
-        <p>Um RAG com API própria, pela rota de busca dele; ou por MCP, quando o Kli tiver.</p>
+        <p>Um RAG com API própria, pela rota de busca dele; ou pelo MCP dele, que o Kli já usa como ferramenta.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon">☁️</div>
@@ -2233,8 +2241,12 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
         <p>O <code>kli</code> no terminal do VS Code mostra as edições no editor para aceitar ou rejeitar, recebe o arquivo e as linhas selecionadas e lê os problemas que o editor mostra.</p>
       </li>
       <li>
+        <h4>MCP nas ferramentas <span class="status done">pronto</span></h4>
+        <p>Os servidores da configuração e do <code>.mcp.json</code>, por stdio e por HTTP, com OAuth, a pergunta antes de cada ferramenta e o <code>allow</code> de cada servidor: a versão 1.0.</p>
+      </li>
+      <li>
         <h4>O dia a dia <span class="status open">em discussão</span></h4>
-        <p>O que fazer quando a conversa cresce além do contexto, retomar uma sessão e o MCP nas ferramentas.</p>
+        <p>O que fazer quando a conversa cresce além do contexto, retomar uma sessão, e do MCP os recursos, os prompts e o <i>sampling</i>.</p>
       </li>
     </ol>
   </section>

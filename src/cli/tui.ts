@@ -21,6 +21,7 @@ import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
 import { openBrowser } from "./model-browser.ts";
+import { askApproval, openMcp, stateWords, type OverlayHost } from "./mcp-view.ts";
 import { diffRows, permissionOverlay } from "./permission.ts";
 import { runYourself, shellNote } from "./shell-mode.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
@@ -72,6 +73,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
       ["/stackbuilder", "a page in the browser to draw the stacks as graphs, test them with a prompt and save them"],
       ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
+      ["/mcp", "the MCP servers (the config's and this folder's .mcp.json): how each is, its tools; connect again, sign in, approve (kli mcp add adds one)"],
       ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
       ["/jobs", "the commands and runbooks running in the background (/jobs stop b1, /jobs stop all)"],
       ["/stats", "outcomes, latency and tokens of this session (kli stats for all of them)"],
@@ -179,6 +181,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   const workspace = new Workspace(process.cwd());
   // one trace per session, whoever answers in it: the model or a stack
   let trace = core.trace("tui");
+  // the MCP servers start with the session; the first message waits for them
+  workspace.mcp = core.mcp(workspace.root, pkg.version, trace);
   let session: Session = core.session("tui", workspace, trace);
   if (model) session.use(model);
   // the stack chosen with /stack answers instead of the model (a model named with -m wins this time)
@@ -1628,6 +1632,21 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     });
   }
 
+  /** The MCP servers in a few words: each with how it is. */
+  function mcpLine(): string {
+    const list = workspace.mcp?.list() ?? [];
+    if (!list.length) return "none · kli mcp add adds one, or a .mcp.json in this folder";
+    return list.map((s) => `${s.name} ${stateWords(s)}`).join(" · ") + " · /mcp";
+  }
+
+  /** Where the overlays of /mcp and of the approval go. */
+  const overlayHost: OverlayHost = {
+    push: (o) => overlays.push(o),
+    remove: (o) => (overlays = overlays.filter((x) => x !== o)),
+    schedule: () => schedule(),
+    info: (text) => entries.push({ kind: "info", text }),
+  };
+
   /** The sources of entropy, for /status: NIST's beacon, built in, and the config's physical ones. */
   function entropyLine(): string {
     const sources = Object.entries(core.config.entropy ?? {});
@@ -1803,6 +1822,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       runbookCommand(line.slice(name.length).trim());
     } else if (name === "/ide") {
       ideCommand(line.split(/\s+/).slice(1).filter(Boolean));
+    } else if (name === "/mcp") {
+      if (workspace.mcp) openMcp(workspace.mcp, overlayHost);
+      else entries.push({ kind: "info", text: `no MCP servers · add one with kli mcp add (or "mcpServers" in the config, or a .mcp.json in this folder), then start kli again` });
     } else if (name === "/stats") {
       const id = session.id;
       entries.push({
@@ -1832,6 +1854,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               ["instructions", workspace.loaded.map((f) => f.shown).join(" · ") || "none · Kli reads AGENTS.md and CLAUDE.md here, in the folders above and in ~/.kli"],
               ["editor", link ? `${link.name}${link.version ? ` ${link.version}` : ""} · edits open there too, its problems are a tool (/ide off unlinks)` : "none · /ide links VS Code, with Kli's extension"],
               ["entropy", entropyLine()],
+              ["mcp", mcpLine()],
             ],
           },
           {
@@ -1950,6 +1973,12 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   out.on("resize", onResize);
   process.once("exit", restore);
   process.once("SIGTERM", () => finish(143));
+  if (workspace.mcp) {
+    const hub = workspace.mcp;
+    hub.onChange = () => schedule();
+    if (hub.projectError) entries.push({ kind: "error", text: hub.projectError });
+    askApproval(hub, overlayHost);
+  }
   schedule();
   warmTriage();
   void linkHere();

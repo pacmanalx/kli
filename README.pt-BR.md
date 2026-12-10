@@ -30,6 +30,10 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   palavra, Ctrl+K/U/Y cortam e colam de volta, Ctrl+_ desfaz. No terminal do VS Code, ele se liga ao editor, como o
   Claude Code: as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão
   com a mensagem, e os problemas do editor viram uma ferramenta.
+- **Servidores MCP.** O `mcpServers` da configuração e o `.mcp.json` da pasta, como no Claude Code: servidores que o
+  Kli roda (stdio) e servidores na rede (HTTP), com o login OAuth no navegador (os servidores do Workspace do Google
+  pedem um cliente OAuth feito por você). Cada ferramenta pergunta antes de rodar, a não ser que o `allow` do
+  servidor a libere. `kli mcp` cadastra, lista e entra; `/mcp` mostra os servidores numa sessão.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -345,6 +349,7 @@ código faz e corrige os detalhes. O resto vem fatia a fatia.
 | `kli dap` | o depurador dos runbooks, para um editor (o F5 da extensão do VS Code o inicia) |
 | `kli sessions [id]` | as sessões recentes, ou o rastro de uma |
 | `kli stats [--days N]` | desfechos, latência e tokens por modelo, respostas por dia |
+| `kli mcp [list\|get\|add\|remove\|login\|logout\|approve]` | os servidores MCP: como cada um está e as ferramentas dele; cadastra um (`kli mcp add rag -- uvx rag-mcp`, `kli mcp add --transport http web https://example.com/mcp`), entra num que pede OAuth, aprova um do `.mcp.json` da pasta |
 | `kli golem` | o mascote e as poses dele |
 
 Opções: `-m, --model <local/provedor/modelo>` (só desta vez), `--stack <nome>`, `-p, --print` (nunca uma sessão),
@@ -363,6 +368,10 @@ configuração só diz o nome da variável (`apiKeyEnv`). Configurações pronta
 | [`examples/apis.json`](examples/apis.json) | Anthropic, Gemini (chave do AI Studio, pelo endpoint compatível com a OpenAI) e OpenRouter |
 | [`kli.example.json`](kli.example.json) | um local de cada tipo: esta máquina, máquinas por SSH com túnel e com salto, Vertex AI, Anthropic, uma API compatível com a OpenAI |
 
+Os servidores MCP ficam em `"mcpServers"`, no formato do `.mcp.json` do Claude Code (`command`, `args`, `env`; ou
+`"type": "http"`, `url`, `headers`), com o `allow` (as ferramentas que rodam sem perguntar) e o `oauth` (`clientId`,
+`clientSecretEnv`) para um servidor que pede login e não registra clientes. `${VAR}` lê o `~/.kli/.env`.
+
 Numa sessão, `/model` e depois **a** cadastram uma fonte sem editar o arquivo; ao incluir uma máquina, o Kli acha
 sozinho os CLIs e os servidores dela, aqui ou por SSH.
 
@@ -378,6 +387,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
 | `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |
+| `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
 | `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |
 | Shift+Tab | padrão → aceitar edições → plan mode |
@@ -408,8 +418,9 @@ em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
 
 ## Estado
 
-Antes da 1.0: a configuração e a linguagem dos runbooks ainda podem mudar entre versões. macOS e Linux; Windows só
-pelo WSL, sem teste. Por enquanto, só texto. Ainda sem MCP.
+Kli 1.0. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
+ferramenta MCP são descritos ao modelo, não mandados. Do MCP, por ora as ferramentas; os recursos, os prompts e o
+*sampling* vêm depois.
 
 O comportamento inteiro, com o porquê de cada decisão, está em [`docs/kli.md`](docs/kli.md). O guia de instalação
 para a sua IA seguir está em [`docs/instalacao.md`](docs/instalacao.md). O programa em si, as mensagens e o código

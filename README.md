@@ -29,6 +29,10 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   Claude Code's: it wraps and grows up to 8 lines, Option+←/→ moves by word, Ctrl+K/U/Y cut and paste back, Ctrl+_
   undoes. In VS Code's terminal it links to the editor, as Claude Code does: its edits open there as diffs to accept
   or reject, the file and the lines you selected go with your message, and the editor's problems are a tool.
+- **MCP servers.** The config's `mcpServers` and the folder's `.mcp.json`, as in Claude Code: servers Kli starts
+  (stdio) and servers on the network (HTTP), with the OAuth sign-in in the browser (Google's Workspace servers take
+  an OAuth client you make). Each tool asks before it runs, unless the server's `allow` lists it. `kli mcp` adds,
+  lists and signs in; `/mcp` shows them in a session.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
@@ -341,6 +345,7 @@ still say what the code does, and fixes the details. The rest comes slice by sli
 | `kli dap` | the runbook debugger, for an editor (F5 in the VS Code extension starts it) |
 | `kli sessions [id]` | recent sessions, or one session's trace |
 | `kli stats [--days N]` | outcomes, latency and tokens by model, answers per day |
+| `kli mcp [list\|get\|add\|remove\|login\|logout\|approve]` | the MCP servers: how each is and its tools; add one (`kli mcp add rag -- uvx rag-mcp`, `kli mcp add --transport http web https://example.com/mcp`), sign in to one that asks for OAuth, approve one of the folder's `.mcp.json` |
 | `kli golem` | the mascot and its poses |
 
 Options: `-m, --model <location/provider/model>` (this time only), `--stack <name>`, `-p, --print` (never a
@@ -359,6 +364,10 @@ names the variable (`apiKeyEnv`). Ready-made configs:
 | [`examples/apis.json`](examples/apis.json) | Anthropic, Gemini (AI Studio key, OpenAI-compatible endpoint) and OpenRouter |
 | [`kli.example.json`](kli.example.json) | one location of each kind: this machine, machines over SSH with tunnels and a jump host, Vertex AI, Anthropic, an OpenAI-compatible API |
 
+MCP servers go in `"mcpServers"`, in the format of Claude Code's `.mcp.json` (`command`, `args`, `env`; or `"type":
+"http"`, `url`, `headers`), plus `allow` (the tools that run without asking) and `oauth` (`clientId`,
+`clientSecretEnv`) for a server that asks for a sign-in and registers no clients. `${VAR}` reads `~/.kli/.env`.
+
 Inside a session, `/model` then **a** adds a source without editing the file; adding a machine finds its CLIs and
 servers by itself, here or over SSH.
 
@@ -375,6 +384,7 @@ servers by itself, here or over SSH.
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
 | `/jobs` | the commands and runbooks running in the background (`/jobs stop b1`, `/jobs stop all`) |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
+| `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | as you would expect |
 | Shift+Tab | default → accept edits → plan mode |
 | `!command` | you run a command yourself, with the terminal (a password or a login works); the model gets what it showed |
@@ -404,8 +414,8 @@ Kli is also a lab: a behavior that depends on a model is measured before it ship
 
 ## Status
 
-Pre-1.0: the config and the runbook language can still change between versions. macOS and Linux; Windows only
-through WSL, untested. Text only for now. No MCP yet.
+Kli 1.0. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
+is described to the model, not sent. Of MCP, the tools for now; resources, prompts and sampling come later.
 
 The docs that describe every behavior and the reasons behind it are in Portuguese:
 [`docs/kli.md`](docs/kli.md). The program itself, its messages and its code are in English.

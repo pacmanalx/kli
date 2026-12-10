@@ -291,6 +291,32 @@ export interface SolverConfig {
 export interface EntropyConfig {
   url: string;
 }
+
+/**
+ * An MCP server, written as in Claude Code's .mcp.json: a command Kli starts on this machine (stdio), or the address
+ * of one it reaches over HTTP. In the values, ${VAR} (or ${VAR:-default}) is a key from the environment or
+ * ~/.kli/.env, so no key needs to be in the file. Kli's own fields: `allow`, `disabled` and `oauth`.
+ */
+export interface McpServerConfig {
+  /** stdio (the default with a command) or http (Streamable HTTP, with a url). */
+  type?: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  /** Added to the environment the command gets. */
+  env?: Record<string, string>;
+  url?: string;
+  /** Sent with every request: a key the server takes in a header ("Authorization": "Bearer ${TOKEN}"). */
+  headers?: Record<string, string>;
+  /**
+   * The sign-in to a server that asks for OAuth, when it does not register clients by itself (Google's): the OAuth
+   * client made for it, the variable that has its secret, the scopes, and the port its redirect address was made with.
+   */
+  oauth?: { clientId?: string; clientSecretEnv?: string; scopes?: string[]; callbackPort?: number };
+  /** Tools that run without asking, even in kli -p ("*": all of this server's). */
+  allow?: string[];
+  /** Declared but not started. */
+  disabled?: boolean;
+}
 export const SOURCE_TYPES = ["files"] as const;
 
 /** A graph of models: the prompt goes to the nodes without inputs, and each other node joins the ones it gets from. */
@@ -364,6 +390,8 @@ export interface Config {
    * never writes the command (`solve("horario", problema)`).
    */
   solvers?: Record<string, SolverConfig>;
+  /** The MCP servers whose tools the model gets, besides Kli's (a folder's .mcp.json adds its own, once approved). */
+  mcpServers?: Record<string, McpServerConfig>;
   /** System instructions for every conversation. */
   instructions?: string;
   temperature?: number;

@@ -452,6 +452,108 @@ Claude Code (`qdrant-rag - search_rag (MCP)(stackbuilder)`). Se mesmo assim o `a
 parar numa recusa (o campo `denied_actions`), o Kli dá a resposta como falha (`stopped at a refused permission`), e
 não como resposta pronta.
 
+### MCP: as ferramentas de outros servidores (Kli 1.0.0)
+
+O Kli conecta a servidores **MCP** (Model Context Protocol) e oferece as ferramentas deles ao modelo, como o Claude
+Code: um RAG, o Google Chat, uma planilha, um banco. O protocolo é o de 2025-11-25, e o Kli aceita o servidor que
+responde com uma versão anterior, até a de 2024-11-05. Na 1.0 entram só as **ferramentas**; os recursos, os prompts,
+o *sampling* e a *elicitation* ficam para depois (decisão do Alexandre, 10/12/2026). O código mora em
+`src/core/mcp/` (`transport.ts`, `client.ts`, `oauth.ts`, `store.ts` e `hub.ts`), sem dependência: o JSON-RPC, o
+SSE e o OAuth são escritos à mão, como os provedores.
+
+**De onde vêm os servidores.** Do `"mcpServers"` da configuração, no formato do `.mcp.json` do Claude Code, e do
+`.mcp.json` da pasta onde o `kli` roda. Um servidor do `.mcp.json` roda comandos nesta máquina ou fala com outro
+serviço, então só começa depois de um sim: a tela cheia pergunta na entrada (**Yes, use them in this folder**, **No**
+e **Not now**), e o `kli mcp approve <nome>` diz sim pelo terminal. A resposta fica guardada por pasta, junto com a
+definição do servidor: se o arquivo mudar o servidor, o Kli pergunta de novo. Um servidor aprovado com o nome de um
+da configuração toma o lugar dele. O `kli -p` e o `kli run` não têm a quem perguntar: dizem no stderr quais
+servidores esperam a aprovação.
+
+```json
+"mcpServers": {
+  "rag":   { "command": "uvx", "args": ["rag-mcp"], "env": { "RAG_URL": "http://gpubox:6333" }, "allow": ["search"] },
+  "web":   { "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${WEB_TOKEN}" } },
+  "gmail": { "type": "http", "url": "https://gmailmcp.googleapis.com/mcp/v1",
+             "oauth": { "clientId": "123-abc.apps.googleusercontent.com", "clientSecretEnv": "GMAIL_MCP_SECRET" } }
+}
+```
+
+**Os dois transportes.** O **stdio** (`command`, `args`, `env`): o Kli roda o comando num grupo de processos
+próprio e fala JSON por linha; ao sair, fecha a entrada, espera 1 s, manda TERM ao grupo e KILL 2 s depois, e um
+processo que sobrou morre com o Kli, mesmo numa saída sem fechar. Um servidor que morre fica `failed`, com a última
+linha do stderr. O **HTTP** (`"type": "http"`, `url`, `headers`) é o *Streamable HTTP*: POST com a resposta em JSON
+ou em SSE, a sessão pelo `Mcp-Session-Id`, uma escuta por GET quando o servidor oferece, e o DELETE ao fechar. Uma
+sessão que o servidor esqueceu (404) é refeita, e o pedido vai de novo uma vez. O transporte SSE antigo é recusado na
+configuração, com a dica de usar o `/mcp` do servidor. `${VAR}` e `${VAR:-padrão}` valem no comando, nos argumentos,
+no `env`, no `url` e nos `headers`, lidos do ambiente ou do `~/.kli/.env`: a chave não precisa ficar escrita na
+configuração.
+
+**OAuth.** Um servidor HTTP que responde 401 pede um login. O Kli acha o servidor de autorização pelos metadados do
+recurso (RFC 9728, pelo `WWW-Authenticate` ou pelo endereço conhecido) e pelos do próprio servidor (RFC 8414, ou o
+OpenID). Registra um cliente quando o servidor oferece (RFC 7591); senão, usa o feito à mão, com o `oauth.clientId` e
+o segredo na variável que o `oauth.clientSecretEnv` nomeia. O login é PKCE, com a volta em
+`http://127.0.0.1:<porta>/callback` (uma porta livre, ou o `oauth.callbackPort` quando o cliente exige uma fixa). O
+navegador abre e o endereço também aparece, para quem está noutra máquina. Os tokens ficam em `~/.kli/mcp-state.json`
+(ao lado do `.env`, só do dono) e se renovam um minuto antes de vencer ou num 401, uma renovação por servidor de cada
+vez: com o *refresh token* que gira, duas renovações juntas faziam a segunda apagar o login. **O Google** (os
+servidores do Workspace: Gmail, Drive, Calendar) não registra clientes: crie um cliente OAuth do tipo "app para
+computador" no projeto do Google Cloud e dê o `clientId` e o segredo; ao Google o Kli pede `access_type=offline` e
+`prompt=consent`, para receber o *refresh token*, e não manda o `resource`. Os conectores do claude.ai são do
+claude.ai e não servem aqui. O login real com o Google ainda não foi conferido: precisa de um cliente criado pela
+pessoa.
+
+**Na conversa.** As ferramentas se chamam `mcp__<servidor>__<ferramenta>` (só letras, números, `_` e `-`, até 64
+caracteres) e aparecem como no Claude Code: `● qdrant-rag - search_rag (MCP)(query: "replay", top_k: 1)`, com
+`⎿ 1 line` embaixo. O esquema vai ao modelo como o servidor escreveu; no Gemini nativo, pelo `parametersJsonSchema`,
+que aceita o JSON Schema inteiro. O resultado vai em texto: uma imagem ou um áudio são ditos, não mandados (o Kli é
+só texto); um link de recurso vira o endereço; o `structuredContent` vira JSON quando não há texto; uma saída grande
+é cortada no meio em 30 mil caracteres, como a do Bash. Quando o servidor avisa que a lista mudou, o Kli a lê de novo.
+
+**Permissão.** Toda ferramenta MCP pergunta, com os argumentos em JSON na pergunta, e a segunda resposta é **Yes, and
+don't ask again this session for rag - search**. O `"allow"` de um servidor na configuração (os nomes das
+ferramentas, ou `"*"`) as roda sem perguntar, também no `kli -p` e no `kli run`; sem ele, o `kli -p` recusa e diz o
+que pôr no `allow`. O `.mcp.json` de um projeto também pode ter `allow`, mas ele só vale depois da aprovação. No
+modo plan, as ferramentas MCP não são oferecidas: o Kli não tem como saber se uma delas só lê.
+
+**Onde valem.** Na conversa (a tela cheia e o `kli -p`) e nas tarefas `!("…")` de um runbook, com a mesma permissão.
+Num nó de stack e nas cópias do `superpose`, não: um servidor age fora da cerca e da cópia, onde o Kli não vê o que
+ele muda. Um CLI como agente usa o MCP dele (o Claude Code, o Antigravity), não o do Kli.
+
+**Tempo.** Os servidores começam junto com a sessão, e a primeira mensagem espera por eles até 30 s (o
+`KLI_MCP_TIMEOUT`, ou o `MCP_TIMEOUT` do Claude Code, em milissegundos). Um servidor que não sobe não para a sessão:
+o `/mcp` diz por quê, e o rastro grava `mcp` com o servidor, o tempo, as ferramentas ou o erro. Uma chamada não tem
+tempo-limite, como os modelos e os comandos (decisão de 03/11/2026): o Esc para, e o servidor recebe o
+`notifications/cancelled`.
+
+**O que o modelo ouve.** O prompt de sistema diz para usar ferramentas só quando o pedido é sobre os arquivos da
+pasta ou precisa de um comando, e isso afastaria o modelo de um RAG. Com servidores conectados (e fora do plan),
+entra uma linha depois dele: `Tools whose names start with mcp__ come from MCP servers the person connected (rag,
+web): use one when the request needs what it does, even if the request is not about the files here.`, e depois as
+`instructions` de cada servidor em `<mcp-server name="…">`, até 4 mil caracteres cada, como o Claude Code faz.
+**Medida** (10/12/2026; quatro modelos locais no Ollama, com dois servidores de verdade conectados, 15 pedidos, duas
+repetições, só a primeira resposta): com a nota, 109 acertos de 120; sem ela, 109. O lfm3 (1,7B) foi de 26 para 28,
+porque passou a usar o RAG onde antes procurava na pasta; o qwen2.5:7b ficou em 28; o qwen3:14b foi de 30 para 29; e o
+gpt-oss:20b, de 25 para 24. Nas duas variantes, nenhum modelo chamou uma ferramenta MCP num pedido que não precisava de
+ferramenta nem num pedido sobre a pasta. O gpt-oss perdeu porque as instruções dos servidores citam as ferramentas pelo
+nome curto (`list_spaces`), e ele chamou três vezes um nome que não existe; o Kli responde com a lista dos nomes, e o
+modelo pode corrigir no passo seguinte. A nota fica: ela leva as instruções de cada servidor (o do Google Chat pede
+para confirmar o texto e o destino antes de mandar), e custa ~300 tokens com os dois servidores.
+
+**Os comandos.** `kli mcp` (ou `kli mcp list`) conecta a cada servidor e diz como ele está; `kli mcp get <nome>`
+mostra as instruções e as ferramentas; `kli mcp add <nome> -- <comando…>` ou `kli mcp add --transport http <nome>
+<url>` grava na configuração (com as opções do `claude mcp add`: `--env`, `--header`, e as do Kli: `--allow`,
+`--client-id`, `--client-secret-env`, `--scope`, `--callback-port`), e `kli mcp remove` tira; `kli mcp login` e
+`logout` entram e saem de um servidor com OAuth; `kli mcp approve` aprova um do `.mcp.json`. Na tela cheia, o
+**`/mcp`** lista os servidores, e o Enter faz o que cada um precisa: entrar (o que pede login), aprovar (o do
+`.mcp.json`) ou conectar de novo; as letras fazem o resto (`r` conecta de novo, `l` entra, `o` sai, `y` aprova, `n`
+recusa). O `/status` ganhou a linha `mcp`.
+
+**Muitas ferramentas pesam.** Os três servidores de uma máquina de teste somaram 72 ferramentas e ~15 mil tokens de
+esquema por pedido (uma planilha sozinha, 62 ferramentas e ~13 mil): mais que a janela de 4 mil de um modelo do
+Ollama, que corta o começo da conversa sem dizer (10/12/2026: o qwen2.5:7b perdeu o pedido e gravou o resultado da
+busca num arquivo). Ligue só os servidores que a sessão usa, ou um modelo com janela maior. Uma lista de ferramentas
+por servidor, e a busca de ferramentas do Claude Code, ficam como proposta.
+
 ### Model stacks
 
 Uma **stack** é um grafo de modelos que responde como se fosse um só. O prompt vai para os nós que não recebem de
@@ -2290,7 +2392,7 @@ mostra no editor o que quer mudar, recebe o arquivo e as linhas selecionadas e l
   janela espera os problemas assentarem (meio segundo sem mudança, até 3 s) e abre, sem mostrar, um arquivo que
   nenhum editor tem aberto, para os servidores de linguagem o conferirem. O resultado: `src/a.ts`, depois
   `  12:5 error Type 'string' is not assignable to type 'number'. (ts 2322)`. No Claude Code ela é a `getDiagnostics`,
-  uma ferramenta MCP da extensão; o Kli ainda não tem MCP, e ela é uma ferramenta dele.
+  uma ferramenta MCP da extensão; no Kli, ela é uma ferramenta dele, que só existe com o editor ligado.
 - **Conferido no VS Code 1.148** (7/12), com o `.vsix` aberto, um binário da branch e o qwen2.5:7b num Ollama: o
   terminal da janela recebeu o `KLI_IDE` e o `kli` se ligou sozinho; o rodapé disse `⧉ 1 line selected in a.py`; um
   Edit pedido ao modelo abriu a diferença no editor, com ✓ e ✗, e o clique no ✓ gravou o arquivo, fechou a aba e tirou
@@ -2328,8 +2430,8 @@ mostra no editor o que quer mudar, recebe o arquivo e as linhas selecionadas e l
   configurações prontas só com Ollama, só com CLIs e só com APIs. Bedrock fica para depois (exige assinatura SigV4 da AWS).
 - **Laço:** planejar, chamar ferramenta, observar e responder, sem teto de passos nem de tempo: só a pessoa para.
 - **Ferramentas:** as do Claude Code (Read, Glob, Grep, Write, Edit, Bash, BashOutput e KillBash), que o Kli executa
-  nesta máquina (ver "Ferramentas"), e a Diagnostics, só com o VS Code ligado. O MCP vem depois ("Próximas fatias"), com os servidores declarados numa lista: um
-  servidor fora dela não conecta, e uma ferramenta sem recurso declarado não é oferecida ao modelo.
+  nesta máquina (ver "Ferramentas"), a Diagnostics, só com o VS Code ligado, e as dos servidores MCP (`src/core/mcp/`):
+  só os declarados na configuração e os do `.mcp.json` aprovados conectam (ver "MCP").
 - **Conhecimento:** hoje, o balizamento das stacks (o nó `ground`, com a fonte de arquivos locais). A busca antes da
   inferência, num Qdrant local com `bge-m3`, vem com as outras fontes ("Balizamento (`ground`): desenho").
 - **Runbooks:** `src/core/runbook/` (parser, conferência, pedido de cada marcador, execução) e a tela do `kli run` em
@@ -2425,6 +2527,11 @@ Os solvers dos runbooks ficam em `"solvers"`: um nome e a linha de comando que r
 "command": "python3 ~/solvers/horario.py" }`), para o `solve("horario", problema)`. O runbook só usa o nome; o
 solver roda sem pedir, numa cerca.
 
+Os servidores MCP ficam em `"mcpServers"`, no formato do `.mcp.json` do Claude Code: `command`, `args` e `env` para
+um que o Kli roda; `"type": "http"`, `url` e `headers` para um na rede, com `oauth` (`clientId`, `clientSecretEnv`,
+`scopes`, `callbackPort`) quando ele pede login e não registra clientes; `allow` com as ferramentas que rodam sem
+perguntar; `disabled` para desligar sem apagar. O `kli mcp add` grava sem editar o arquivo (ver "MCP").
+
 As chaves ficam fora, em `~/.kli/.env`. A configuração de antes (perfis e provedores, até 30/10/2026) é recusada com
 uma mensagem.
 
@@ -2436,7 +2543,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 2. **Conhecimento:** RAG primeiro. O caminho desenhado é o balizamento das stacks (seção "Balizamento (`ground`):
    desenho").
 3. **Escada de modelos:** degrau barato primeiro, sobe quando a chamada vem inválida; taxa de subida medida no rastro.
-4. **MCP** nas ferramentas.
+4. **MCP:** as ferramentas estão feitas (Kli 1.0.0). Faltam os recursos, os prompts, o *sampling*, a
+   *elicitation* e uma forma de oferecer só parte das ferramentas de um servidor.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a
@@ -2505,7 +2613,7 @@ segredo (a conexão de um banco, um token) vai para o `~/.kli/.env`, e a configu
 | `files` | pastas e arquivos locais | o Kli recorta e ordena os trechos | `.md`, `.txt`, `.csv`, `.json`; `.xlsx` por um leitor próprio (o zlib vem no Bun); `.pdf` pelo `pdftotext` ou por uma dependência (decidir) |
 | `sql` | PostgreSQL, MySQL, SQLite | consulta fixa com parâmetros, só leitura | `Bun.SQL` vem no Bun (o SQLite foi testado); o SQL Server precisaria de um driver |
 | `qdrant`, `weaviate` | bancos vetoriais | HTTP; o embedding da consulta vem de um modelo dos locais (ex.: `bge-m3` no Ollama) | `top` e filtros |
-| `ragnarock` (ou `http`) | um RAG com API própria | a rota de busca dele | falta conhecer a API; ou MCP, quando o Kli tiver |
+| `ragnarock` (ou `http`) | um RAG com API própria | a rota de busca dele | falta conhecer a API; ou o MCP dele, que o Kli já usa como ferramenta |
 | `gdrive` | uma pasta do Google Drive | a busca do próprio Drive (`fullText contains` na pasta), com o login do usuário | Docs, Sheets, Slides, PDF e xlsx; cache por arquivo e data de alteração |
 
 **Google Drive, como as outras.** O login é o OAuth do próprio usuário, só de leitura: o retorno cai na página do
