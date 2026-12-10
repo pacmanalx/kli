@@ -111,13 +111,14 @@ function solverProblems(solvers: Config["solvers"]): string[] {
   });
 }
 
-/** The sources of entropy: a name each, never "nist" (NIST's beacon, built in), and the address of an rfentropy's API. */
+/** The sources of entropy: a name each, never "nist" nor "system" (built in), and the address of an rfentropy's API. */
 function entropyProblems(entropy: Config["entropy"]): string[] {
   if (entropy === undefined) return [];
   if (typeof entropy !== "object" || entropy === null || Array.isArray(entropy)) return ['"entropy" is an object: name → { "url": "http://…:8787" }'];
   return Object.entries(entropy).flatMap(([name, e]) => {
     if (!NAME.test(name)) return [`entropy "${name}": use letters, digits, dot, dash or underscore`];
     if (name === "nist") return ['entropy "nist" is NIST\'s beacon, built in: give the source another name'];
+    if (name === "system") return ['entropy "system" is this machine\'s generator, built in: give the source another name'];
     if (!e || typeof e !== "object" || typeof e.url !== "string" || !/^https?:\/\/[^\s/]+/.test(e.url)) return [`entropy "${name}": "url" is the address of its rfentropy's API, as "http://gpubox:8787"`];
     return [];
   });

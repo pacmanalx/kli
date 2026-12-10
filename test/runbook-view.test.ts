@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, runbookRows, runbookView, seedLine } from "../src/cli/runbook-view.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
-import type { LineMeasure } from "../src/core/runbook/run.ts";
+import { entropySource, type LineMeasure } from "../src/core/runbook/run.ts";
+import type { Config } from "../src/core/types.ts";
 import { parseRunbook, RunbookError } from "../src/core/runbook/parser.ts";
 
 const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
@@ -41,6 +42,14 @@ test("--dry says a runbook takes a pulse from NIST's beacon: it goes to the netw
   // a physical source of the config's, and one the run names from a value
   const both = checkRunbook(parseRunbook(`text main(text s) {\n    env.seed = pulse("lab");\n    return pulse("nist") + pulse(s);\n}`, "s.runbook"));
   expect(dryRun(both, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main(s) · tools: pulse (NIST's beacon; the physical source lab; a source the run names, on the network)");
+  // with ??, the sources in the order they are tried, and a name the config has not said; the generator alone stays home
+  const config = { entropy: { lab: { url: "http://lab:8787" } } } as unknown as Config;
+  const tried = checkRunbook(parseRunbook(`text main() {\n    env.seed = pulse("rf") ?? pulse("nist") ?? pulse("system");\n    return pulse("lab") ?? "9f2c";\n}`, "s.runbook"), undefined, { entropy: (name) => void entropySource(config, name) });
+  expect(dryRun(tried, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe(
+    "s.runbook · main() · tools: pulse (the physical source rf, which the config does not name, else NIST's beacon, else this machine's generator; the physical source lab, else the value after ??, on the network)",
+  );
+  const home = checkRunbook(parseRunbook(`text main() {\n    env.seed = pulse("system");\n    return "";\n}`, "s.runbook"));
+  expect(dryRun(home, "s.runbook", { model: "a/b/big", decide: "a/b/small" }, false).split("\n")[0]).toBe("s.runbook · main() · tools: pulse (this machine's generator)");
 });
 
 test("--dry shows each world's points and collapse's, and says when the worlds work in copies of the folder", () => {

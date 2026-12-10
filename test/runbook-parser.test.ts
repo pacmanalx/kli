@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { lex, parseRunbook, RunbookError, type Ask, type Program, type Stmt } from "../src/core/runbook/parser.ts";
+import { lex, parseRunbook, RunbookError, type Ask, type Expr, type Program, type Stmt } from "../src/core/runbook/parser.ts";
 
 const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
 
@@ -278,6 +278,19 @@ test("slice 4's problems: words without quotes, a $ outside a text, and what onl
   expect(problem('text main() { "faça" ?? 1; }').message).toBe("a task has no ?? value: when it cannot be done, the runbook stops at its line");
   expect(problem('text main() { if ("  ") print("x"); }').message).toBe("this question is empty");
   expect(problem('text main() { ""; }').message).toBe("this task says nothing to do");
+});
+
+test("?? goes after a question or a pulse(), where it chains (pulse(\"lab\") ?? pulse(\"nist\") ?? pulse(\"system\")); anywhere else it is said where it goes", () => {
+  const p = parseRunbook('text main() {\n    env.seed = pulse("lab") ?? pulse("nist") ?? pulse("system");\n    return "";\n}', "t.runbook");
+  const set = (p.functions[0]!.body as Extract<Stmt, { kind: "block" }>).body[0] as Extract<Stmt, { kind: "assign" }>;
+  const chain: string[] = [];
+  for (let e: Expr | undefined = set.value; e; e = e.kind === "call" ? e.orElse : undefined) if (e.kind === "call") chain.push(`${e.callee}(${(e.args[0] as Extract<Expr, { kind: "text" }>).parts[0]})`);
+  expect(chain).toEqual(["pulse(lab)", "pulse(nist)", "pulse(system)"]);
+  expect(set.value.span).toMatchObject({ line: 2 });
+  for (const wrong of ['text main() {\n    int x = 3 ?? 4;\n    return "";\n}', 'text main() {\n    text x = read("a") ?? "b";\n    return x;\n}'])
+    expect(() => parseRunbook(wrong, "t.runbook")).toThrow('?? goes after a question, ?("…") ?? value, or after a pulse(), pulse("lab") ?? pulse("nist")');
+  // a text alone keeps saying it needs the marker
+  expect(() => parseRunbook('text main() {\n    if ("está pronto?" ?? false) {\n        return "";\n    }\n    return "";\n}', "t.runbook")).toThrow('a text alone is asked as it is: with ??, write the marker, ?("…") ?? …');
 });
 
 test("slice 4: a text alone after a ; on the same line is not a task (an = typed as ;, measured in the lab's experiment 5)", () => {

@@ -34,11 +34,12 @@ test("the fallback: a list (older configs) is read as its models; the object is 
   expect(() => validateConfig({ ...base(), fallback: { models: ["mac/nope/x"] } })).toThrow(/fallback "mac\/nope\/x"/);
 });
 
-test("the sources of entropy: a name each, never \"nist\" (built in), and the address of an rfentropy's API", () => {
+test("the sources of entropy: a name each, never \"nist\" nor \"system\" (built in), and the address of an rfentropy's API", () => {
   const entropy = { lab: { url: "http://lab:8787" }, "here.1": { url: "https://127.0.0.1:8787/" } };
   expect(validateConfig({ ...base(), entropy }).entropy).toEqual(entropy);
   expect(() => validateConfig({ ...base(), entropy: ["http://lab:8787"] })).toThrow(/"entropy" is an object: name → \{ "url": "http:\/\/…:8787" \}/);
   expect(() => validateConfig({ ...base(), entropy: { nist: { url: "http://lab:8787" } } })).toThrow(/entropy "nist" is NIST's beacon, built in: give the source another name/);
+  expect(() => validateConfig({ ...base(), entropy: { system: { url: "http://lab:8787" } } })).toThrow(/entropy "system" is this machine's generator, built in: give the source another name/);
   expect(() => validateConfig({ ...base(), entropy: { "a b": { url: "http://lab:8787" } } })).toThrow(/entropy "a b": use letters, digits, dot, dash or underscore/);
   for (const wrong of [{}, { url: "lab:8787" }, { url: 8787 }, "http://lab:8787"])
     expect(() => validateConfig({ ...base(), entropy: { lab: wrong } })).toThrow(/entropy "lab": "url" is the address of its rfentropy's API, as "http:\/\/gpubox:8787"/);

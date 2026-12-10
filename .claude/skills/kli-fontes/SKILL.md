@@ -117,8 +117,8 @@ Por baixo, há quatro protocolos:
 - **Não são fontes de inferência:** servem ao `pulse("nome")` dos runbooks (skill `kli-runbooks`), uma semente física
   de um rfentropy (`rfent serve`). A configuração guarda o nome e o endereço da API (`{ "lab": { "url":
   "http://gpubox:8787" } }`); o Kli só aponta para ela, nunca a instala nem a mexe (decisão do Alexandre, 05/12/2026).
-- **Validação** (`entropyProblems`, `config.ts`): o nome segue o `NAME` dos locais; `nist` é do farol embutido e é
-  recusado; o `url` começa com `http://` ou `https://`.
+- **Validação** (`entropyProblems`, `config.ts`): o nome segue o `NAME` dos locais; `nist` (o farol) e `system` (o
+  gerador desta máquina) são embutidos e recusados; o `url` começa com `http://` ou `https://`.
 - **Sem túnel nem SSH:** a API é alcançada como está (esta máquina, a rede local, uma VPN). Cada pedido tem 30 s,
   porque não é a resposta de um modelo.
 - **No `kli init`:** `http://127.0.0.1:8787/api/health` por 1,5 s (`ENTROPY_URL`); achando, entra como `local`.

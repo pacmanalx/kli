@@ -10,13 +10,30 @@ import { createHash, verify, X509Certificate } from "node:crypto";
  * - A physical source the person runs, named in the config's "entropy": the API of an rfentropy (rfent serve), on
  *   this machine or one it reaches. Its bytes are private and unpredictable, but no one else can check where they came
  *   from: the trace keeps the source's health and its tests at that moment.
+ *
+ * A source that gives no seed stops the runbook at its line, unless a ?? after the pulse() says what takes its place:
+ * pulse("lab") ?? pulse("nist") ?? pulse("system"), the last one this machine's generator, which never fails.
  */
 
 export const NIST_BEACON = "https://beacon.nist.gov/beacon/2.0";
 
-/** The sources built in: pulse("nist"). The config's "entropy" adds physical ones, by their names. */
+/** The sources a pre-registration takes its pulse from: pulse("nist"). */
 export const SOURCES = ["nist"] as const;
 export type Source = (typeof SOURCES)[number];
+
+/**
+ * pulse("system"): this machine's generator (the system's cryptographic one), the seed a run has when it takes no
+ * pulse. Private like a physical source, and always there: what a runbook writes last after ?? to keep its draw its own.
+ */
+export const SYSTEM = "system";
+
+/** The names built in, which the config's "entropy" cannot take: NIST's beacon and this machine's generator. */
+export const BUILT_IN: readonly string[] = [...SOURCES, SYSTEM];
+
+/** What a pulse() with a time is told when its source has no pulses of other times: the same words in check and run. */
+export function timeless(source: string): string {
+  return `pulse("${source}") takes no time: ${source === SYSTEM ? "this machine's generator" : "a physical source"} gives its bytes now, and only NIST's beacon has pulses of other times`;
+}
 
 /** A pulse, as Kli checked it and the trace keeps it. */
 export interface Pulse {

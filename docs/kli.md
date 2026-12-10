@@ -1546,6 +1546,47 @@ text main() {
   - as cinco verificações de saúde passaram;
   - os testes passaram 8 de 8 numa rodada. Em outra, a correlação entre bytes vizinhos deu `WEAK` (−0,007).
 
+**A reserva do `pulse()` e o gerador desta máquina** (09/12/2026, Kli 0.30.0, pedido do Alexandre: "pode fazer o
+fallback com ?? pulse("nist"), vamos usar um randômico interno quando necessário"). Uma fonte que não dá semente para o
+runbook na linha. Com um `??` depois do `pulse()`, o que vem depois do `??` toma o lugar dela:
+
+```c
+text main() {
+    env.seed = pulse("lab") ?? pulse("nist") ?? pulse("system");
+    return pick(["Ana", "Bia", "Caio"]);
+}
+```
+
+- **A troca está no texto, nunca é automática.** O NIST é público e a física é privada: trocar uma pela outra em
+  silêncio tornaria público um sorteio que era só seu. Quem escreve diz a ordem, e a tela e o rastro dizem quando a
+  troca aconteceu.
+- **O que conta como falha:**
+  - a fonte que a configuração não nomeia. Com o `??`, o `check` não reclama: um runbook passado a outra pessoa, sem
+    a fonte física, segue para a próxima;
+  - a que não está saudável;
+  - a que não responde em 30 s;
+  - a resposta que não é uma semente;
+  - no NIST, também o pulso que não confere.
+
+  Um erro do próprio runbook para com ou sem `??`: uma hora para uma fonte sem pulsos de outras horas, ou uma hora que
+  não é uma. O Esc também para.
+- **`pulse("system")`, o gerador desta máquina:** o gerador criptográfico do sistema, o mesmo da semente de uma rodada
+  sem `pulse()`. É privado como a física e está sempre ali, por isso fecha a cadeia de quem quer o sorteio só seu. O
+  nome `system`, como o `nist`, é do Kli, e a configuração o recusa.
+- **Depois do `??` vai qualquer semente, um texto:** outro `pulse()`, que pode ter o próprio `??`, ou uma semente
+  escrita (`?? "9f2c"`). O `check` recusa outro tipo.
+- **Na tela,** a fonte que falhou aparece em vermelho, com o porquê, e a seguinte logo embaixo:
+  `● Pulse(lab) ⎿ the source lab (http://gpubox:8787) did not answer … · the ?? decides`. O `--dry` diz a ordem e a
+  fonte que a configuração não nomeia: `pulse (the physical source lab, else NIST's beacon, else this machine's
+  generator, on the network)`.
+- **No rastro,** o pulso que falhou leva o `failed`, com o porquê, e o do gerador leva os 32 bytes. O `kli sessions`
+  mostra `pulse  lab · failed: … · the ?? decides`. O replay devolve a falha e a semente da reserva como foram, sem
+  perguntar à fonte de novo, mesmo que ela responda agora.
+- **Sem `??`, nada muda:** a fonte que não dá semente para o runbook na linha.
+- **O pré-registro segue só com o NIST, sem reserva:** uma rodada sem o pulso combinado não é a que se registrou.
+- **O `??` em outro lugar** (`3 ?? 4`, `read("a") ?? "b"`) é recusado: ele vale depois de uma pergunta e de um
+  `pulse()`, e a mensagem diz isso.
+
 **A sexta fatia, parte 1** (06/12/2026, Kli 0.20.0): o motor combinatório, com os fatores e os desenhos de
 experimento. Um runbook passa a dizer quais casos testar, e o Kli os gera, os ordena e os conta antes de rodar.
 
@@ -2377,7 +2418,8 @@ Um CLI que o Kli conhece pode levar `"agentArgs"`, argumentos que só entram qua
 
 As fontes de entropia física dos runbooks ficam em `"entropy"`: um nome e o endereço da API de um rfentropy
 (`"lab": { "url": "http://gpubox:8787" }`), para o `pulse("lab")`; o `/entropy` as aponta sem editar o arquivo. O
-`nist`, o farol público, já vem embutido.
+`nist`, o farol público, e o `system`, o gerador desta máquina, já vêm embutidos, e a configuração recusa os dois
+nomes.
 
 Os solvers dos runbooks ficam em `"solvers"`: um nome e a linha de comando que roda cada um (`"horario": {
 "command": "python3 ~/solvers/horario.py" }`), para o `solve("horario", problema)`. O runbook só usa o nome; o

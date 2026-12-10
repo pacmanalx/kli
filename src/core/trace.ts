@@ -164,6 +164,13 @@ export type TraceEvent =
    * checks just before (`health`) and its tests just after (`quality`).
    */
   | { type: "pulse"; source: string; url: string; time: string; output: string; health: { name: string; ok: boolean; detail: string }[]; quality?: Record<string, { value: number; verdict: string }>; ms?: number; replayed?: boolean }
+  /** pulse("system"): a seed from this machine's generator, private and always there; the trace keeps it for the replay. */
+  | { type: "pulse"; source: "system"; output: string; ms?: number; replayed?: boolean }
+  /**
+   * A pulse whose source gave no seed, where a ?? after it took its place: why (the message names the source and its
+   * address). A replay gives the failure back, and the ?? decides again.
+   */
+  | { type: "pulse"; source: string; failed: string; asked?: string; ms?: number; replayed?: boolean }
   /**
    * A runbook's `?("…")` (with its runbook and line tags): the token's type, who answered, the value (left out of a
    * text, which is in the response event), whether it asked again, whether the `??` value was used, and why;

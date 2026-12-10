@@ -380,16 +380,35 @@ test("slice 5, part 6: pulse() also takes a physical source the config names in 
   const config = { entropy: { lab: { url: "http://lab:8787" } } } as unknown as Config;
   const c = checkRunbook(program(), undefined, { entropy: (name) => void entropySource(config, name) });
   expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
-    '3: pulse() takes a source of entropy: "nist" (NIST\'s beacon) or one of the config\'s "entropy" (lab), not "rf"',
+    '3: pulse() takes a source of entropy: "nist" (NIST\'s beacon), "system" (this machine\'s generator) or one of the config\'s "entropy" (lab), not "rf"',
     '3: pulse("lab") takes no time: a physical source gives its bytes now, and only NIST\'s beacon has pulses of other times',
   ]);
   expect([...c.pulses]).toEqual(["lab", "rf", "", "nist"]);
   // a config with no "entropy" says how to name one
   expect(checkRunbook(program(), undefined, { entropy: (name) => void entropySource({} as Config, name) }).errors[0]?.message).toBe(
-    'pulse() takes a source of entropy: "nist" (NIST\'s beacon), or a physical one the config names in "entropy", as "lab": { "url": "http://…:8787" }',
+    'pulse() takes a source of entropy: "nist" (NIST\'s beacon), "system" (this machine\'s generator), or a physical one the config names in "entropy", as "lab": { "url": "http://…:8787" }',
   );
   // without a config (an editor with none), only the time is checked
   expect(errors(source)).toEqual(['3: pulse("lab") takes no time: a physical source gives its bytes now, and only NIST\'s beacon has pulses of other times']);
+});
+
+test('pulse() ?? : a source the config does not name is no mistake then, the ?? decides; after ?? goes a seed, a text; pulse("system") takes no time; --dry gets the order', () => {
+  const source = `text main(text t) {
+    env.seed = pulse("rf") ?? pulse("nist") ?? pulse("system");
+    text a = pulse("lab") ?? pulse(t) ?? "9f2c";
+    text b = pulse("lab") ?? 3;
+    return a + pulse("system", "2026-12-06 14:00 -03:00") + pulse("gone");
+}`;
+  const config = { entropy: { lab: { url: "http://lab:8787" } } } as unknown as Config;
+  const c = checkRunbook(parseRunbook(source, "t.runbook"), undefined, { entropy: (name) => void entropySource(config, name) });
+  expect(c.errors.map((e) => `${e.at!.line}: ${e.message}`)).toEqual([
+    "4: after pulse() ?? goes a seed, a text (another pulse(), pulse(\"nist\")), and 3 is int",
+    '5: pulse("system") takes no time: this machine\'s generator gives its bytes now, and only NIST\'s beacon has pulses of other times',
+    '5: pulse() takes a source of entropy: "nist" (NIST\'s beacon), "system" (this machine\'s generator) or one of the config\'s "entropy" (lab), not "gone"',
+  ]);
+  expect(c.pulseOrders).toEqual([["rf", "nist", "system"], ["lab", "", "?? value"], ["lab", "?? value"]]);
+  expect([...c.unnamed]).toEqual(["rf"]);
+  expect([...c.pulses]).toEqual(["rf", "nist", "system", "lab", "", "gone"]);
 });
 
 test("slice 5, part 5: orders on a question with options; (a, b) = ?(\"…\") takes its combinations from the types or from a list", () => {

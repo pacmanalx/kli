@@ -69,6 +69,10 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`#include <skill>`, `<skill#seção>` e `<skill#seção> for decisions`** no topo. Um comentário depois da diretiva é
   comentário (o léxico corta a diretiva no `//`). O `for decisions` exige uma seção (seção 3).
 - **`!("…")` e `!nome("…")`** são uma expressão que dá um texto; não têm `ex(…)` nem `??`.
+- **O `??` só vale depois de uma pergunta e de um `pulse()`** (Kli 0.30.0): o da pergunta no `ask` do parser, o do
+  `pulse()` no nó `call` (`orElse`, só com `callee` `pulse`), lido com `unary()`, o que encadeia
+  (`pulse("lab") ?? pulse("nist") ?? pulse("system")`). Um `??` que sobra no `expr()` é recusado com a mensagem que diz
+  onde ele vai; depois de um texto sozinho, o `bare` continua dizendo que é preciso o marcador.
 - **`#include "x.runbook"`** (`Program.uses`): o `main` dele vira a função com o nome do arquivo (`-` e `.` viram
   `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
   conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
@@ -305,6 +309,26 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `--dry` diz as fontes (`Checked.pulses`; `""` é um nome que vem de uma variável). O `kli init` olha
   `http://127.0.0.1:8787/api/health` por 1,5 s e grava `"entropy": { "local": … }` (`ENTROPY_URL`, `Found.entropy`);
   na tela cheia, o `/entropy` aponta, lista com a saúde e tira (skill `kli-fontes`).
+- **A reserva do `pulse()` e o `pulse("system")`** (Kli 0.30.0; decisão do Alexandre, 09/12/2026: "pode fazer o
+  fallback com ?? pulse("nist"), vamos usar um randômico interno quando necessário"). Sem `??`, uma fonte que não dá
+  semente para o runbook na linha, como antes. Com ele (`pulse` no `run.ts`):
+  - **conta como falha** só o que é da fonte, um `EntropyError` (não saudável, sem resposta em 30 s, resposta que não é
+    semente, pulso do NIST que não confere) e a fonte que a configuração não nomeia (com o `??`, o `check` a põe em
+    `Checked.unnamed` em vez de dar erro). Um erro do runbook (uma hora numa fonte sem horas, uma hora que não é uma) e
+    o Esc param com ou sem `??`;
+  - **a falha vai à tela** (`tool` com `ok: false` e `… · the ?? decides`) **e ao rastro** (`pulse` com `failed`), e
+    o valor do `??` é avaliado. Nunca troque de fonte sem o `??` escrito: o NIST é público e a física privada, e a
+    troca silenciosa tornaria público um sorteio que era só da pessoa;
+  - **`pulse("system")`** é o `newSeed()` do `chance.ts` (o gerador criptográfico, o da rodada sem `pulse()`), privado
+    e sempre ali; vai ao rastro com os 32 bytes, para o replay. `SYSTEM` e `BUILT_IN` no `entropy.ts`; o `SOURCES`
+    continua só com o `nist`, porque é a fonte do pré-registro, que não tem reserva. A configuração recusa `system`
+    como recusa `nist`;
+  - **depois do `??` vai um texto** (outro `pulse()` ou uma semente escrita); o `check` recusa outro tipo e grava a
+    ordem em `Checked.pulseOrders` (`["lab", "nist", "system"]`, `"?? value"` para o que não é `pulse()`), uma vez por
+    cadeia (`fallbacks`). O `--dry` a mostra: `pulse (the physical source lab, else NIST's beacon, else this machine's
+    generator, on the network)`; só o gerador fica sem `on the network`;
+  - **o replay** devolve o pulso que falhou (a chave é a mesma, fonte e hora) e o `??` decide de novo pelo rastro, sem
+    perguntar à fonte, mesmo que ela responda agora.
 - **O pré-registro** (`prereg.ts`): `kli prereg x.runbook [a=b…] --pulse <hora>` grava o `x.prereg.json` ao lado:
   os arquivos lidos antes de rodar (`runbookFiles`: o runbook, os incluídos e as skills, cada um pelo SHA-256, com o
   caminho a partir da pasta do registro), os argumentos, os modelos de fora do texto (`env.model`, `env.decide`, como
@@ -478,7 +502,9 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   então traz o `prereg` com o arquivo e o SHA-256): o pulso inteiro como foi conferido (fonte, cadeia, número, hora,
   saída, status, certificado e o `uri` no NIST), para qualquer um conferir de novo. O de uma fonte física tem `url` no
   lugar do `uri` (é assim que os dois se distinguem): o nome, a hora, os 32 bytes (`output`), a `health` (cada
-  verificação, com `ok` e `detail`) e a `quality` (os testes), quando veio.
+  verificação, com `ok` e `detail`) e a `quality` (os testes), quando veio. O que falhou antes de um `??` tem
+  `failed` (o porquê, com a fonte e o endereço) e nenhum `output`; o do `pulse("system")` tem só o `source` e o
+  `output`.
 - **`seed`** quando um `env.seed` troca a semente (com a linha), e `ignored` quando o `--seed` ou o `--prereg` a manteve. Os sorteios
   em si não vão para o rastro: a semente basta para refazê-los. O `response` leva a `seed` com que o pedido foi, e o
   `decide` as `seeds` das respostas dele. O fim do `kli run` e do `/runbook` mostra a semente inteira quando houve

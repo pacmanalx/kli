@@ -494,10 +494,14 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  replay       L${e.line ?? "?"} · ${e.replayed} step${e.replayed === 1 ? "" : "s"} given back from ${e.of}; from here on it ran: ${e.why}`;
     case "seed":
       return `${time}  seed         ${e.seed} · env.seed${e.ignored ? ", left aside: the run's seed was given (kli run --seed or --prereg)" : ""}`;
-    case "pulse":
-      return "uri" in e
-        ? `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}${e.replayed ? " · replayed" : ""}`
-        : `${time}  pulse        ${e.source} · healthy · ${qualityLine(e.quality)} · ${e.output} · ${e.url}${e.replayed ? " · replayed" : ""}`;
+    case "pulse": {
+      const replayed = e.replayed ? " · replayed" : "";
+      if ("uri" in e) return `${time}  pulse        ${e.source} ${e.index} of ${e.time} · checked · ${e.output} · ${e.uri}${replayed}`;
+      if ("url" in e) return `${time}  pulse        ${e.source} · healthy · ${qualityLine(e.quality)} · ${e.output} · ${e.url}${replayed}`;
+      // a source that gave no seed, where the ?? after it took its place
+      if ("failed" in e) return `${time}  pulse        ${e.source} · failed: ${e.failed} · the ?? decides${replayed}`;
+      return `${time}  pulse        ${e.source} · this machine's generator · ${e.output}${replayed}`;
+    }
     case "decide": {
       const value =
         e.value !== undefined ? (typeof e.value === "string" ? e.value : JSON.stringify(e.value))

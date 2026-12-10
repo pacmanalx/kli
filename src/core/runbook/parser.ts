@@ -59,7 +59,8 @@ export type Expr =
   | { kind: "name"; name: string; span: Span }
   | { kind: "member"; object: Expr; field: string; span: Span }
   | { kind: "index"; object: Expr; index: Expr; span: Span }
-  | { kind: "call"; callee: string; args: Expr[]; span: Span }
+  /** `orElse`: only after pulse(), the value when its source gives no seed (pulse("lab") ?? pulse("nist")). */
+  | { kind: "call"; callee: string; args: Expr[]; orElse?: Expr; span: Span }
   | { kind: "unary"; op: "not" | "-"; operand: Expr; span: Span }
   | { kind: "binary"; op: BinaryOp; left: Expr; right: Expr; span: Span }
   | Ask
@@ -902,7 +903,10 @@ class Parser {
   }
 
   expr(): Expr {
-    return this.binary(0);
+    const e = this.binary(0);
+    // a question and a pulse() take their ?? where they are read; a text alone followed by one is said by bare()
+    if (this.at("??") && !this.literals.has(e)) this.fail('?? goes after a question, ?("…") ?? value, or after a pulse(), pulse("lab") ?? pulse("nist")', this.peek());
+    return e;
   }
 
   private static readonly LEVELS: string[][] = [["or"], ["and"], ["==", "!="], ["<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]];
@@ -996,6 +1000,11 @@ class Parser {
             if (!this.eat(",")) break;
           }
           this.expect(")", `to close the call to ${name}()`);
+          // pulse("lab") ?? pulse("nist"): when the source gives no seed, the value after ?? (another pulse, in turn)
+          if (name === "pulse" && this.eat("??")) {
+            const orElse = this.unary();
+            return { kind: "call", callee: name, args, orElse, span: this.lines.span(t.start, orElse.span.end) };
+          }
           return { kind: "call", callee: name, args, span: this.spanFrom(t.start) };
         }
         return { kind: "name", name, span: this.spanFrom(t.start) };
