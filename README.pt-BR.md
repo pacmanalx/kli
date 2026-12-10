@@ -260,7 +260,9 @@ dele: um experimento que qualquer pessoa refaz, com uma semente que ninguém pô
 **Uma fonte física.** Para um sorteio que é só seu, o `env.seed = pulse("lab");` tira 32 bytes de um rfentropy seu
 (nesta máquina ou numa que ela alcança), declarado no `"entropy"` da configuração com o endereço da API: o `/entropy
 http://gpubox:8787` o aponta, e o `kli init` acha um nesta máquina. O Kli pergunta a saúde antes e não tira semente de
-uma fonte que falhou num dos próprios testes; o rastro guarda essas verificações e os testes da fonte.
+uma fonte que falhou num dos próprios testes; o rastro guarda essas verificações e os testes da fonte. Uma fonte que
+não dá semente para o runbook, a não ser que um `??` diga o que toma o lugar dela: `pulse("lab") ?? pulse("nist") ??
+pulse("system")`, o último o gerador desta máquina, que está sempre ali. A tela e o rastro dizem quando isso aconteceu.
 
 **Ordens, medição conjunta e mundos.** O `?("…") from lista orders 4` pergunta em quatro ordens das opções, cada uma
 uma vez em cada lugar, e fica com a resposta que mais ordens deram; o `p()` é essa parcela, e o rastro diz quando o
@@ -372,7 +374,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/stack [nome]` | uma stack responde no lugar do modelo (`/stack off`) |
 | `/triage [nome]` | o modelo pequeno que lê cada mensagem antes de uma stack com finalidade |
 | `/fallback [nome]` | o que responde quando o modelo, uma stack ou um runbook falha (`/fallback effort on` faz o trabalho, `off` explica; `/fallback off`) |
-| `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
+| `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
 | `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |

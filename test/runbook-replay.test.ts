@@ -247,6 +247,32 @@ text main() {
   expect(again.trace.find((e) => e.type === "pulse")).toMatchObject({ replayed: true, output: SEED });
 });
 
+test("a replay gives back a pulse whose source gave no seed, and the ?? decides as it did: the source that answers now is not asked", async () => {
+  const at = place();
+  const source = 'text main() {\n    env.seed = pulse("lab") ?? pulse("system");\n    return "${pick([1, 2, 3, 4, 5, 6])} ${pick([1, 2, 3, 4, 5, 6])}";\n}';
+  const sick = fakeRfentropy({ sick: true });
+  let first;
+  try {
+    first = await run(at, source, () => "", { config: { entropy: { lab: { url: sick.url } } } });
+  } finally {
+    sick.stop();
+  }
+  expect(first.r.ok).toBe(true);
+  const seed = first.r.seed!;
+  expect(first.trace.findLast((e) => e.type === "pulse")).toMatchObject({ source: "system", output: seed });
+  // the source is healthy now: the replay still takes the failure and the generator's seed from the trace
+  const rf = fakeRfentropy();
+  try {
+    const again = await run(at, source, () => "", { replay: tapeOf(at), config: { entropy: { lab: { url: rf.url } } } });
+    expect(again.r).toMatchObject({ ok: true, value: first.r.value, seed, replayed: { steps: 2 } });
+    expect(again.trace.filter((e) => e.type === "pulse").map((e) => ("failed" in e ? "failed" : e.source))).toEqual(["failed", "system"]);
+    expect(again.trace.filter((e) => e.type === "pulse").every((e) => e.replayed)).toBe(true);
+    expect(again.events.flatMap((e) => (e.type === "tool" ? [[e.label, e.ok, e.replayed]] : []))).toEqual([["Pulse(lab)", false, true], ["Pulse(system)", true, true]]);
+  } finally {
+    rf.stop();
+  }
+});
+
 test("a superpose whose worlds change the folder ends the replay: the trace does not keep their copies", async () => {
   const at = place();
   const source = `text main() {

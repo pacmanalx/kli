@@ -3,7 +3,7 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Include, type Program, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 import { HOWS } from "./design.ts";
 import { SEED_FORMAT, seedOf } from "./chance.ts";
-import { SOURCES, ZONED_FORMAT, zonedTime } from "../entropy.ts";
+import { BUILT_IN, timeless, ZONED_FORMAT, zonedTime } from "../entropy.ts";
 import { readJson, shapeLabel, shapeOf, type Shape } from "./shape.ts";
 import type { Value } from "./ask.ts";
 import { skillBody, skillSection, type SkillFile } from "./skills.ts";
@@ -86,8 +86,15 @@ export interface Checked {
   skills: Skill[];
   /** The Kli functions it calls (read, write, bash…). */
   calls: Set<string>;
-  /** The sources of entropy its pulse() calls name ("nist", the config's physical ones); "" for one the run computes. */
+  /** The sources of entropy its pulse() calls name ("nist", "system", the config's physical ones); "" for one the run computes. */
   pulses: Set<string>;
+  /**
+   * Each pulse() with a ?? after it, as the sources in the order they are tried (pulse("lab") ?? pulse("nist") is
+   * ["lab", "nist"]); a value that is not a pulse() is "?? value".
+   */
+  pulseOrders: string[][];
+  /** The sources a pulse() with a ?? names and the config does not: the ?? takes their place as the run starts. */
+  unnamed: Set<string>;
   /** It reads the distribution behind an answer (p(), entropy() or minentropy() of a variable): its questions ask for logprobs. */
   spreads: boolean;
   /** The models the text gives at the top of main and in its declarations, as the config names them ("stack:x" for a stack). */
@@ -322,6 +329,10 @@ class Checker {
   private readonly tokens = new Map<Ask, Token>();
   private readonly calls = new Set<string>();
   private readonly pulses = new Set<string>();
+  private readonly pulseOrders: string[][] = [];
+  private readonly unnamed = new Set<string>();
+  /** The pulse() calls after a ??, whose order is the one of the pulse() before them. */
+  private readonly fallbacks = new WeakSet<Expr>();
   private spreads = false;
   private readonly models: Checked["models"] = { vars: {} };
   /** main's first statements that give env.model or env.decide a model by name: what --dry shows. */
@@ -414,6 +425,8 @@ class Checker {
       skills: this.skills,
       calls: this.calls,
       pulses: this.pulses,
+      pulseOrders: this.pulseOrders,
+      unnamed: this.unnamed,
       spreads: this.spreads,
       models: this.models,
       uses: this.uses,
@@ -872,7 +885,7 @@ class Checker {
         if (l.type !== "list" && l.type !== "any") this.err(`${e.callee}() takes a list, and ${this.shown(e.args[0]!)} is ${l.type}`, e.args[0]!.span);
         else if (l.type === "list") return e.callee === "shuffle" ? { ...l, design: undefined } : { type: l.of ?? "any", ...(l.ref?.of && { ref: l.ref.of }), ...(l.fields && { fields: l.fields }) };
       }
-      if (e.callee === "pulse") this.pulse(e);
+      if (e.callee === "pulse") this.pulse(e, scope);
       if (e.callee === "stack" && e.args[0] && this.options.stack) {
         const name = this.literal(e.args[0]);
         if (name !== undefined)
@@ -927,23 +940,42 @@ class Checker {
   }
 
   /**
-   * pulse("nist"), pulse("nist", "2026-12-06 14:00 -03:00"), pulse("lab"): a source Kli knows (NIST's beacon, or a
-   * physical one of the config's "entropy"), and for NIST a time with its zone, so that a runbook run anywhere takes
-   * the same pulse. A physical source gives its bytes now: it has no pulses of other times.
+   * pulse("nist"), pulse("nist", "2026-12-06 14:00 -03:00"), pulse("lab"), pulse("system"): a source Kli knows (NIST's
+   * beacon, a physical one of the config's "entropy", or this machine's generator), and for NIST a time with its zone,
+   * so that a runbook run anywhere takes the same pulse. A physical source and the generator give their bytes now: they
+   * have no pulses of other times. After ??, what takes the place of a source that gives no seed: a text, as the seed
+   * is (another pulse(), in turn); a source the config does not name is then no mistake, the ?? decides.
    */
-  private pulse(e: Extract<Expr, { kind: "call" }>): void {
+  private pulse(e: Extract<Expr, { kind: "call" }>, scope: Scope): void {
     const [source, time] = e.args;
     const name = source && this.literal(source);
     this.pulses.add(name ?? "");
-    if (name !== undefined && !(SOURCES as readonly string[]).includes(name) && this.options.entropy)
+    if (name !== undefined && !BUILT_IN.includes(name) && this.options.entropy)
       try {
         this.options.entropy(name);
       } catch (err) {
-        this.err((err as Error).message, source!.span);
+        if (e.orElse) this.unnamed.add(name);
+        else this.err((err as Error).message, source!.span);
       }
     const at = time && this.literal(time);
-    if (time && name !== undefined && name !== "nist") this.err(`pulse("${name}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, time.span);
+    if (time && name !== undefined && name !== "nist") this.err(timeless(name), time.span);
     else if (at !== undefined && !zonedTime(at)) this.err(`pulse()'s time is ${ZONED_FORMAT}, not "${at}"`, time!.span);
+    if (!e.orElse) return;
+    // the order the sources are tried in, for --dry: written once, for the first pulse() of the chain
+    if (!this.fallbacks.has(e)) {
+      const order: string[] = [];
+      for (let p: Expr | undefined = e; p; p = p.kind === "call" && p.callee === "pulse" ? p.orElse : undefined) {
+        if (p.kind !== "call" || p.callee !== "pulse") {
+          order.push("?? value");
+          break;
+        }
+        order.push((p.args[0] && this.literal(p.args[0])) ?? "");
+        if (p.orElse) this.fallbacks.add(p.orElse);
+      }
+      this.pulseOrders.push(order);
+    }
+    const v = this.expr(e.orElse, scope, { type: "text" });
+    if (v.type !== "text" && v.type !== "any") this.err(`after pulse() ?? goes a seed, a text (another pulse(), pulse("nist")), and ${this.shown(e.orElse)} is ${v.type}`, e.orElse.span);
   }
 
   /**

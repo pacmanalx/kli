@@ -92,7 +92,7 @@ export function dryRun(
   };
   const tools = ["read", "write", "append", "glob", "grep", "bash", "check", "pulse", "solve"]
     .filter((f) => calls.has(f))
-    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? `pulse (${sources(pulses)}, on the network)` : f === "solve" ? (solve ? solves(solve) : "solve") : BUILTINS[f]!.asks ? `${f} (asks)` : f));
+    .map((f) => (f === "check" ? (check ? checks(check) : "check") : f === "pulse" ? `pulse (${sources(checked)})` : f === "solve" ? (solve ? solves(solve) : "solve") : BUILTINS[f]!.asks ? `${f} (asks)` : f));
   const tasks = points.some((p) => p.marker.kind === "task");
   const head = [
     file,
@@ -427,13 +427,28 @@ export function runbookRows(view: RunbookView, cols: number, now: number, color:
   return [head, ...loops, ...kept].map(fit);
 }
 
-/** Where a runbook's pulse() calls take a seed from, for --dry: "NIST's beacon", "the physical source lab". */
-function sources(pulses: Set<string>): string {
-  const named = [...pulses].filter(Boolean).sort((a, b) => (a === "nist" ? -1 : b === "nist" ? 1 : a.localeCompare(b)));
-  const physical = named.filter((n) => n !== "nist");
-  return [
-    ...(named.includes("nist") ? ["NIST's beacon"] : []),
+/**
+ * Where a runbook's pulse() calls take a seed from, for --dry: "NIST's beacon", "the physical source lab", and for one
+ * with a ?? the sources in the order tried, "the physical source lab, else NIST's beacon".
+ */
+function sources({ pulses, pulseOrders, unnamed }: Pick<Checked, "pulses" | "pulseOrders" | "unnamed">): string {
+  const one = (n: string): string =>
+    n === "nist" ? "NIST's beacon"
+    : n === "system" ? "this machine's generator"
+    : n === "" ? "a source the run names"
+    : n === "?? value" ? "the value after ??"
+    : `the physical source ${n}${unnamed.has(n) ? ", which the config does not name" : ""}`;
+  const ordered = new Set(pulseOrders.flat());
+  const alone = [...pulses].filter((n) => n && !ordered.has(n)).sort((a, b) => (a === "nist" ? -1 : b === "nist" ? 1 : a.localeCompare(b)));
+  const physical = alone.filter((n) => n !== "nist" && n !== "system");
+  const shown = [
+    ...(alone.includes("nist") ? ["NIST's beacon"] : []),
     ...(physical.length ? [`the physical source${physical.length > 1 ? "s" : ""} ${physical.join(", ")}`] : []),
-    ...(pulses.has("") ? ["a source the run names"] : []),
-  ].join("; ");
+    ...(alone.includes("system") ? ["this machine's generator"] : []),
+    ...(pulses.has("") && !ordered.has("") ? ["a source the run names"] : []),
+    ...pulseOrders.map((o) => o.map(one).join(", else ")),
+  ];
+  // only this machine's generator stays off the network
+  const network = [...pulses].some((n) => n !== "system");
+  return shown.join("; ") + (network ? ", on the network" : "");
 }

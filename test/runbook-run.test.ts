@@ -1062,7 +1062,7 @@ test("slice 5, part 6: env.seed = pulse(\"lab\") takes the seed from a physical 
     expect((await run(source, () => "", { config, seed: SEED })).r.value).toBe(r.value);
     // a name the config has not, from a value: stops at its line
     const named = await run('text main() {\n    text s = "rf";\n    return pulse(s);\n}', () => "", { config });
-    expect(named.r.error?.message).toBe('pulse() takes a source of entropy: "nist" (NIST\'s beacon) or one of the config\'s "entropy" (lab), not "rf"');
+    expect(named.r.error?.message).toBe('pulse() takes a source of entropy: "nist" (NIST\'s beacon), "system" (this machine\'s generator) or one of the config\'s "entropy" (lab), not "rf"');
     expect(named.r.error?.at?.line).toBe(3);
     // with a time (the check says it when the name is written; from a value, the run does)
     const timed = await run('text main() {\n    text s = "lab";\n    return pulse(s, "2026-12-06 14:00 -03:00");\n}', () => "", { config });
@@ -1079,6 +1079,57 @@ test("slice 5, part 6: env.seed = pulse(\"lab\") takes the seed from a physical 
   } finally {
     sick.stop();
   }
+});
+
+test('pulse("lab") ?? pulse("nist"): a source that gives no seed leaves its place to the one after ??, said on screen and in the trace; pulse("system") is this machine\'s generator, which is always there', async () => {
+  const sick = fakeRfentropy({ sick: true });
+  const b = fakeBeacon();
+  process.env.KLI_NIST_BEACON = b.url;
+  const config = { entropy: { lab: { url: sick.url } } };
+  const pulses = (trace: Awaited<ReturnType<typeof run>>["trace"]) => trace.flatMap((e) => (e.type !== "pulse" ? [] : "failed" in e ? [`${e.source} failed: ${e.failed}`] : [e.source]));
+  const tools = (events: RunbookEvent[]) => events.flatMap((e) => (e.type === "tool" ? [`${e.ok ? "●" : "✕"} ${e.label} ⎿ ${e.summary}`] : []));
+  const sickWhy = `the source lab (${sick.url}) is not healthy, so it gives no seed: entropy: H=6.120 bias=0.5800`;
+  try {
+    // the physical source is sick: NIST's latest pulse is the seed, and both are said
+    const latest = (PULSES[1]!.pulse.outputValue as string).slice(0, 64).toLowerCase();
+    const source = 'text main() {\n    env.seed = pulse("lab") ?? pulse("nist");\n    return pick(["a", "b", "c", "d", "e", "f"]) + pick(["a", "b", "c", "d", "e", "f"]);\n}';
+    const a = await run(source, () => "", { config });
+    expect(a.r).toMatchObject({ ok: true, seed: latest });
+    expect(pulses(a.trace)).toEqual([`lab failed: ${sickWhy}`, "nist"]);
+    expect(a.trace.find((e) => e.type === "pulse")).toMatchObject({ source: "lab", failed: sickWhy, runbook: "t", line: 2 });
+    expect(tools(a.events)).toEqual([`✕ Pulse(lab) ⎿ ${sickWhy} · the ?? decides`, expect.stringMatching(/^● Pulse\(nist\) ⎿ pulse 2051207 of .* · checked · [0-9a-f]{16}…$/)]);
+    // the seed it took draws the same with --seed
+    expect((await run(source, () => "", { config, seed: latest })).r.value).toBe(a.r.value);
+  } finally {
+    delete process.env.KLI_NIST_BEACON;
+    b.stop();
+    sick.stop();
+  }
+  // a source the config does not name, then NIST not answering, then this machine's generator: a seed all the same
+  process.env.KLI_NIST_BEACON = "http://127.0.0.1:9";
+  try {
+    const c = await run('text main() {\n    env.seed = pulse("rf") ?? pulse("nist") ?? pulse("system");\n    return pick(["a", "b", "c"]);\n}', () => "", { config });
+    expect(c.r.ok).toBe(true);
+    expect(c.r.seed).toMatch(/^[0-9a-f]{64}$/);
+    const [rf, nist, system] = pulses(c.trace);
+    expect(rf).toBe('rf failed: there is no source rf in the config\'s "entropy"');
+    expect(nist).toStartWith("nist failed: NIST's beacon did not answer (http://127.0.0.1:9");
+    expect(system).toBe("system");
+    expect(c.trace.findLast((e) => e.type === "pulse")).toMatchObject({ source: "system", output: c.r.seed, line: 2 });
+    expect(tools(c.events).at(-1)).toBe(`● Pulse(system) ⎿ from this machine's generator · ${c.r.seed!.slice(0, 16)}…`);
+    // NIST not answering, with nothing after it: the runbook stops at its line, as without a ??
+    const d = await run('text main() {\n    env.seed = pulse("rf") ?? pulse("nist");\n    return "";\n}', () => "", { config });
+    expect(d.r.error?.message).toStartWith("pulse(): NIST's beacon did not answer (http://127.0.0.1:9");
+    expect(d.r.error?.at?.line).toBe(2);
+  } finally {
+    delete process.env.KLI_NIST_BEACON;
+  }
+  // after ?? goes any seed: a text written, or one of a variable
+  const e = await run('text main() {\n    env.seed = pulse("rf") ?? "9f2c";\n    return pick(["a", "b", "c"]);\n}', () => "", { config });
+  expect(e.r).toMatchObject({ ok: true, seed: "9f2c".padStart(64, "0") });
+  // a time for this machine's generator is the runbook's mistake, ?? or not
+  const timed = await run('text main() {\n    text s = "system";\n    return pulse(s, "2026-12-06 14:00 -03:00") ?? pulse("nist");\n}', () => "", { config });
+  expect(timed.r.error?.message).toBe('pulse("system") takes no time: this machine\'s generator gives its bytes now, and only NIST\'s beacon has pulses of other times');
 });
 
 test("slice 5, part 4: a run that follows a pre-registration starts with its file and its pulse in the trace, and env.seed is left aside", async () => {

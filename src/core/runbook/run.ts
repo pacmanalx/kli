@@ -7,7 +7,7 @@ import { claimCopies, Copy, removeLeftovers, repoOf, runIn, Snapshots, type Chan
 import { patchDiff } from "../diff.ts";
 import { Fence } from "../fence.ts";
 import { cascade, coverRunbookMessage, explainFailure, fallbackOf, rescueTrace, type Failure } from "../fallback.ts";
-import { nistPulse, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, ZONED_FORMAT, zonedTime, type PhysicalPulse, type Pulse } from "../entropy.ts";
+import { EntropyError, nistPulse, physicalPulse, physicalSeed, pulseSeed, qualityLine, shownTime, SYSTEM, timeless, ZONED_FORMAT, zonedTime, type Pulse } from "../entropy.ts";
 import { cutMiddle } from "../jobs.ts";
 import { projectHere, type ProjectCommands } from "../project.ts";
 import type { Router } from "../router.ts";
@@ -363,15 +363,15 @@ const MAX_DEPTH = 500;
 /** The tools that change files: what a task changed, for the trace. */
 const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
-/** A physical source of entropy the config names in "entropy": pulse("lab"). "nist" is NIST's beacon, built in. */
+/** A physical source of entropy the config names in "entropy": pulse("lab"). "nist" and "system" are built in. */
 export function entropySource(config: Config, name: string): EntropyConfig {
   const source = config.entropy?.[name];
   if (source) return source;
   const names = Object.keys(config.entropy ?? {});
   throw new RunbookError(
     names.length
-      ? `pulse() takes a source of entropy: "nist" (NIST's beacon) or one of the config's "entropy" (${names.join(", ")}), not "${name}"`
-      : `pulse() takes a source of entropy: "nist" (NIST's beacon), or a physical one the config names in "entropy", as "${name}": { "url": "http://…:8787" }`,
+      ? `pulse() takes a source of entropy: "nist" (NIST's beacon), "system" (this machine's generator) or one of the config's "entropy" (${names.join(", ")}), not "${name}"`
+      : `pulse() takes a source of entropy: "nist" (NIST's beacon), "system" (this machine's generator), or a physical one the config names in "entropy", as "${name}": { "url": "http://…:8787" }`,
   );
 }
 
@@ -2217,8 +2217,71 @@ export class RunbookRunner {
     if (step?.event.type !== "pulse") return undefined;
     const { ts: _ts, session: _session, stack: _stack, node: _node, runbook: _runbook, line: _line, rescue: _rescue, ...pulse } = step.event;
     this.sink(at.line).record({ ...(pulse as TraceEvent), ms: 0, replayed: true } as TraceEvent);
-    this.o.onEvent?.({ type: "tool", line: at.line, label: `Pulse(${source})`, ok: true, summary: `${"url" in step.event ? "from the physical source" : `pulse ${step.event.index}`} · ${step.event.output.slice(0, 16)}…`, replayed: true });
-    return step.event;
+    const e = step.event;
+    const summary = "failed" in e ? `${e.failed} · the ?? decides` : `${"url" in e ? "from the physical source" : "uri" in e ? `pulse ${e.index}` : "from this machine's generator"} · ${e.output.slice(0, 16)}…`;
+    this.o.onEvent?.({ type: "tool", line: at.line, label: `Pulse(${source})`, ok: !("failed" in e), summary, replayed: true });
+    return e;
+  }
+
+  /**
+   * pulse("nist") (its latest pulse, or the first from a time on), pulse("lab") (a physical source of the config's),
+   * pulse("system") (this machine's generator): a seed, with the pulse in the trace. A source that gives none (not in
+   * the config, not healthy, not answering, an answer that is not a seed) stops the runbook at its line; with a ??
+   * after the pulse(), the value after it takes its place, said on screen and in the trace. A mistake of the runbook's
+   * own (a time for a source that has none, a time that is not one) stops it either way.
+   */
+  private async pulse(e: Extract<Expr, { kind: "call" }>, frame: Frame, source: string, time: string | undefined): Promise<Value> {
+    const at = e.span;
+    if (time !== undefined && source !== "nist") return this.fail(timeless(source), e.args[1]!.span);
+    const from = time === undefined ? undefined : zonedTime(time);
+    if (time !== undefined && !from) return this.fail(`pulse()'s time is ${ZONED_FORMAT}, not "${time}"`, e.args[1]!.span);
+    const label = `Pulse(${source})`;
+    const back = this.replayedPulse(source, time, at);
+    let failed: string;
+    if (back && !("failed" in back)) return "url" in back ? physicalSeed(back) : "uri" in back ? pulseSeed(back as unknown as Pulse) : back.output;
+    if (back && "failed" in back) failed = back.failed;
+    else {
+      const started = performance.now();
+      const ms = () => Math.round(performance.now() - started);
+      let url: string | undefined;
+      if (source !== "nist" && source !== SYSTEM)
+        try {
+          url = entropySource(this.o.config, source).url;
+        } catch (err) {
+          if (!e.orElse) return this.fail((err as Error).message, e.args[0]!.span);
+        }
+      await this.real(at.line, label);
+      if (source === SYSTEM) {
+        // this machine's generator: private, as a physical source, and always there
+        const output = newSeed();
+        this.sink(at.line).record({ type: "pulse", source: SYSTEM, output, ms: ms() });
+        this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `from this machine's generator · ${output.slice(0, 16)}…` });
+        return output;
+      }
+      try {
+        if (source !== "nist" && url === undefined) throw new EntropyError(`there is no source ${source} in the config's "entropy"`);
+        if (url !== undefined) {
+          // a physical source of the config's: its bytes now, with its health and its tests in the trace
+          const p = await physicalPulse(source, url, { signal: this.signal });
+          this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
+          this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `healthy · ${qualityLine(p.quality)} · ${p.output.slice(0, 16)}…` });
+          return physicalSeed(p);
+        }
+        // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
+        const p = await nistPulse(from, { signal: this.signal, onWait: (f) => this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `waits for the pulse of ${shownTime(f)}: NIST gives it about a minute later` }) });
+        this.sink(at.line).record({ type: "pulse", ...p, ms: ms(), ...(time !== undefined && { asked: time }) });
+        this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `pulse ${p.index} of ${shownTime(new Date(p.time))} · checked · ${p.output.slice(0, 16)}…` });
+        return pulseSeed(p);
+      } catch (err) {
+        if (this.signal?.aborted || !(err instanceof EntropyError)) throw err;
+        if (!e.orElse) return this.fail(`pulse(): ${err.message}`, at);
+        failed = err.message;
+      }
+      this.sink(at.line).record({ type: "pulse", source, failed, ...(time !== undefined && { asked: time }), ms: ms() });
+      this.o.onEvent?.({ type: "tool", line: at.line, label, ok: false, summary: `${failed} · the ?? decides` });
+    }
+    if (!e.orElse) return this.fail(`pulse(): ${failed}`, at);
+    return this.eval(e.orElse, frame);
   }
 
   private async builtin(e: Extract<Expr, { kind: "call" }>, frame: Frame): Promise<Value> {
@@ -2361,54 +2424,8 @@ export class RunbookRunner {
         const k = 10 ** digits;
         return Math.round(x * k) / k;
       }
-      case "pulse": {
-        const source = text(0, "source");
-        if (source !== "nist") {
-          // a physical source of the config's: its bytes now, with its health and its tests in the trace
-          let url: string;
-          try {
-            url = entropySource(this.o.config, source).url;
-          } catch (err) {
-            return this.fail((err as Error).message, e.args[0]!.span);
-          }
-          if (args[1] !== undefined) return this.fail(`pulse("${source}") takes no time: a physical source gives its bytes now, and only NIST's beacon has pulses of other times`, e.args[1]!.span);
-          const back = this.replayedPulse(source, undefined, at);
-          if (back && "url" in back) return physicalSeed(back);
-          await this.real(at.line, `Pulse(${source})`);
-          const label = `Pulse(${source})`;
-          let p: PhysicalPulse;
-          try {
-            p = await physicalPulse(source, url, { signal: this.signal });
-          } catch (err) {
-            if (this.signal?.aborted) throw err;
-            return this.fail(`pulse(): ${(err as Error).message}`, at);
-          }
-          this.sink(at.line).record({ type: "pulse", ...p, ms: ms() });
-          this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `healthy · ${qualityLine(p.quality)} · ${p.output.slice(0, 16)}…` });
-          return physicalSeed(p);
-        }
-        // a seed anyone can check afterwards: NIST's pulse, checked, whole in the trace
-        let from: Date | undefined;
-        if (args[1] !== undefined) {
-          from = zonedTime(text(1, "time"));
-          if (!from) return this.fail(`pulse()'s time is ${ZONED_FORMAT}, not "${args[1]}"`, e.args[1]!.span);
-        }
-        const asked = args[1] === undefined ? undefined : (args[1] as string);
-        const back = this.replayedPulse("nist", asked, at);
-        if (back && "uri" in back) return pulseSeed(back as unknown as Pulse);
-        await this.real(at.line, "Pulse(nist)");
-        const label = "Pulse(nist)";
-        let p: Pulse;
-        try {
-          p = await nistPulse(from, { signal: this.signal, onWait: (f) => this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `waits for the pulse of ${shownTime(f)}: NIST gives it about a minute later` }) });
-        } catch (err) {
-          if (this.signal?.aborted) throw err;
-          return this.fail(`pulse(): ${(err as Error).message}`, at);
-        }
-        this.sink(at.line).record({ type: "pulse", ...p, ms: ms(), ...(asked !== undefined && { asked }) });
-        this.o.onEvent?.({ type: "tool", line: at.line, label, ok: true, summary: `pulse ${p.index} of ${shownTime(new Date(p.time))} · checked · ${p.output.slice(0, 16)}…` });
-        return pulseSeed(p);
-      }
+      case "pulse":
+        return this.pulse(e, frame, text(0, "source"), args[1] === undefined ? undefined : text(1, "time"));
       case "now": {
         const d = new Date();
         const p = (n: number) => String(n).padStart(2, "0");

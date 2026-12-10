@@ -68,7 +68,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/stack again", "the last message the triage gave to the model alone runs on the whole stack"],
       ["/triage [name]", "the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)"],
       ["/fallback [name]", "what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)"],
-      ["/entropy [url]", "where a runbook's pulse() takes a seed: NIST's beacon, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)"],
+      ["/entropy [url]", "where a runbook's pulse() takes a seed: NIST's beacon, this machine's generator, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)"],
       ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
       ["/stackbuilder", "a page in the browser to draw the stacks as graphs, test them with a prompt and save them"],
       ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
@@ -1631,7 +1631,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** The sources of entropy, for /status: NIST's beacon, built in, and the config's physical ones. */
   function entropyLine(): string {
     const sources = Object.entries(core.config.entropy ?? {});
-    return ["nist (NIST's beacon, built in)", ...sources.map(([name, e]) => `${name} ${e.url}`)].join(" · ") + (sources.length ? "" : " · /entropy points at an rfentropy's API");
+    return ["nist (NIST's beacon, built in)", "system (this machine's generator, built in)", ...sources.map(([name, e]) => `${name} ${e.url}`)].join(" · ") + (sources.length ? "" : " · /entropy points at an rfentropy's API");
   }
 
   /** A physical source now, in a few words: healthy, not healthy and why, or not answering. */
@@ -1650,7 +1650,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** /entropy and /entropy <name>: the sources and how the physical ones are now. */
   function showEntropy(only?: string): void {
     const sources = Object.entries(core.config.entropy ?? {}).filter(([name]) => !only || name === only);
-    const nist: Pair[] = !only || only === "nist" ? [["nist", "NIST's beacon, built in: public, checked by anyone, the pre-registrations' seed"]] : [];
+    const built: Pair[] = [
+      ["nist", "NIST's beacon, built in: public, checked by anyone, the pre-registrations' seed"],
+      ["system", "this machine's generator, built in: private, always there, a run's seed when it takes no pulse"],
+    ];
+    const nist = built.filter(([name]) => !only || only === name);
     const how: Block[] = only
       ? []
       : [
@@ -1661,7 +1665,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               ["/entropy <name> <url>", "the same with the name you give, or another address for one there is"],
               ["/entropy <name> off", "takes it out"],
             ],
-            lines: ['In a runbook: env.seed = pulse("nist"); or pulse("<name>") for a physical one.'],
+            lines: [
+              'In a runbook: env.seed = pulse("nist"); or pulse("<name>") for a physical one.',
+              'If one fails, ?? takes the next: pulse("<name>") ?? pulse("nist") ?? pulse("system").',
+            ],
           },
         ];
     const show = (pairs: Pair[]) => entries.push({ kind: "info", text: "", blocks: [{ title: only ? undefined : "Sources", pairs }, ...how] });
@@ -1695,7 +1702,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       }
       return;
     }
-    if (!second && (first === "nist" || names.includes(first))) return showEntropy(first);
+    if (!second && (first === "nist" || first === "system" || names.includes(first))) return showEntropy(first);
     let name: string;
     let url: string;
     try {
