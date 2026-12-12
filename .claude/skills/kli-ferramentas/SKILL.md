@@ -88,6 +88,12 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   - `run_in_background` devolve um id (`b1`), e Ctrl+B manda para lá o comando que está rodando; com um CLI como
     modelo, o Ctrl+B manda o CLI inteiro (seção 6); sem nada para mandar, ele diz isso, nunca fica calado;
   - `/jobs` lista e `/jobs stop` para;
+  - **`/jobs b1` acompanha um job ao vivo** (Kli 1.1.0, `src/cli/job-view.ts`): um overlay no lugar do prompt, com a
+    saída inteira, que rola e segue o fim; `k` para, Esc (ou Enter, `q`, Ctrl+B) volta e o job segue. Vale para `b1`,
+    `a1` (o que o CLI disse depois) e `r1` (a árvore; o fim do runbook fecha a vista). Ele não volta ao primeiro plano:
+    a ferramenta já devolveu o id ao modelo. A vista não muda o que o modelo ouve: o fim de um job com ela aberta
+    acorda o modelo quando ela fecha. A saída do `Job` limpa (`output()`) fica guardada até chegar mais: a vista a pede
+    a cada quadro;
   - quando um termina, o modelo fica sabendo por `<note from="kli">`, com o que o comando imprimiu;
   - **na tela cheia, o fim acorda o modelo** (como no Claude Code, 28/11/2026): sem resposta, `!comando` nem seletor
     na tela, o Kli manda uma mensagem só com o aviso (`Session.send("")`) e o modelo diz o que deu; havendo uma
@@ -208,13 +214,16 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   entrada `command`, `› /status`), e o que ele responde vem sob ele com `⎿`, o segundo aviso seguido no mesmo bloco.
 - **O que o Kli diz vem na cor normal do terminal,** não em `dim`: em cinza, um `/status` e um `/help` viravam uma
   massa apagada, difícil de ler (Alexandre, 08/12/2026). O `dim` fica para as marcas (`⎿`, as medidas, as dicas, a
-  saída de um comando sob o `│`). Não volte o texto para `dim`.
+  saída de um comando sob o `│`). Não volte o texto para `dim`. Na vista do `/jobs b1` a saída vem na cor normal (só o
+  `│` em `dim`): ali ela é o que se lê.
 - **Nome e texto vão em duas colunas** (08/12/2026, pedido do Alexandre: o texto do help "corre e mistura com o comando
   debaixo"): uma saída que é uma lista de um nome e o que ele é (o `/help`, o `/status`, o `/entropy`, o `/jobs`, o
   `/runbook`) é um `info` com `blocks` (`Block`, com título, `pairs` e `lines`; `pairRows` e `blockRows` em
   `output.ts`), nunca linhas de texto com o nome preenchido por espaços, que quebram voltando à margem. Os blocos de
   nomes de tamanho parecido (até `ALIGN_SLACK`) começam os textos na mesma coluna. Um texto de várias linhas (o
-  endereço e a saúde, a tarefa e a saída dela) fica todo na coluna do texto. Testes em `test/tui.test.ts`.
+  endereço e a saúde, a tarefa e a saída dela) fica todo na coluna do texto. Uma linha do que um comando imprimiu
+  começa com o `GUTTER` (`│ `) e quebra embaixo dele, com o `│` (em `dim`) em cada linha: sem isso, o resto de uma
+  linha longa da lista do `/jobs` parecia uma linha a mais da saída (12/12/2026). Testes em `test/tui.test.ts`.
 - **Uma tabela de várias colunas quebra embaixo da própria coluna** (`hang` em `output.ts`, que leva as cores pela
   quebra): o `--dry` e as medidas por linha recebem a largura (`width`, infinita num pipe: o `widthOf` do `main.ts`), e
   na tela cheia vão como `info` com `draw`, desenhado na largura da tela (`drawnOnce`). Sem espaço para a tabela, o

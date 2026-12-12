@@ -31,6 +31,8 @@ export class Job {
   private dropped = 0;
   /** Up to where BashOutput has shown the output. */
   private shown = 0;
+  /** output() for the output up to `at` (dropped and kept): it only grows. */
+  private plain?: { at: number; text: string };
   private readonly listeners = new Set<(chunk: string) => void>();
   private readonly proc: Subprocess<"ignore", "pipe", "ignore">;
   private stopped = false;
@@ -88,9 +90,14 @@ export class Job {
     return this.ended === undefined;
   }
 
-  /** Everything it printed (what is still kept), for people and models: no colors, progress bars at their last state. */
+  /**
+   * Everything it printed (what is still kept), for people and models: no colors, progress bars at their last state.
+   * Kept until more comes: /jobs b1 asks for it at each frame.
+   */
   output(): string {
-    return plainText(this.text);
+    const at = this.dropped + this.text.length;
+    if (this.plain?.at !== at) this.plain = { at, text: plainText(this.text) };
+    return this.plain.text;
   }
 
   /** What it printed since the last call: what BashOutput gives. */

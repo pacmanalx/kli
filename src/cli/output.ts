@@ -86,6 +86,21 @@ export interface Block {
 /** The narrowest the text beside the names can be; narrower, each text goes under its name. */
 const PAIR_TEXT_MIN = 24;
 
+/** The mark before a line a command printed, in the text of a pair (the output of a job in /jobs). */
+export const GUTTER = "│ ";
+
+/**
+ * A pair's text wrapped to `max`: a line that starts with the GUTTER wraps under it, each of its rows with the mark
+ * (dim), so the rest of a long line of output never looks like a line of its own.
+ */
+function pairText(text: string, max: number, color: boolean): string[] {
+  return text.split("\n").flatMap((line) =>
+    line.startsWith(GUTTER) && max > GUTTER.length
+      ? wrap(line.slice(GUTTER.length), max - GUTTER.length).map((l) => dim(GUTTER.trimEnd(), color) + " " + l)
+      : wrap(line, max),
+  );
+}
+
 /**
  * Pairs as a table without borders: the names in a column, each text wrapped beside its name, so a long one never runs
  * under the next name. A name wider than its column (a third of the width, at least 12) goes alone on its row.
@@ -97,10 +112,10 @@ export function pairRows(pairs: readonly Pair[], width: number, color: boolean, 
   for (const [name, text] of pairs) {
     const named = Bun.stringWidth(name);
     if (textWidth < PAIR_TEXT_MIN) {
-      rows.push(bold(name, color), ...wrap(text, width - 2).map((l) => "  " + l));
+      rows.push(bold(name, color), ...pairText(text, width - 2, color).map((l) => "  " + l));
       continue;
     }
-    const lines = wrap(text, textWidth);
+    const lines = pairText(text, textWidth, color);
     const pad = " ".repeat(column + 2);
     if (named > column) rows.push(bold(name, color));
     for (const [j, l] of lines.entries())
