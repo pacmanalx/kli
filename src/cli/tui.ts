@@ -18,7 +18,7 @@ import { beside, blockRows, bold, changesSummary, clay, clip, dim, GUTTER, green
 import { markdown, type Rendered } from "./markdown.ts";
 import { editKey, PromptInput, rowText } from "./input.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
-import { jobView, jobViewKey, jobViewRows, type Followed } from "./job-view.ts";
+import { agentListed, jobView, jobViewKey, jobViewRows, LISTED_LINES, type Followed } from "./job-view.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
 import { openBrowser } from "./model-browser.ts";
@@ -48,8 +48,11 @@ function stackAnswer(r: StackResult): string {
   return ok.map((o) => `[${o.node}]\n${o.text}`).join("\n\n") || "(no answer came)";
 }
 
-/** How wide /jobs's list must be to go beside the portrait; narrower, the list goes alone. */
-const JOBS_BESIDE = 40;
+/**
+ * How wide /jobs's list must be to go beside the portrait; narrower, the list goes alone. At 40, what a CLI agent said
+ * came in a column of 36 and its name broke in two (12/12/2026).
+ */
+const JOBS_BESIDE = 60;
 
 /** Rows drawn for a width, kept: the screen draws an entry again each frame until it settles. */
 function drawnOnce(draw: (width: number) => string[]): (width: number) => string[] {
@@ -572,9 +575,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     schedule();
   }
 
-  /** A CLI stayed after its answer (a command it left running, a schedule of its own): it goes on in the background. */
-  function adoptLater(job: CliJobLike, handed: CliJobLike[]): void {
+  /**
+   * A CLI stayed after its answer (a command it left running, a schedule of its own): it goes on in the background,
+   * with what was asked, which tells it apart from the others in /jobs (they all have the CLI's name).
+   */
+  function adoptLater(job: CliJobLike, handed: CliJobLike[], asked: string): void {
     workspace.adoptAgent(job);
+    const line = asked.replace(/\s+/g, " ").trim();
+    if (line) job.asked = line;
     handed.push(job);
     job.onTurn = (t) => {
       laters.push({ job, turn: t });
@@ -633,7 +641,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         signal: controller.signal,
         ...(cover && { fallback: cover.rest, rescue: "cover" as const }),
         onEvent,
-        onLater: (job) => adoptLater(job, handed),
+        onLater: (job) => adoptLater(job, handed, text),
         onForeground: (hand) => {
           cliAtWork = hand;
           schedule();
@@ -1224,12 +1232,15 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       ]);
       return;
     }
-    // each job: what it is, and under it the end of what it printed; a long line is cut at 160 and wraps under its │
+    // each job: what it is, and under it the end of what it printed; a long line is cut at 160 and wraps under its │.
+    // A CLI agent: what was asked, and the end of what it said in markdown, drawn at the width (agentListed).
     const cut = (l: string) => (l.length > 160 ? l.slice(0, 159).trimEnd() + "…" : l);
-    const jobPairs = all.map((j): Pair => [
-      j.id,
-      [`${j.status()} · ${"provider" in j ? `${j.provider} (CLI agent)` : j.command}`, ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-3).map((l) => GUTTER + cut(l))].join("\n"),
-    ]);
+    const jobPairs = all.map(
+      (j): Pair =>
+        j instanceof Job
+          ? [j.id, [`${j.status()} · ${j.command}`, ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-LISTED_LINES).map((l) => GUTTER + cut(l))].join("\n")]
+          : [j.id, `${j.status()} · ${j.provider} (CLI agent)`, (width, color) => agentListed(j, width, color)],
+    );
     const first = all[0]?.id ?? [...runbooks.keys()][0]!;
     withPortrait([
       { title: "In the background", pairs: [...rbs, ...jobPairs] },
@@ -1268,6 +1279,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   const followedJob = (j: Job | CliJobLike): Followed => ({
     id: j.id,
     what: j instanceof Job ? j.command : `${j.provider} (CLI agent)`,
+    ...(!(j instanceof Job) && { markdown: true, ...(j.asked && { asked: j.asked }) }),
     get running() {
       return j.running;
     },

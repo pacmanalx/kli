@@ -60,6 +60,20 @@ test("a long line of output in a pair wraps under its │, each row with the mar
   expect(pairRows([["b1", "a │ b"]], 44, false)).toEqual(["b1  a │ b"]);
 });
 
+test("a pair's rows of its own come under its text, drawn at the text's width, also on a narrow screen", () => {
+  const widths: number[] = [];
+  const more = (width: number) => {
+    widths.push(width);
+    return [`│ ${"x".repeat(width - 2)}`];
+  };
+  expect(pairRows([["a1", "running for 3s · mac/claude (CLI agent)", more]], 60, false)).toEqual([
+    "a1  running for 3s · mac/claude (CLI agent)",
+    `    │ ${"x".repeat(54)}`,
+  ]);
+  expect(pairRows([["a1", "running", more]], 26, false)).toEqual(["a1", "  running", `  │ ${"x".repeat(22)}`]);
+  expect(widths).toEqual([56, 24]);
+});
+
 test("blocks go one under the other, a blank row between them, each with its title in bold", () => {
   const rows = blockRows([{ title: "Keys", pairs: [["Esc", "stops it"]] }, { lines: ["The model works in this folder."] }], 40, true);
   expect(rows).toEqual(["\x1b[1mKeys\x1b[0m", "\x1b[1mEsc\x1b[0m  stops it", "", "The model works in this folder."]);

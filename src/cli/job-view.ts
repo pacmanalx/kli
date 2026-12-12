@@ -1,4 +1,5 @@
-import { bold, clip, dim, green, red, wrap, yellow } from "./output.ts";
+import { markdown, markdownLines } from "./markdown.ts";
+import { bold, clay, clip, dim, GUTTER, green, red, wrap, yellow } from "./output.ts";
 
 /**
  * /jobs b1: a job in the background followed live, in the place of the prompt, as Claude Code's /tasks shows a task.
@@ -12,6 +13,10 @@ export interface Followed {
   readonly id: string;
   /** What it is: the command, "mac/claude (CLI agent)", "runbook docs (topic=x)". */
   readonly what: string;
+  /** What the person asked a CLI agent, in one line: under the title. */
+  readonly asked?: string;
+  /** Its output is markdown (what a CLI agent said): drawn as the conversation draws an answer. */
+  readonly markdown?: boolean;
   readonly running: boolean;
   /** Exit code once it ended (null when stopped by a signal). */
   readonly code?: number | null;
@@ -23,6 +28,34 @@ export interface Followed {
   stop(): void;
 }
 
+/** How many of the last lines of its output /jobs lists under a job. */
+export const LISTED_LINES = 3;
+/** The rows a line of a CLI agent's markdown takes there at most: a paragraph is one line. */
+const LISTED_ROWS = 3;
+/** The longest request /jobs lists before cutting it. */
+const ASKED_MAX = 120;
+
+/**
+ * A CLI agent in /jobs's list, under its status, at the text's width: what was asked, after a › (as the conversation
+ * marks what the person typed), and the end of what it said, its markdown drawn under the │ as an answer is (no `**`).
+ */
+export function agentListed(job: { readonly asked?: string; output(): string }, width: number, color: boolean): string[] {
+  const rows: string[] = [];
+  if (job.asked) {
+    const asked = job.asked.length > ASKED_MAX ? job.asked.slice(0, ASKED_MAX - 1).trimEnd() + "…" : job.asked;
+    rows.push(...wrap(asked, width - 2).map((l, i) => `${i ? " " : clay("›", color)} ${l}`));
+  }
+  const room = Math.max(1, width - GUTTER.length);
+  for (const line of markdownLines(job.output(), room, color).slice(-LISTED_LINES)) {
+    const kept = line.length > LISTED_ROWS ? [...line.slice(0, LISTED_ROWS - 1), cutRow(line[LISTED_ROWS - 1]!, room)] : line;
+    rows.push(...kept.map((r) => `${dim(GUTTER.trimEnd(), color)} ${r}`));
+  }
+  return rows;
+}
+
+/** A row that goes on below: it ends in …, within the width. */
+const cutRow = (row: string, width: number) => (Bun.stringWidth(row) < width ? row + "…" : clip(row + "…", width));
+
 export interface JobView {
   readonly job: Followed;
   /** Lines of output hidden below the view: 0 follows the end. */
@@ -33,25 +66,25 @@ export interface JobView {
   page: number;
   /** k was pressed and it has not ended yet. */
   stopping: boolean;
-  /** The output in lines, kept while it does not change (a dev server can keep 2 MB of it). */
-  split?: { from: string; lines: string[] };
+  /** The output in lines, kept while it and the width do not change (a dev server can keep 2 MB of it). */
+  split?: { from: string; width: number; lines: string[] };
 }
 
 export const jobView = (job: Followed): JobView => ({ job, below: 0, seen: 0, page: 1, stopping: false });
 
-/** The title, the status, the output (or the runbook's tree), the keys: up to `maxRows` rows. */
+/** The title, what was asked (a CLI agent), the status, the output (or the runbook's tree), the keys: up to `maxRows` rows. */
 export function jobViewRows(view: JobView, cols: number, maxRows: number, now: number, color = true): string[] {
   const { job } = view;
-  // the title, the status, a blank before and after the output, the keys
-  const room = Math.max(1, maxRows - 5);
+  // the title, what was asked, the status, a blank before and after the output, the keys
+  const room = Math.max(1, maxRows - 5 - (job.asked ? 1 : 0));
   let body: string[];
   let where = "";
   if (job.rows) body = job.rows(cols - 3, room).map((r) => "   " + r);
   else {
-    const lines = linesOf(view);
+    const width = Math.max(10, cols - 6);
+    const lines = linesOf(view, width, color);
     if (view.below > 0 && lines.length > view.seen) view.below += lines.length - view.seen;
     view.seen = lines.length;
-    const width = Math.max(10, cols - 6);
     // how far up it goes: the first lines fill the view
     let top = 0;
     for (let filled = 0; top < lines.length && filled < room; top++) filled += wrap(lines[top]!, width).length;
@@ -69,6 +102,7 @@ export function jobViewRows(view: JobView, cols: number, maxRows: number, now: n
   const keys = !job.running ? `${scroll}Esc back` : view.stopping ? `stopping… · Esc back` : `${scroll}k stops it · Esc leaves it running`;
   return [
     clip(` ${dot} ${bold(job.id, color)}  ${job.what}`, cols),
+    ...(job.asked ? [clip(`   ${clay("›", color)} ${job.asked}`, cols)] : []),
     clip(`   ${dim([job.status(now), where].filter(Boolean).join(" · "), color)}`, cols),
     "",
     ...body,
@@ -125,11 +159,13 @@ export function jobViewKey(view: JobView, key: string): "close" | undefined {
   }
 }
 
-function linesOf(view: JobView): string[] {
+/** The output in lines; markdown in rows already wrapped to the width, with its marks drawn (bold, lists, tables). */
+function linesOf(view: JobView, width: number, color: boolean): string[] {
   const text = view.job.output?.() ?? "";
-  if (view.split?.from !== text) {
+  const md = !!view.job.markdown;
+  if (view.split?.from !== text || (md && view.split.width !== width)) {
     const kept = text.replace(/\t/g, "    ").trimEnd();
-    view.split = { from: text, lines: kept ? kept.split("\n") : [] };
+    view.split = { from: text, width, lines: !kept ? [] : md ? markdown(kept, width, color).rows : kept.split("\n") };
   }
   return view.split.lines;
 }
