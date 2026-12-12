@@ -386,7 +386,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
-| `/jobs` | os comandos e os runbooks rodando em segundo plano (`/jobs stop b1`, `/jobs stop all`) |
+| `/jobs [id]` | os comandos, os CLIs e os runbooks em segundo plano; `/jobs b1` acompanha um ao vivo, com a saída inteira (`/jobs stop b1`, `/jobs stop all`) |
 | `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
 | `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |

@@ -415,7 +415,7 @@ export function runbookRows(view: RunbookView, cols: number, now: number, color:
   const ms = r ? r.ms : now - view.started;
   const n = r ? r.inferences : view.inferences;
   const mark = !r ? (view.background ? dim("●", color) : yellow("●", color)) : r.ok ? green("●", color) : r.interrupted ? yellow("●", color) : red("●", color);
-  const state = view.background && !r ? ` · in the background as ${view.background} · /jobs` : r?.interrupted ? " · interrupted" : r && !r.ok ? ` · stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""}` : "";
+  const state = view.background && !r ? ` · in the background as ${view.background} · /jobs ${view.background} follows it` : r?.interrupted ? " · interrupted" : r && !r.ok ? ` · stopped${r.error?.at ? ` at line ${r.error.at.line}` : ""}` : "";
   const head = `${mark} runbook ${view.name}${view.args ? ` (${view.args})` : ""}${dim(` · ${(ms / 1000).toFixed(1)}s · ${n} inference${n === 1 ? "" : "s"}${state}`, color)}`;
   const loops = r ? [] : [...view.loops.values()].map((l) =>
     l.type === "parallel"

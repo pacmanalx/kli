@@ -153,3 +153,13 @@ test("what a CLI said after its answer goes to the trace and, with the next prom
   expect(events).toContainEqual(expect.objectContaining({ type: "tool", name: "Bash", detail: "Bash(date)", ok: true, summary: "1 line" }));
   expect(events).toContainEqual(expect.objectContaining({ type: "later", provider: "mac/kimi", content: "São 17:23." }));
 });
+
+test("a job's output, read at each frame by /jobs b1, has what came after the last read", async () => {
+  const job = new Job("echo one; sleep 0.3; printf 'two\\r2\\n'", base);
+  await Bun.sleep(150);
+  const first = job.output();
+  expect(first).toBe("one\n");
+  expect(job.output()).toBe(first); // nothing new: the same text, not cleaned again
+  await job.done;
+  expect(job.output()).toBe("one\n2\n");
+});

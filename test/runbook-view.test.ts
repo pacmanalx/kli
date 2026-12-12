@@ -220,7 +220,7 @@ test("/runbook on the full screen: the head, the loop it is in, what it did, the
   // little room: the head, the loop and the last rows
   expect(runbookRows(view, 80, 1500, false, 3)).toEqual(["● runbook hello (quem=Ana) · 1.5s · 2 inferences", "  ├ foreach idioma 2/4  inglês", '  L15 ?("escreva") → "Olá" · qwen · 0.9s']);
   view.background = "r1";
-  expect(runbookRows(view, 120, 2000, false)[0]).toBe("● runbook hello (quem=Ana) · 2.0s · 2 inferences · in the background as r1 · /jobs");
+  expect(runbookRows(view, 120, 2000, false)[0]).toBe("● runbook hello (quem=Ana) · 2.0s · 2 inferences · in the background as r1 · /jobs r1 follows it");
   view.result = { ok: true, ms: 4100, seed: "", draws: 0, seeded: 0, inferences: 7, inputTokens: 0, outputTokens: 0, costUsd: 0, fallbacks: 0, lines: [] };
   expect(runbookRows(view, 80, 9000, false).slice(0, 2)).toEqual(["● runbook hello (quem=Ana) · 4.1s · 7 inferences", "  L14 ?(\"é língua?\") → yes · qwen · 0.5s"]);
 });

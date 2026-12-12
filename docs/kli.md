@@ -111,7 +111,7 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos e os runbooks em segundo plano, `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 o prompt edita como o do Claude Code (abaixo).
 
@@ -328,9 +328,29 @@ grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli
 
 - **Segundo plano:** para o que não termina (servidor de desenvolvimento, watcher, deploy longo), o modelo usa
   `run_in_background` e recebe um id (`b1`); lê o que é novo com **BashOutput** e para com **KillBash**. **Ctrl+B**
-  manda para lá o comando que está rodando, e o modelo segue. `/jobs` lista o que roda, com as últimas linhas, e
-  `/jobs stop b1` (ou `all`) para. Tudo para quando o Kli sai. Quando não há nada para mandar, o Ctrl+B diz isso
-  (`nothing to send to the background · …`): calado, parecia quebrado (08/12/2026).
+  manda para lá o comando que está rodando, e o modelo segue. `/jobs` lista o que roda, com as últimas linhas (uma
+  linha longa quebra embaixo do `│`, que se repete em cada linha), e `/jobs stop b1` (ou `all`) para. Tudo para
+  quando o Kli sai. Quando não há nada para mandar, o Ctrl+B diz isso (`nothing to send to the background · …`):
+  calado, parecia quebrado (08/12/2026).
+- **Acompanhar um job ao vivo** (Kli 1.1.0, 11/12/2026, pedido do Alexandre: "como faço pra trazer ela pra foreground
+  novamente?"): `/jobs b1` abre o job embaixo, no lugar do prompt, como um seletor, e ele vai mudando enquanto roda: o
+  que é, o estado (`running for 1m 12s · 342 lines`) e a saída inteira, não só as três últimas linhas do `/jobs`.
+  - **A saída rola:** ↑/↓ de uma linha, PgUp/PgDn de uma página, Home vai à primeira linha e End ao fim. No fim, a
+    vista segue o que chega, como um `tail -f`; rolada para cima, ela fica nas mesmas linhas enquanto a saída cresce,
+    e o estado diz quantas ficaram embaixo (`· 25 below`). Uma linha longa quebra embaixo do `│`: nada é cortado.
+  - **`k` para o job,** e a vista fica com o fim (`stopped after 11s`). **Esc** (ou Enter, `q`, Ctrl+B) volta ao
+    prompt, e o job segue em segundo plano (`b1 goes on in the background · /jobs b1 follows it again`).
+  - **Vale para os três:** o comando (`b1`, a saída), o CLI como agente (`a1`, o que ele disse depois da resposta) e o
+    runbook (`r1`, a árvore ao vivo, como na tela). O runbook que acaba com a vista aberta a fecha: a árvore e o
+    `return` entram na conversa, como quando ele roda na tela. Um comando que já acabou também abre, com a saída que o
+    Kli guardou (até 2 MB).
+  - **O modelo não muda nada:** o fim de um job com a vista aberta espera ela fechar para acordar o modelo, como
+    espera um seletor; e o turno que um CLI dá depois entra na conversa também só depois.
+  - **Por que não volta ao primeiro plano, como o `fg` do shell:** quando a pessoa aperta Ctrl+B, a ferramenta
+    devolve ao modelo o id do job, e o turno segue sem ele; trazer o job de volta faria o modelo esperar uma resposta
+    que ele já recebeu. O Claude Code também não volta: o `/tasks` dele lista as tarefas e mostra os detalhes de uma,
+    com a saída, e o `k` para. O `/jobs b1` é esse detalhe, direto pelo id. A saída vem na cor normal, com o `│` em
+    cinza: na vista ela é o que se lê, não um rodapé da ferramenta.
 - **Quando um comando em segundo plano termina, o modelo é acordado**, como no Claude Code: a tela avisa e, se
   ninguém está conversando (nenhuma resposta, nenhum `!comando`, nenhum seletor aberto), o Kli manda ao modelo uma
   mensagem só com o aviso e o que o comando imprimiu, e o modelo diz o que deu. Se havia uma resposta no meio, o
@@ -381,7 +401,7 @@ o Kimi espera o agendamento que criou (`CronCreate`). O Kli esperava o processo 
 esse tempo (23/11/2026: "verifique a cada 30 minutos e me informe aqui", com o Kimi, prendeu o prompt por 41 minutos,
 até o Esc). Agora, na tela cheia, quando o CLI diz que a resposta acabou (o `result` do Claude Code e do Antigravity;
 a mensagem sem ferramentas do Kimi) e não sai em 3 s, a resposta vem e o prompt volta; o processo segue em segundo
-plano como `a1` (`mac/kimi goes on in the background as a1`), aparece no `/jobs` e para com `/jobs stop a1`. Cada
+plano como `a1` (`mac/kimi goes on in the background as a1`), aparece no `/jobs`, o `/jobs a1` o acompanha e o `/jobs stop a1` para. Cada
 resposta que ele der depois aparece na conversa quando a tela está livre (`mac/kimi went on in the background (a1)`,
 os passos e o texto), vai para o rastro (evento `later`) e chega ao modelo com a mensagem seguinte. Os 3 s vêm das
 medidas: o Claude Code sai 0,5 a 0,8 s depois do `result`; o Kimi, 2,1 s depois da última mensagem, mas avisa que
@@ -1241,8 +1261,9 @@ foreach (d in achadas)
   - enquanto roda, aparece o runbook com o tempo e as inferências, os laços em que ele está (`├ foreach idioma 2/4
     inglês`) e o que fez, como no `kli run`;
   - **Esc** para;
-  - **Ctrl+B** manda o runbook para o segundo plano (`r1`), a pessoa fica com o prompt, o `/jobs` o lista e o
-    `/jobs stop r1` para. Quando ele acaba, o Kli avisa e mostra o que ele fez.
+  - **Ctrl+B** manda o runbook para o segundo plano (`r1`), a pessoa fica com o prompt, o `/jobs` o lista, o
+    `/jobs r1` mostra a árvore dele ao vivo (o `k` para) e o `/jobs stop r1` para. Quando ele acaba, o Kli avisa e
+    mostra o que ele fez.
 
   O `return` entra na conversa como a resposta do runbook, e o modelo fica sabendo com a próxima mensagem: dá para
   seguir falando sobre ele. A permissão é a da tela (o `write` pergunta como o Write), e um `env.mode` do runbook vale

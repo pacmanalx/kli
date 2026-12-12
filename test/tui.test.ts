@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { helpText } from "../src/cli/args.ts";
-import { beside, blockRows, hang, pairRows, wrap } from "../src/cli/output.ts";
+import { beside, blockRows, GUTTER, hang, pairRows, wrap } from "../src/cli/output.ts";
 import { PORTRAIT_WIDTH, portraitRows } from "../src/cli/portrait.ts";
 import { keys } from "../src/cli/tui.ts";
 
@@ -34,6 +34,30 @@ test("a name wider than its column goes alone on its row, and a narrow screen pu
     "  choose one, or add, edit and",
     "  delete them",
   ]);
+});
+
+test("a long line of output in a pair wraps under its │, each row with the mark, also on a narrow screen", () => {
+  const text = `running for 3s · npm run dev\n${GUTTER}ready in 120 ms, listening on http://localhost:5173 and watching src\n${GUTTER}ok`;
+  expect(pairRows([["b1", text]], 44, false)).toEqual([
+    "b1  running for 3s · npm run dev",
+    "    │ ready in 120 ms, listening on",
+    "    │ http://localhost:5173 and watching src",
+    "    │ ok",
+  ]);
+  expect(pairRows([["b1", text]], 26, false)).toEqual([
+    "b1",
+    "  running for 3s · npm run",
+    "  dev",
+    "  │ ready in 120 ms,",
+    "  │ listening on",
+    "  │ http://localhost:5173",
+    "  │ and watching src",
+    "  │ ok",
+  ]);
+  // with color the mark is dim and the output keeps the terminal's own color
+  expect(pairRows([["b1", `${GUTTER}ok`]], 44, true)).toEqual(["\x1b[1mb1\x1b[0m  \x1b[2m│\x1b[0m ok"]);
+  // a │ inside the line is the output's own
+  expect(pairRows([["b1", "a │ b"]], 44, false)).toEqual(["b1  a │ b"]);
 });
 
 test("blocks go one under the other, a blank row between them, each with its title in bold", () => {

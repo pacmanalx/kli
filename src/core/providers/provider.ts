@@ -69,6 +69,8 @@ export interface CliJobLike {
   readonly provider: string;
   readonly command: string;
   readonly running: boolean;
+  /** Exit code once it left (null when a signal stopped it). */
+  readonly code?: number | null;
   onTurn?: (turn: LaterTurn) => void;
   onEnd?: (job: CliJobLike) => void;
   output(): string;

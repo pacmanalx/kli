@@ -382,7 +382,7 @@ servers by itself, here or over SSH.
 | `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon, this machine's generator and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
-| `/jobs` | the commands and runbooks running in the background (`/jobs stop b1`, `/jobs stop all`) |
+| `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | as you would expect |
