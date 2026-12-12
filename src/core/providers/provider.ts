@@ -68,6 +68,11 @@ export interface CliJobLike {
   id: string;
   readonly provider: string;
   readonly command: string;
+  /**
+   * What the person asked in the turn it came from, in one line (the screen that keeps it says): the CLI agents in
+   * /jobs all have the same name, and this tells them apart.
+   */
+  asked?: string;
   readonly running: boolean;
   /** Exit code once it left (null when a signal stopped it). */
   readonly code?: number | null;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { markdown } from "../src/cli/markdown.ts";
+import { markdown, markdownLines } from "../src/cli/markdown.ts";
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 const rowsOf = (text: string, w = 80, color = false) => markdown(text, w, color).rows;
@@ -119,4 +119,16 @@ describe("markdown on the terminal", () => {
     expect(markdown("antes\n| a | b |\n", 80, false).settled).toBe(1);
     expect(markdown("antes\n| a | b |\n|---|---|\n| 1 | 2 |\ndepois\n", 80, false).settled).toBe(7);
   });
+});
+
+test("markdownLines keeps each source line's rows apart, a table as one, without blank lines or a fence's marks", () => {
+  expect(markdownLines("# Title\n\ntext\n```\ncode\n\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nend", 40, false)).toEqual([
+    ["Title"],
+    ["text"],
+    ["  code"],
+    ["┌───┬───┐", "│ a │ b │", "├───┼───┤", "│ 1 │ 2 │", "└───┴───┘"],
+    ["end"],
+  ]);
+  // a line keeps all its rows, as markdown() draws them
+  expect(markdownLines("a **long** line that wraps", 12, false)).toEqual([["a long line", "that wraps"]]);
 });

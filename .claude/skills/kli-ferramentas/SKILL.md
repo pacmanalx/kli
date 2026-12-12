@@ -94,6 +94,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
     a ferramenta já devolveu o id ao modelo. A vista não muda o que o modelo ouve: o fim de um job com ela aberta
     acorda o modelo quando ela fecha. A saída do `Job` limpa (`output()`) fica guardada até chegar mais: a vista a pede
     a cada quadro;
+  - **um CLI no `/jobs` (`a1`) diz o que se pediu e mostra o markdown** (Kli 1.2.0, 12/12/2026: três CLIs iguais,
+    `mac/claude (CLI agent)`, numa tarefa de verdade): o pedido do turno (`asked`, que a tela põe no `adoptLater`, numa
+    linha) vem depois de um `›`, e o fim do que ele disse passa pelo `markdown.ts` (`agentListed` em `job-view.ts`, com
+    o `markdownLines`: as três últimas linhas do texto, cada uma com até três linhas na tela). A vista desenha o texto
+    inteiro na largura dela (`Followed.markdown`). A saída de um comando (`b1`) não é markdown: fica como veio;
   - quando um termina, o modelo fica sabendo por `<note from="kli">`, com o que o comando imprimiu;
   - **na tela cheia, o fim acorda o modelo** (como no Claude Code, 28/11/2026): sem resposta, `!comando` nem seletor
     na tela, o Kli manda uma mensagem só com o aviso (`Session.send("")`) e o modelo diz o que deu; havendo uma
@@ -219,7 +224,9 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Nome e texto vão em duas colunas** (08/12/2026, pedido do Alexandre: o texto do help "corre e mistura com o comando
   debaixo"): uma saída que é uma lista de um nome e o que ele é (o `/help`, o `/status`, o `/entropy`, o `/jobs`, o
   `/runbook`) é um `info` com `blocks` (`Block`, com título, `pairs` e `lines`; `pairRows` e `blockRows` em
-  `output.ts`), nunca linhas de texto com o nome preenchido por espaços, que quebram voltando à margem. Os blocos de
+  `output.ts`), nunca linhas de texto com o nome preenchido por espaços, que quebram voltando à margem. O que só sabe
+  as próprias linhas na largura do texto (o markdown de um CLI no `/jobs`) vai no terceiro elemento do `Pair`, uma
+  função da largura, embaixo do texto. O `/jobs` só põe o retrato ao lado com 60 colunas para a lista (`JOBS_BESIDE`). Os blocos de
   nomes de tamanho parecido (até `ALIGN_SLACK`) começam os textos na mesma coluna. Um texto de várias linhas (o
   endereço e a saúde, a tarefa e a saída dela) fica todo na coluna do texto. Uma linha do que um comando imprimiu
   começa com o `GUTTER` (`│ `) e quebra embaixo dele, com o `│` (em `dim`) em cada linha: sem isso, o resto de uma

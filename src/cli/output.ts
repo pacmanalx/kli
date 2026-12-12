@@ -74,8 +74,11 @@ export function wrap(text: string, max: number): string[] {
   return out;
 }
 
-/** A name and what it is: a command and what it does, a field of /status and its value. */
-export type Pair = readonly [name: string, text: string];
+/**
+ * A name and what it is: a command and what it does, a field of /status and its value. `more` draws rows under the
+ * text at the text's width, for what only knows its rows once it knows the width (a CLI agent's markdown in /jobs).
+ */
+export type Pair = readonly [name: string, text: string, more?: (width: number, color: boolean) => string[]];
 /** Something Kli says in parts: a title, pairs in two columns, and lines of text. */
 export interface Block {
   title?: string;
@@ -109,13 +112,13 @@ export function pairRows(pairs: readonly Pair[], width: number, color: boolean, 
   const column = Math.min(widest, Math.max(12, Math.floor(width / 3)));
   const textWidth = width - column - 2;
   const rows: string[] = [];
-  for (const [name, text] of pairs) {
+  for (const [name, text, more] of pairs) {
     const named = Bun.stringWidth(name);
     if (textWidth < PAIR_TEXT_MIN) {
-      rows.push(bold(name, color), ...pairText(text, width - 2, color).map((l) => "  " + l));
+      rows.push(bold(name, color), ...[...pairText(text, width - 2, color), ...(more?.(width - 2, color) ?? [])].map((l) => "  " + l));
       continue;
     }
-    const lines = pairText(text, textWidth, color);
+    const lines = [...pairText(text, textWidth, color), ...(more?.(textWidth, color) ?? [])];
     const pad = " ".repeat(column + 2);
     if (named > column) rows.push(bold(name, color));
     for (const [j, l] of lines.entries())

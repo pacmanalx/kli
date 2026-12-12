@@ -325,6 +325,8 @@ process.on("exit", () => {
 export class CliJob implements CliJobLike {
   /** a1, a2…: given by the workspace that keeps it. */
   id = "";
+  /** What the person asked in the turn it came from (the screen that keeps it says). */
+  asked?: string;
   readonly started = Date.now();
   /** Exit code once it left (null when a signal stopped it). */
   code?: number | null;

@@ -362,6 +362,31 @@ const QUOTE = /^\s{0,3}((?:>\s?)+)(.*)$/;
  * table, whose columns depend on all its rows, can change.
  */
 export function markdown(text: string, w: number, color: boolean): Rendered {
+  const { blocks, partial } = blocksOf(text, w, color);
+  const rows: string[] = [];
+  let settled = 0;
+  let done = true;
+  for (const b of blocks) {
+    // a block is done when its lines are done and nothing after it can still join it
+    if (done && (b.last >= partial || (b.grows && b.last >= partial - 1))) done = false;
+    rows.push(...b.rows);
+    if (done) settled = rows.length;
+  }
+  return { rows, settled };
+}
+
+/**
+ * The rows of each source line that shows something (a table's lines are one; blank lines and a fence's marks are
+ * not there): /jobs lists the end of what a CLI agent said by its last lines, as it lists a command's.
+ */
+export function markdownLines(text: string, w: number, color: boolean): string[][] {
+  return blocksOf(text, w, color)
+    .blocks.map((b) => b.rows)
+    .filter((rows) => rows.some((r) => r.replace(/\x1b\[[0-9;]*m/g, "").trim()));
+}
+
+/** Each source line's block of rows, and where the lines still being written start. */
+function blocksOf(text: string, w: number, color: boolean): { blocks: Block[]; partial: number } {
   const lines = text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
   // the last line is still being written; empty, it shows nothing
   if (lines.at(-1) === "") lines.pop();
@@ -423,16 +448,7 @@ export function markdown(text: string, w: number, color: boolean): Rendered {
     const indent = " ".repeat(Math.min(l.length - l.trimStart().length, Math.floor(w / 2)));
     at(wrapSpans(inline(l.trim()), w, color, indent), i, isRow(l));
   }
-  const rows: string[] = [];
-  let settled = 0;
-  let done = true;
-  for (const b of blocks) {
-    // a block is done when its lines are done and nothing after it can still join it
-    if (done && (b.last >= partial || (b.grows && b.last >= partial - 1))) done = false;
-    rows.push(...b.rows);
-    if (done) settled = rows.length;
-  }
-  return { rows, settled };
+  return { blocks, partial };
 }
 
 /** A code line: indented, in the code color, cut (not word-wrapped) when longer than the row. */

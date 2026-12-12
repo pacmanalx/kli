@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { jobView, jobViewKey, jobViewRows, type Followed } from "../src/cli/job-view.ts";
+import { agentListed, jobView, jobViewKey, jobViewRows, type Followed } from "../src/cli/job-view.ts";
 
 /** A job whose output and state the test changes. */
 function fake(text = "", running = true): Followed & { text: string; ended: boolean; stops: number } {
@@ -125,4 +125,69 @@ test("a job that printed nothing says so; a runbook brings rows of its own, with
   };
   const rows = jobViewRows(jobView(tree), 60, 10, 0, false);
   expect(rows).toEqual([" ● r1  runbook docs (topic=x)", "   running for 3s · 2 inferences", "", "   ✓ read the guide", "   ◐ write the summary", "", " k stops it · Esc leaves it running"]);
+});
+
+/** What a CLI agent said after its answer, in markdown, as a real one ends: the pending things. */
+const SAID = [
+  "Done.",
+  "",
+  "**Pending:**",
+  "- **For the parser rewrite:** decide whether the old syntax still counts as valid. Without it, the test suite drops from 412 cases to about 230.",
+  "- **The note to the team** was not sent yet. It waits for your ok on the text.",
+].join("\n");
+const ASKED = "rewrite the config parser for 2.0 and draft the note to the team";
+
+test("/jobs lists a CLI agent with what was asked and the end of what it said, its markdown drawn, a long line cut", () => {
+  expect(agentListed({ asked: ASKED, output: () => SAID }, 40, false)).toEqual([
+    "› rewrite the config parser for 2.0 and",
+    "  draft the note to the team",
+    "│ Pending:",
+    "│ - For the parser rewrite: decide",
+    "│   whether the old syntax still counts",
+    "│   as valid. Without it, the test suit…\x1b[0m",
+    "│ - The note to the team was not sent",
+    "│   yet. It waits for your ok on the",
+    "│   text.",
+  ]);
+  // with color: the › in its color, the bold drawn, the │ dim
+  const colored = agentListed({ asked: "go", output: () => "**ok**" }, 40, true);
+  expect(colored).toEqual(["\x1b[38;2;196;122;74m›\x1b[0m go", "\x1b[2m│\x1b[0m \x1b[1mok\x1b[0m"]);
+  // nothing asked (a wake-up) and nothing said: no rows; a long request is cut
+  expect(agentListed({ output: () => "" }, 40, false)).toEqual([]);
+  const long = agentListed({ asked: "word ".repeat(40).trim(), output: () => "" }, 200, false);
+  expect(long).toHaveLength(1);
+  expect(long[0]!.endsWith("…")).toBe(true);
+  expect(Bun.stringWidth(long[0]!)).toBe(2 + 120);
+});
+
+test("/jobs a1 shows what was asked under the title, and what the agent said as markdown, wrapped to the view", () => {
+  const agent: Followed = {
+    id: "a2",
+    what: "mac/claude (CLI agent)",
+    asked: ASKED,
+    markdown: true,
+    running: false,
+    code: 0,
+    status: () => "exited with code 0 after 12m 33s",
+    output: () => SAID,
+    stop: () => {},
+  };
+  const rows = jobViewRows(jobView(agent), 60, 14, 0, false);
+  expect(rows.slice(0, 4)).toEqual([" ● a2  mac/claude (CLI agent)", "   › rewrite the config parser for 2.0 and draft the note t…\x1b[0m", "   exited with code 0 after 12m 33s · 8 lines", ""]);
+  expect(shown(rows)).toEqual([
+    "Done.",
+    "",
+    "Pending:",
+    "- For the parser rewrite: decide whether the old",
+    "  syntax still counts as valid. Without it, the test",
+    "  suite drops from 412 cases to about 230.",
+    "- The note to the team was not sent yet. It waits for",
+    "  your ok on the text.",
+  ]);
+  expect(rows.length).toBeLessThanOrEqual(14);
+  for (const r of rows) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(60);
+  // narrower, the markdown is drawn again at the new width
+  const narrow = shown(jobViewRows(jobView(agent), 40, 30, 0, false));
+  expect(narrow).toContain("- For the parser rewrite: decide");
+  for (const r of narrow) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(34);
 });

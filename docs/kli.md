@@ -163,7 +163,8 @@ O `/help`, o `/status`, o `/entropy`, o `/jobs` e o `/runbook` vêm em duas colu
 Commands, Keys e Here; no `/status`, Who answers, Here e Session; nos outros, a lista e os comandos dela): o nome numa
 coluna e o texto quebrando ao lado dele, sem nunca correr para baixo do nome seguinte. Os blocos de nomes de tamanho
 parecido começam os textos na mesma coluna. No `/entropy`, cada fonte tem o endereço e, embaixo, o que a saúde dela
-disse; no `/jobs`, cada tarefa tem o que é e, embaixo, o fim do que imprimiu. Um caminho longo demais para a linha
+disse; no `/jobs`, cada tarefa tem o que é e, embaixo, o fim do que imprimiu (de um CLI, o pedido e o markdown
+desenhado; ver "Um CLI que fica depois da resposta"). Um caminho longo demais para a linha
 quebra depois de uma `/`. Numa tela estreita, cada texto vai embaixo do seu nome.
 O `kli --help` usa as mesmas duas colunas, na largura do terminal. O `--dry` e as medidas por linha de um runbook (no
 `kli run`, no `/runbook` e no `kli sessions`) quebram uma linha longa demais embaixo da própria coluna, nunca na
@@ -171,7 +172,9 @@ margem; o `--dry`, sem espaço para a tabela, põe cada ponto em duas linhas: a 
 modelo e onde ela é feita. Num pipe ou num arquivo, as linhas saem inteiras.
 
 **Uma graça no `/jobs`** (08/12, pedido do Alexandre): com a tela larga o bastante, o `/jobs` mostra o retrato do Steve
-Jobs na primeira coluna e o que roda em segundo plano na segunda. O retrato é texto (`src/cli/portrait.ts`), feito da
+Jobs na primeira coluna e o que roda em segundo plano na segunda. A segunda coluna precisa de 60 colunas (o terminal,
+de 97); mais estreita, a lista vem sozinha, na largura toda. Até a 1.1.0 bastavam 40, e o que um CLI disse vinha numa
+coluna de 36, com o nome dele quebrado no meio (12/12/2026). O retrato é texto (`src/cli/portrait.ts`), feito da
 foto "Steve Jobs Headshot 2010", de Matt Yohe, no Wikimedia Commons, com a licença CC BY-SA 3.0. O desenho guarda o
 brilho de cada célula, e a tela escolhe os caracteres pelo fundo do terminal, escuro ou claro. Por ser uma adaptação
 daquela foto, ele vai sob CC BY-SA 3.0, com o crédito no arquivo e nos READMEs, e não sob a MIT do resto do Kli.
@@ -340,8 +343,9 @@ grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli
     e o estado diz quantas ficaram embaixo (`· 25 below`). Uma linha longa quebra embaixo do `│`: nada é cortado.
   - **`k` para o job,** e a vista fica com o fim (`stopped after 11s`). **Esc** (ou Enter, `q`, Ctrl+B) volta ao
     prompt, e o job segue em segundo plano (`b1 goes on in the background · /jobs b1 follows it again`).
-  - **Vale para os três:** o comando (`b1`, a saída), o CLI como agente (`a1`, o que ele disse depois da resposta) e o
-    runbook (`r1`, a árvore ao vivo, como na tela). O runbook que acaba com a vista aberta a fecha: a árvore e o
+  - **Vale para os três:** o comando (`b1`, a saída), o CLI como agente (`a1`, o que ele disse depois da resposta,
+    com o pedido embaixo do título e o markdown desenhado na largura da vista) e o runbook (`r1`, a árvore ao vivo,
+    como na tela). O runbook que acaba com a vista aberta a fecha: a árvore e o
     `return` entram na conversa, como quando ele roda na tela. Um comando que já acabou também abre, com a saída que o
     Kli guardou (até 2 MB).
   - **O modelo não muda nada:** o fim de um job com a vista aberta espera ela fechar para acordar o modelo, como
@@ -407,6 +411,20 @@ os passos e o texto), vai para o rastro (evento `later`) e chega ao modelo com a
 medidas: o Claude Code sai 0,5 a 0,8 s depois do `result`; o Kimi, 2,1 s depois da última mensagem, mas avisa que
 está saindo (`session.resume_hint`), e então o Kli espera. No `kli -p` e num nó de stack, não há prompt a devolver: o
 Kli espera o CLI sair, como antes. O OpenCode não diz quando a resposta acaba: segue esperando o processo.
+
+**No `/jobs`, cada CLI diz o que se pediu a ele, e o que ele disse vem com o markdown desenhado** (Kli 1.2.0,
+12/12/2026, visto numa tarefa grande de verdade, com três CLIs em segundo plano). Os três apareciam iguais
+(`mac/claude (CLI agent)`), e só o id os separava; o fim do que cada um disse vinha cru, com os `**` à vista. Agora:
+
+- **O pedido:** embaixo do estado vem o que a pessoa pediu no turno em que o CLI foi para o segundo plano, numa linha,
+  depois de um `›` (como a conversa marca o que a pessoa digitou), até 120 caracteres. O `/jobs a1` o mostra embaixo
+  do título. Um turno que o Kli abre sozinho (o aviso de um comando que acabou) não tem pedido, e o job fica só com o
+  nome. Quem guarda o pedido é a tela (`asked`, no `adoptLater`): o CLI recebe a mensagem com as notas do Kli, que não
+  dizem nada a quem lê a lista.
+- **O markdown:** o fim do que o CLI disse passa pelo mesmo desenho de uma resposta (`markdown.ts`): sem os `**`, com
+  as listas e as tabelas. Na lista são as três últimas linhas do texto, como num comando; um parágrafo é uma linha só,
+  e por isso cada uma ocupa até três linhas na tela, a última terminando em `…`. Na vista, o texto inteiro, desenhado
+  de novo quando a largura muda. A saída de um comando continua como ele a imprimiu: ela não é markdown.
 
 **Ctrl+B num CLI que está trabalhando (08/12/2026).** Com um CLI como modelo, quem roda os comandos é o CLI, não o
 Kli: não há um comando do Kli para mandar ao segundo plano, e o Ctrl+B não fazia nada ("o ctrl-b não funciona", com
