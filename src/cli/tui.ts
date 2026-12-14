@@ -1,5 +1,5 @@
 import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Answer, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
-import { checkRunbook, listRunbooks, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
+import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
@@ -1325,7 +1325,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               {
                 title: "Commands",
                 pairs: [
-                  ["/runbook <name> [name=value…]", "runs one (a file too: /runbook path/to/x.runbook)"],
+                  ["/runbook <name> [name=value…]", "runs one (a file too: /runbook path/to/x.runbook, or x.rb)"],
                   ["--dry", "lists where it asks a model, asking none"],
                   ["--seed <hex>", "draws as a run did"],
                   ["--replay [session]", "follows its last run (or that session's) up to the first step that differs"],
@@ -1333,8 +1333,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               },
             ]
           : [
-              { title: "No runbooks yet", lines: ["Put .runbook files in runbooks/ here or in ~/.kli/runbooks/."] },
-              { title: "Commands", pairs: [["/runbook path/to/x.runbook", "runs any file"]] },
+              { title: "No runbooks yet", lines: ["Put .runbook or .rb files in runbooks/ here or in ~/.kli/runbooks/."] },
+              { title: "Commands", pairs: [["/runbook path/to/x.runbook", "runs any file (.runbook or .rb)"]] },
             ],
       });
       return schedule();
@@ -1343,7 +1343,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const words = [...rest.matchAll(/[^\s"=]+="[^"]*"|\S+/g)].map((m) => m[0]);
     const target = words[0]!;
     const found = listRunbooks(workspace.root).find((r) => r.name === target);
-    const file = found?.path ?? (target.endsWith(".runbook") ? resolve(workspace.root, target) : undefined);
+    const file = found?.path ?? (isRunbookFile(target) ? resolve(workspace.root, target) : undefined);
     if (!file || !existsSync(file)) {
       entries.push({ kind: "error", text: `no runbook called ${target} · /runbook lists them, or give a file: /runbook path/to/x.runbook` });
       return schedule();
@@ -1389,6 +1389,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     const shown = shownPath(file);
     const source = readFileSync(file, "utf8");
+    // a .rb is Ruby's as often: one with no main() is said as such
+    if (file.endsWith(".rb") && !looksLikeRunbook(source)) {
+      entries.push({ kind: "error", text: `${shown} does not read as a runbook: a runbook has a main() (text main() { … })` });
+      return schedule();
+    }
     const checks = runbookChecks(core.config, core.router, resolve(file, ".."));
     let checked: Checked;
     try {
@@ -1633,7 +1638,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     const url = file ? `${runbookBuilder.url}&f=${encodeURIComponent(file)}` : runbookBuilder.url;
     const opened = openInBrowser(url);
-    entries.push({ kind: "info", text: `runbook builder ${opened ? "opened in your browser" : "is up"}: ${url}\nthe .runbook files of this folder · what you save there, /runbook runs · it stays up while this session is open` });
+    entries.push({ kind: "info", text: `runbook builder ${opened ? "opened in your browser" : "is up"}: ${url}\nthe .runbook and .rb files of this folder · what you save there, /runbook runs · it stays up while this session is open` });
   }
 
   /** The page saved, renamed, deleted or chose a stack: this session follows the config, and its stack starts again. */

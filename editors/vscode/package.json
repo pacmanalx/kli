@@ -1,8 +1,8 @@
 {
   "name": "kli-runbook",
   "displayName": "Kli runbooks",
-  "description": "Kli in VS Code: a kli in the terminal links to the window (its edits open as diffs to accept or reject, the file and the lines selected go with your message, VS Code's problems are a tool), and the .runbook language: colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
-  "version": "1.2.0",
+  "description": "Kli in VS Code: a kli in the terminal links to the window (its edits open as diffs to accept or reject, the file and the lines selected go with your message, VS Code's problems are a tool), and the runbook language (.runbook and .rb): colors, problems as you type, hover, completion, go to definition and the last run's measures (kli lsp), Run, Dry and Replay, the debugger (kli dap: breakpoints, each question's request and answer with its P, an answer forced, a step back in time), and the runbook builder in a panel.",
+  "version": "1.3.0",
   "publisher": "pacmanalx",
   "license": "MIT",
   "private": true,
@@ -24,6 +24,7 @@
         "id": "runbook",
         "aliases": ["Runbook", "runbook"],
         "extensions": [".runbook"],
+        "filenamePatterns": ["**/runbooks/*.rb"],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -70,7 +71,7 @@
         { "command": "kli.runbook.debug", "when": "editorLangId == runbook", "group": "navigation@0" }
       ],
       "explorer/context": [
-        { "command": "kli.runbook.builder", "when": "resourceExtname == .runbook", "group": "navigation@9" }
+        { "command": "kli.runbook.builder", "when": "resourceExtname == .runbook || resourceLangId == runbook", "group": "navigation@9" }
       ],
       "commandPalette": [
         { "command": "kli.runbook.run", "when": "editorLangId == runbook" },

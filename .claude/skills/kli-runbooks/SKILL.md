@@ -46,7 +46,16 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 
 ## 2. A linguagem
 
-- **C:** `;` obrigatório; `int` corta o que vem depois do ponto ao ser guardado; `switch` sem `break` segue para o
+- **O arquivo termina em `.runbook` ou `.rb`** (decisão do Alexandre, 14/12/2026, Kli 1.3.0; o `.c` é do C). Uma
+  regra só, no `parser.ts`: `RUNBOOK_EXTENSIONS`, `isRunbookFile`, `runbookName` (o nome sem a extensão, no rastro, na
+  tela, nos sorteios e no `.prereg.json`) e `looksLikeRunbook`. Não escreva `endsWith(".runbook")` nem
+  `replace(/\.runbook$/…)` de novo: foi assim que o `.rb` ficou pela metade na primeira entrega.
+- **O `.rb` também é do Ruby.** Onde a pessoa nomeia o arquivo (`kli run`, `kli prereg`, `/runbook`, `#include`,
+  `run()`, `runbooks()`), vale a extensão; um `.rb` sem `main()` de runbook para com a dica de pedir entre aspas. Onde
+  o Kli procura numa pasta que não é só dos runbooks (a lista do runbookbuilder, a extensão do VS Code), um `.rb` só
+  conta numa pasta `runbooks/` ou com `looksLikeRunbook` (um `main()` com um tipo da linguagem antes). Nunca ponha o
+  `.rb` no `extensions` do manifesto do VS Code: o Ruby de quem tem a extensão viraria runbook.
+- **C:** `;` obrigatório no fim de cada linha (decidido em 14/12/2026: o fim da linha não vale como `;`); `int` corta o que vem depois do ponto ao ser guardado; `switch` sem `break` segue para o
   próximo `case`; o que é zero, texto vazio ou lista vazia é falso. Escopos de bloco, como no C.
 - **Texto sempre entre aspas** (decisão do Alexandre, 30/11/2026, Kli 0.7.0): o texto de um marcador (`?("…")`,
   `!("…")`), os rótulos do `case` (`case "detalhe":`) e o `env.mode` (`env.mode = "plan";`). Uma palavra sem aspas é
@@ -73,8 +82,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `pulse()` no nó `call` (`orElse`, só com `callee` `pulse`), lido com `unary()`, o que encadeia
   (`pulse("lab") ?? pulse("nist") ?? pulse("system")`). Um `??` que sobra no `expr()` é recusado com a mensagem que diz
   onde ele vai; depois de um texto sozinho, o `bare` continua dizendo que é preciso o marcador.
-- **`#include "x.runbook"`** (`Program.uses`): o `main` dele vira a função com o nome do arquivo (`-` e `.` viram
-  `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
+- **`#include "x.runbook"`** ou **`"x.rb"`** (`Program.uses`): o `main` dele vira a função com o nome do arquivo sem
+  a extensão (`-` e `.` viram `_`, `runbookFunction`); as outras funções e os `struct` dele vêm junto. O parser aceita como tipo um nome que não
   conhece quando vêm **dois nomes seguidos** (`R r = …`, como no C), e o `check` diz se o tipo não existe (`known`).
 - **`?("…") from lista`** depois do marcador (antes do `??`).
 - **`?[a, b, c]("…")`, o voto** (fatia 7, parte 2; Kli 0.24.0): as variáveis `model` entre colchetes no lugar do
@@ -484,7 +493,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   Sobram o `?` e o `!` trocados onde vai um texto, em que os dois valem.
 - **Um nome de runbook com algo colado depois** (`kli run x.runbookcd …`, duas linhas de comando juntas no terminal)
   para no `args.ts` com `runbook not found`, e não vira pedido a um modelo (03/12/2026, Kli 0.11.1). Uma frase sem
-  `.runbook` (`kli run the tests`) segue sendo pedido.
+  `.runbook` (`kli run the tests`) segue sendo pedido. A guarda é só do `.runbook`: com `.rb` no meio, a palavra é do
+  Ruby tantas vezes (`kli run spec/x_spec.rb:12`) que segue sendo pedido.
 
 ## 5. Rastro
 
@@ -625,7 +635,12 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
   [sessão]` com o `--permission-mode` do Run, porque depois do primeiro passo diferente o runbook roda de verdade. Os
   argumentos vêm do rastro: não se perguntam. Mudou o formato do id ou do `--replay`? Mude o `command.ts` junto.
 - **Open runbook builder** (`kli.runbook.builder`, Kli 0.26.0) abre a página do runbookbuilder num painel (seção 8,
-  "No VS Code"): o botão no título de um runbook, o menu do Explorer sobre um `.runbook` e a paleta.
+  "No VS Code"): o botão no título de um runbook, o menu do Explorer sobre um runbook (`resourceExtname == .runbook
+  || resourceLangId == runbook`) e a paleta.
+- **O `.rb` no VS Code** (Kli 1.3.0): o manifesto toma só o `**/runbooks/*.rb` (`filenamePatterns`); o resto dos `.rb`
+  é do Ruby, e a extensão faz runbook, ao abrir, o que tiver `looksLikeRunbook` (importado do `parser.ts`: a regra é do
+  núcleo). A troca de linguagem fecha e abre o documento no mesmo turno: um `.rb` que fecha como runbook e abre como
+  outra coisa foi devolvido pela pessoa, e fica (`givenBack`).
 - **A extensão acorda com o VS Code** (`onStartupFinished`, Kli 0.28.0), porque a ligação com o `kli` do terminal
   precisa da trava antes de um runbook aberto; o `kli lsp` só sobe no primeiro runbook aberto (`startLanguage`), e
   quem não abre runbook não paga um servidor de linguagem. O teste confere o manifesto; o resto, só o VS Code de verdade.
@@ -649,8 +664,9 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
 
 ## 8. O runbookbuilder (Kli 0.10.0, kli#11)
 
-- **O arquivo é a verdade.** A página só lê e grava `.runbook` da pasta do `kli` (fora `node_modules`, `.git`,
-  `dist`), de `~/.kli/runbooks` e o arquivo aberto (`fileOf`, `allowed`); gravar deixa o anterior em `.bak`, cria a
+- **O arquivo é a verdade.** A página só lê e grava `.runbook` e `.rb` da pasta do `kli` (fora `node_modules`, `.git`,
+  `dist`), de `~/.kli/runbooks` e o arquivo aberto (`fileOf`, `allowed`); na lista, um `.rb` fora de `runbooks/` só
+  entra com `looksLikeRunbook` (`runbookHere`), para um projeto Ruby não virar uma lista de runbooks; gravar deixa o anterior em `.bak`, cria a
   pasta que faltar (`runbooks/` de um novo) e recusa com 409 se o arquivo mudou por fora desde que a página o leu
   (o `mtime`). A página nunca grava por cima sem a pessoa escolher.
 - **O motor é o mesmo do `kli lsp`** (`analyze`, `complete`, `hover`, `definition`, `lastRun`, `highlights`), com o

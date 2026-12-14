@@ -690,11 +690,14 @@ function App() {
   };
 
   const create = async () => {
-    const name = creating.trim().replace(/\.runbook$/, "");
-    if (!/^[\p{L}\p{N}_-]+$/u.test(name)) return setNotice({ text: "a runbook's name: letters, digits, - and _" });
-    const p = `runbooks/${name}.runbook`;
+    // a name typed with .rb keeps it; any other gets .runbook
+    const typed = creating.trim();
+    const ext = typed.endsWith(".rb") ? ".rb" : ".runbook";
+    const name = typed.replace(/\.(runbook|rb)$/, "");
+    if (!/^[\p{L}\p{N}_-]+$/u.test(name)) return setNotice({ text: "a runbook's name: letters, digits, - and _ (and .rb or .runbook)" });
+    const p = `runbooks/${name}${ext}`;
     if (state?.files.includes(p)) return open(p);
-    const source = `// ${name}.runbook\ntext main(text quem = "mundo") {\n    if ("$quem é o nome de uma pessoa?")\n        return ?("escreva uma saudação curta para $quem");\n    return "olá, $quem";\n}\n`;
+    const source = `// ${name}${ext}\ntext main(text quem = "mundo") {\n    if ("$quem é o nome de uma pessoa?")\n        return ?("escreva uma saudação curta para $quem");\n    return "olá, $quem";\n}\n`;
     try {
       await api("/api/file", { method: "PUT", body: JSON.stringify({ path: p, source }) });
       const s = await api<State>("/api/state");

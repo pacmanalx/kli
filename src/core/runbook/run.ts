@@ -30,7 +30,7 @@ import { findSkill, skillFolders } from "./skills.ts";
 import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput, type SolverRun } from "./solve.ts";
 import { Replay, TAPE, type Tape } from "./replay.ts";
 import type { DebugAnswer, Debugger, DebugMarker, DebugScope, DebugSlot } from "./debug.ts";
-import { parseRunbook, RunbookError, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
+import { isRunbookFile, parseRunbook, RunbookError, runbookName, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
  * Runs a checked runbook. Kli is the interpreter: it walks the tree, keeps the variables, counts and loops; a model is
@@ -209,7 +209,8 @@ export function listRunbooks(root: string, home = join(KLI_DIR, "runbooks")): { 
   const out = new Map<string, string>();
   for (const dir of [home, join(root, "runbooks")]) {
     if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir).sort()) if (f.endsWith(".runbook")) out.set(f.slice(0, -".runbook".length), join(dir, f));
+    // ola.rb and ola.runbook are both ola: in the same folder, the .runbook (it sorts after)
+    for (const f of readdirSync(dir).sort()) if (isRunbookFile(f)) out.set(runbookName(f), join(dir, f));
   }
   return [...out].map(([name, path]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -546,7 +547,7 @@ export class RunbookRunner {
         shown?.(it);
       },
     };
-    this.name = basename(checked.program.file).replace(/\.runbook$/, "");
+    this.name = runbookName(checked.program.file);
     this.root = { line: 0, env: {}, ws: o.workspace, given: o.workspace.mode, depth: 0 };
     this.home = o.workspace.root;
     for (const f of checked.program.functions) this.functions.set(f.name, f);
@@ -2396,7 +2397,7 @@ export class RunbookRunner {
         const pattern = text(0, "pattern");
         const r = await this.ws.files(pattern);
         this.tool("Glob", `Glob(${pattern})`, r.result, ms(), at);
-        return r.paths!.filter((p) => p.endsWith(".runbook"));
+        return r.paths!.filter(isRunbookFile);
       }
       case "run":
         return this.runFile(text(0, "path"), args.slice(1), at);
@@ -2555,7 +2556,7 @@ export class RunbookRunner {
   private async runFile(path: string, args: Value[], at: Span): Promise<Value> {
     let c = this.children.get(`run:${path}`);
     if (!c) {
-      if (!path.endsWith(".runbook")) return this.fail(`run() takes a runbook, a file that ends in .runbook: ${path}`, at);
+      if (!isRunbookFile(path)) return this.fail(`run() takes a runbook, a file that ends in .runbook or .rb: ${path}`, at);
       const r = await this.ws.readText(path);
       this.tool("Read", `Read(${path})`, r.result, 0, at);
       const file = resolve(this.ws.root, path);

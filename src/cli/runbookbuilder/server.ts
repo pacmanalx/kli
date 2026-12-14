@@ -21,6 +21,9 @@ import {
   RunbookError,
   RunbookRunner,
   runbookChecks,
+  runbookName,
+  isRunbookFile,
+  looksLikeRunbook,
   skillBlock,
   STACK,
   tokenLabel,
@@ -78,24 +81,37 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
 
   // ---------- where the page may read and write: runbooks under the folder, in ~/.kli/runbooks, and the one opened
 
-  const allowed = (abs: string) => abs.endsWith(".runbook") && (abs.startsWith(root + sep) || abs.startsWith(home + sep) || abs === opened);
+  const allowed = (abs: string) => isRunbookFile(abs) && (abs.startsWith(root + sep) || abs.startsWith(home + sep) || abs === opened);
   const fileOf = (given: unknown): string => {
     if (typeof given !== "string" || !given) throw new Error("which runbook? (a path)");
     const abs = given.startsWith("~/") ? join(homedir(), given.slice(2)) : resolve(root, given);
-    if (!allowed(abs)) throw new Error(`${given}: the page opens the .runbook files of ${shown(root)} and of ~/.kli/runbooks`);
+    if (!allowed(abs)) throw new Error(`${given}: the page opens the .runbook and .rb files of ${shown(root)} and of ~/.kli/runbooks`);
     return abs;
   };
   const shown = (abs: string) => (abs.startsWith(root + sep) ? relative(root, abs) : abs.startsWith(homedir()) ? "~" + abs.slice(homedir().length) : abs);
 
+  /**
+   * A .rb in a folder that is not only the runbooks' is Ruby's as often: it is listed when it is in a runbooks/ folder
+   * or reads as one (a main() with a type of the language before it).
+   */
+  const runbookHere = (rel: string, abs: string): boolean => {
+    if (!rel.endsWith(".rb") || /(^|\/)runbooks\//.test(rel)) return true;
+    try {
+      return statSync(abs).size <= 512 * 1024 && looksLikeRunbook(readFileSync(abs, "utf8"));
+    } catch {
+      return false;
+    }
+  };
+
   function files(): string[] {
     const out = new Set<string>();
     if (opened) out.add(opened);
-    for (const f of new Bun.Glob("**/*.runbook").scanSync({ cwd: root, onlyFiles: true, followSymlinks: false })) {
-      if (/(^|\/)(node_modules|\.git|dist)\//.test(f)) continue;
+    for (const f of new Bun.Glob("**/*.{runbook,rb}").scanSync({ cwd: root, onlyFiles: true, followSymlinks: false })) {
+      if (/(^|\/)(node_modules|\.git|dist)\//.test(f) || !runbookHere(f, join(root, f))) continue;
       out.add(join(root, f));
       if (out.size > 300) break;
     }
-    if (existsSync(home)) for (const f of new Bun.Glob("*.runbook").scanSync({ cwd: home })) out.add(join(home, f));
+    if (existsSync(home)) for (const f of new Bun.Glob("*.{runbook,rb}").scanSync({ cwd: home })) out.add(join(home, f));
     return [...out].map(shown);
   }
 
@@ -189,7 +205,7 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
     const request: AskRequest = { question, vars, examples, token: tokenOf, ...(skills && { skills }), ...(e.think && { think: "cot" as const }) };
     const models = (body.models?.length ? body.models : pointModels(a, p)).slice(0, 6);
     if (!models.length) throw new Error("no model to ask: choose one");
-    const sink = builderTrace().tagged({ runbook: a.program!.file.split("/").pop()!.replace(/\.runbook$/, ""), line: e.span.line });
+    const sink = builderTrace().tagged({ runbook: runbookName(a.program!.file), line: e.span.line });
     const results = await Promise.all(
       models.map(async (model) => {
         if (model.startsWith(STACK)) return { model, error: "a stack is tried in the stackbuilder" };
