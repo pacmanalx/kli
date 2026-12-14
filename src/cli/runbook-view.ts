@@ -1,5 +1,5 @@
 import type { Checked, DesignInfo, LineMeasure, Point, RunbookError, RunbookEvent, RunbookResult, Skill, Value } from "../core/index.ts";
-import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, markerSign, shortModel, STACK, tokenLabel } from "../core/index.ts";
+import { approxTokens, askedIn, BUILTINS, designPreview, dryArguments, markerSign, runbookName, shortModel, STACK, tokenLabel } from "../core/index.ts";
 import { clip, dim, green, hang, red, yellow } from "./output.ts";
 
 export { shortModel, tokenLabel };
@@ -124,7 +124,7 @@ export function dryRun(
   // a superpose whose worlds change the folder: each works in a copy, and only the chosen one comes to the folder
   const copies = [...checked.copies].map((s) => dim(`  L${s.span.line} superpose: each world works in a copy of the folder; only the one collapse chooses comes to it, as an edit (it asks; kli run, with --permission-mode acceptEdits)`, color));
   // a design's cases and runs, counted before anything runs, and the points asked in a loop over it
-  const runbook = file.split("/").pop()!.replace(/\.runbook$/, "");
+  const runbook = runbookName(file);
   const known = dryArguments(main, given);
   const counted = new Map(checked.designs.map((d) => [d.stmt, designPreview(d, runbook, seed ?? "0".repeat(64), known)] as const));
   const designs = checked.designs.map((d) => designRow(d, counted.get(d.stmt)!, askedIn(points.filter((p) => p.design === d.stmt)), !!seed, color));

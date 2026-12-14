@@ -10,7 +10,7 @@ import { isMachine } from "../locations.ts";
 import { listSessions } from "../trace.ts";
 import type { Config } from "../types.ts";
 import { BUILTINS, checkRunbook, ENV, STACK, type Checked, type CheckOptions, type Point, type Token } from "./check.ts";
-import { KEYWORDS, lex, Lines, markerSign, parseRunbook, RunbookError, TYPES, type Program, type Span, type Stmt, type Token as Lexeme, type TypeRef } from "./parser.ts";
+import { isRunbookFile, KEYWORDS, lex, Lines, markerSign, parseRunbook, RunbookError, runbookName, TYPES, type Program, type Span, type Stmt, type Token as Lexeme, type TypeRef } from "./parser.ts";
 import type { LineMeasure } from "./run.ts";
 import { shapeLabel } from "./shape.ts";
 import { approxTokens } from "./skills.ts";
@@ -495,7 +495,7 @@ function runbookFiles(file: string): Completion[] {
   const dir = dirname(file);
   try {
     return readdirSync(dir)
-      .filter((f) => f.endsWith(".runbook") && join(dir, f) !== file)
+      .filter((f) => isRunbookFile(f) && join(dir, f) !== file)
       .map((f) => ({ label: f, kind: "file" as const }));
   } catch {
     return [];
@@ -642,7 +642,7 @@ function sessionRuns(dir: string, id: string): RunSummary[] {
  * relative to where it ran: it matches the end of the path.
  */
 export function lastRun(sessionsDir: string, file: string, limit = 60): LastRun | undefined {
-  const name = basename(file).replace(/\.runbook$/, "");
+  const name = runbookName(file);
   const abs = resolvePath(file);
   for (const id of listSessions(sessionsDir, limit)) {
     const runs = sessionRuns(sessionsDir, id).filter((r) => r.name === name && r.file && (abs === resolvePath(r.file) || abs.endsWith(`/${r.file}`)));
@@ -667,7 +667,7 @@ export interface Asked {
 
 /** The last call of a line of a runbook file, among the latest sessions: to try the marker again with real values. */
 export function lastAsked(sessionsDir: string, file: string, line: number, limit = 60): Asked | undefined {
-  const name = basename(file).replace(/\.runbook$/, "");
+  const name = runbookName(file);
   const abs = resolvePath(file);
   for (const id of listSessions(sessionsDir, limit)) {
     let found: Record<string, unknown> | undefined;

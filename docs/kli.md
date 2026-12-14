@@ -1033,10 +1033,22 @@ ou pipe), a escrita é **recusada**, com código de saída próprio, e nunca apr
 
 ### Runbooks: a estrutura de C, um modelo só nos marcadores (`kli run`)
 
-Um **runbook** (`.runbook`) é um programa com a **estrutura de C** e o conteúdo **quase em linguagem natural**. O Kli
-executa a estrutura (variáveis, `if`, laços, `switch`, `return`); o modelo só entra nos **marcadores**, e cada um
-devolve um **token decisório**: sim ou não, uma opção, um número, um texto. Contar, percorrer a lista e decidir a
-ordem é do Kli, que não pula item nem erra conta; o modelo decide onde há julgamento, e cada decisão fica no rastro.
+Um **runbook** (`.runbook` ou `.rb`) é um programa com a **estrutura de C** e o conteúdo **quase em linguagem
+natural**. O Kli executa a estrutura (variáveis, `if`, laços, `switch`, `return`); o modelo só entra nos **marcadores**,
+e cada um devolve um **token decisório**: sim ou não, uma opção, um número, um texto. Contar, percorrer a lista e
+decidir a ordem é do Kli, que não pula item nem erra conta; o modelo decide onde há julgamento, e cada decisão fica no
+rastro.
+
+**O arquivo termina em `.runbook` ou `.rb`** (decisão do Alexandre, 14/12/2026, Kli 1.3.0). O `.c` ficou de fora: é
+do C, e confundiria editores e compiladores. O nome do runbook é o do arquivo sem a extensão (`ola.rb` e `ola.runbook`
+são o `ola`), no rastro, na tela e nos sorteios. O `.rb` também é do Ruby, e por isso:
+- `kli run`, `kli prereg`, `/runbook`, `#include "x.rb"`, `run()` e `runbooks()` aceitam o `.rb` como aceitam o
+  `.runbook`. Um `.rb` sem um `main()` com um tipo da linguagem antes (`text main(…)`, `void main()`) não é lido como
+  runbook: o Kli diz que o arquivo não parece um, e como pedir a um modelo sobre ele (`kli "run x.rb"`);
+- onde o Kli procura runbooks numa pasta que não é só deles (a lista do runbookbuilder, a extensão do VS Code), um
+  `.rb` conta quando está numa pasta `runbooks/` ou quando tem esse `main()`. Um projeto Ruby não vira uma lista de
+  runbooks, e o VS Code continua abrindo o Ruby como Ruby;
+- numa pasta com `ola.rb` e `ola.runbook`, `/runbook ola` roda o `.runbook`.
 
 **Por que o Kli interpreta, e não o modelo** (medido em 03/12/2026, numa triagem de 30 logs de CI com gabarito, três
 execuções de cada): pelo Kli, um modelo barato (o Flash Lite, ou um qwen2.5 de 7B num servidor local) acertou 28 ou 29
@@ -1071,8 +1083,9 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   `factor` e `design` para os desenhos de experimento (a sexta fatia);
   `if`/`else`, `while`, `do`, `for`, `foreach (x in lista)`, `switch` com `case` e `default` (sem `break`, segue para
   o próximo, como no C); `break`, `continue`, `return`; `and`, `or` e `not` (o `!` fica para as tarefas); funções
-  próprias; textos com `$nome`, `$nome.campo` e `${expressão}`; durações (`10s`, `5min`, `2h`). O `;` é obrigatório,
-  como no C. O `int` corta o que vem depois do ponto, como no C.
+  próprias; textos com `$nome`, `$nome.campo` e `${expressão}`; durações (`10s`, `5min`, `2h`). O `;` é obrigatório no
+  fim de cada linha, como no C (decidido em 14/12/2026; a outra saída era o fim da linha valer como `;`, para ler mais
+  como texto). O `int` corta o que vem depois do ponto, como no C.
 - **Texto sempre entre aspas** (desde a 0.7.0, a pedido do Alexandre: um texto sem aspas não parece um texto): o
   texto de um marcador (`?("…")`, `!("…")`), os rótulos do `case` (`case "detalhe":`) e o `env.mode`
   (`env.mode = "plan";`). Uma palavra sem aspas é sempre um nome da linguagem ou uma variável. Dentro do texto, aspas
@@ -1154,10 +1167,11 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
 - **`kli run`** funciona como o `kli -p`: o andamento (cada decisão com o valor, o modelo e o tempo; cada função que
   mexe em arquivo ou roda comando) vai para o stderr, e o `return` para o stdout (texto como está; lista em JSON, para
   `kli run x.runbook | jq`). Código de saída 0, 1 quando o runbook parou num erro, 2 quando ele nem roda (um problema
-  no texto, um argumento errado), 130 no Ctrl+C. O `kli run` só vale com um arquivo `.runbook`: `kli run the tests`
-  continua sendo um pedido ao modelo. Um nome de runbook com algo colado depois (`kli run ola.runbookcd …`, duas linhas
-  de comando que viraram uma no terminal do VS Code) para com `runbook not found` e não vai a um modelo; para pedir a um
-  modelo uma frase assim, ela vai entre aspas (`kli "run …"`).
+  no texto, um argumento errado), 130 no Ctrl+C. O `kli run` só vale com um arquivo `.runbook` ou `.rb`: `kli run the
+  tests` continua sendo um pedido ao modelo. Um nome de runbook com algo colado depois (`kli run ola.runbookcd …`, duas
+  linhas de comando que viraram uma no terminal do VS Code) para com `runbook not found` e não vai a um modelo; para
+  pedir a um modelo uma frase assim, ela vai entre aspas (`kli "run …"`). Essa guarda é só do `.runbook`: uma palavra
+  com `.rb` no meio é do Ruby tantas vezes (`kli run spec/x_spec.rb:12`) que continua sendo um pedido.
 - **Quando o runbook para num erro,** a reserva da configuração entra depois dele (ver Reserva). Com o `effort`
   ligado, ela recebe o runbook numerado, a linha, o erro, os argumentos e o que ele já fez, e termina o trabalho como
   uma tarefa `!("…")`, na mesma pasta e com a mesma permissão; desligado, explica o que falhou e onde. Os dois vão
@@ -1263,7 +1277,8 @@ foreach (d in achadas)
   o `read`), conferido como o `kli run` confere, e o `main` dele recebe os argumentos em ordem. Um problema nele para
   a linha do `run()`, dizendo o arquivo e a linha.
 - **`runbooks()`** lista os runbooks que se rodam pelo nome: os de `runbooks/` na pasta e os de `~/.kli/runbooks/` (o
-  da pasta esconde o de mesmo nome em casa). `runbooks("ops/*.runbook")` lista os que casam com o padrão.
+  da pasta esconde o de mesmo nome em casa). `runbooks("ops/*.runbook")` lista os que casam com o padrão, `.runbook`
+  ou `.rb`.
 - **`?("…") from lista`:** o `env.decide` escolhe um dos itens da lista, que só se sabem na hora (arquivos,
   runbooks), e o valor é o próprio item (um `struct` também). As opções vão uma por linha, como estão escritas, **numa
   ordem tirada da semente mestra da rodada**: numa escolha sem resposta certa, o Haiku escolheu pela posição no lab.
@@ -1275,7 +1290,7 @@ foreach (d in achadas)
   ```
 - **`/runbook` na tela cheia:**
   - `/runbook` lista os runbooks; `/runbook <nome> [nome=valor…]` roda um (ou um arquivo:
-    `/runbook caminho/x.runbook`), e `--dry` mostra onde ele pergunta a um modelo;
+    `/runbook caminho/x.runbook` ou `x.rb`), e `--dry` mostra onde ele pergunta a um modelo;
   - enquanto roda, aparece o runbook com o tempo e as inferências, os laços em que ele está (`├ foreach idioma 2/4
     inglês`) e o que fez, como no `kli run`;
   - **Esc** para;
@@ -1352,7 +1367,7 @@ text main(int n = 3) {
 - **Uma semente mestra por rodada** (32 bytes, 64 dígitos hexadecimais), do gerador do sistema, como desde a primeira
   fatia. Cada sorteio deriva dela por HMAC-SHA-256: o número `i` de um sorteio são os primeiros 53 bits de
   `HMAC-SHA-256(chave = os 32 bytes da semente, mensagem = "draw:<runbook>:<linha>:<coluna>:<k>:<i>")` sobre 2⁵³, em
-  que `<runbook>` é o nome do arquivo sem o `.runbook`, a linha e a coluna são as do sorteio no texto e `k` conta,
+  que `<runbook>` é o nome do arquivo sem o `.runbook` ou o `.rb`, a linha e a coluna são as do sorteio no texto e `k` conta,
   a partir de 1, as vezes que aquele lugar já sorteou na rodada. Um `pick` usa o número 0 (o item `⌊u·n⌋`); um
   `shuffle` e o `from`, um número por item menos o primeiro, de trás para a frente (Fisher–Yates). Por isso **qualquer
   pessoa refaz os sorteios com a semente, dentro ou fora do Kli**, e o teste confere a conta com o Web Crypto. Num
@@ -2212,8 +2227,13 @@ mostra o que o `kli run` veria, enquanto se escreve.
   runbook, e recusa na caixa o que não começa como um id (`20261206-1828…`). Os argumentos vêm do rastro, e o modo de
   permissão é o do Run, porque depois do primeiro passo diferente o runbook roda de verdade. A outra configuração é
   `kli.path`, o binário do Kli. O **Open runbook builder** (o primeiro botão do título, também no menu do Explorer
-  sobre um `.runbook` e na paleta de comandos) abre o runbookbuilder num painel (ver "O runbookbuilder", "No VS
+  sobre um runbook e na paleta de comandos) abre o runbookbuilder num painel (ver "O runbookbuilder", "No VS
   Code").
+  - **O `.rb` sem tomar o Ruby** (Kli 1.3.0): o VS Code dá o `.rb` ao Ruby, e pôr o `.rb` no manifesto da extensão
+    abriria todo arquivo Ruby como runbook. Por isso o manifesto só toma o `.rb` de uma pasta `runbooks/`
+    (`filenamePatterns`), e a extensão faz runbook, ao abrir, todo outro `.rb` com um `main()` de runbook (a regra é a
+    do núcleo, `looksLikeRunbook`, no `parser.ts`). Um que a pessoa devolve ao Ruby pelo seletor de linguagem fica
+    Ruby enquanto o VS Code o tiver aberto.
   - **As dependências são da extensão, não do Kli:** o `vscode-languageclient`, empacotado dentro dela com as dele (todas
     MIT, ISC ou BlueOak), e o `@types/vscode`, só de tipos. As duas foram aprovadas em 29/11. O binário do Kli não ganha
     nenhuma.
@@ -2230,10 +2250,12 @@ mostra o que o `kli run` veria, enquanto se escreve.
 servida pelo próprio `kli` (1/12/2026, Kli 0.10.0, [#11](https://github.com/pacmanalx/kli/issues/11)). Valem as regras
 da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a conferência do `Host`.
 
-- **O arquivo `.runbook` é a verdade.** A página abre os `.runbook` da pasta onde o `kli` roda (fora `node_modules`,
-  `.git` e `dist`) e os de `~/.kli/runbooks`, edita como texto e salva com Cmd/Ctrl+S, deixando a versão anterior em
-  `.bak`. Se o arquivo mudou por fora (no VS Code, numa tarefa, no Git), ela carrega de novo; se a página também tem
-  mudanças, ela pergunta o que fazer, em vez de gravar por cima. "New" cria um runbook em `runbooks/`.
+- **O arquivo é a verdade.** A página abre os runbooks da pasta onde o `kli` roda (fora `node_modules`, `.git` e
+  `dist`) e os de `~/.kli/runbooks`, edita como texto e salva com Cmd/Ctrl+S, deixando a versão anterior em `.bak`. Na
+  lista entram os `.runbook` e os `.rb` de uma pasta `runbooks/` ou com um `main()` de runbook (os outros `.rb` são do
+  Ruby). Se o arquivo mudou por fora (no VS Code, numa tarefa, no Git), ela carrega de novo; se a página também tem
+  mudanças, ela pergunta o que fazer, em vez de gravar por cima. "New" cria um runbook em `runbooks/`: um `.runbook`,
+  ou um `.rb` quando o nome termina em `.rb`.
 - **O editor é o CodeMirror 6 inteiro:** as cores de uma gramática Lezer do runbook, dobrar blocos, buscar, vários
   cursores, casar parênteses e o histórico. Tudo o que vem do motor de linguagem é o mesmo do `kli lsp`: os problemas
   enquanto se digita (na margem e sob o texto), o hover, o completar, o Cmd/Ctrl+clique (ou F12) para a definição
@@ -2267,8 +2289,8 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   no tema claro e no escuro.
 - **No VS Code** (7/12/2026, Kli 0.26.0): a mesma página, num painel da extensão, para os runbooks da pasta do
   workspace. Uma interface só, em dois lugares: o que muda na página muda nos dois.
-  - **Como abre:** o botão **Open runbook builder** no título de um runbook, o menu do Explorer sobre um `.runbook`
-    ou a paleta de comandos. O runbook é salvo antes e abre na página. Há um painel por pasta, com um `kli
+  - **Como abre:** o botão **Open runbook builder** no título de um runbook, o menu do Explorer sobre um runbook ou
+    a paleta de comandos. O runbook é salvo antes e abre na página. Há um painel por pasta, com um `kli
     runbookbuilder` só; abrir outro runbook da pasta o mostra no mesmo painel, como um clique na lista da página (que
     pergunta antes, se a página tem mudanças não salvas).
   - **Quem serve:** a extensão roda `kli runbookbuilder --json` na pasta. Com o `--json`, quem abriu é um programa: o

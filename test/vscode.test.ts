@@ -14,7 +14,8 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   expect(manifest.version).toBe(kli.version);
   expect(Object.keys(manifest.dependencies)).toEqual(["vscode-languageclient"]);
   expect(Object.keys(manifest.devDependencies)).toEqual(["@types/vscode"]);
-  expect(manifest.contributes.languages[0]).toMatchObject({ id: "runbook", extensions: [".runbook"] });
+  // .rb is Ruby's too: the manifest takes only the runbooks/ folder's, and the extension the rest by what they read as
+  expect(manifest.contributes.languages[0]).toMatchObject({ id: "runbook", extensions: [".runbook"], filenamePatterns: ["**/runbooks/*.rb"] });
   for (const path of [manifest.contributes.languages[0].configuration, manifest.contributes.grammars[0].path, "src/extension.ts", "README.md"]) expect(existsSync(join(ext, path))).toBe(true);
   expect(grammar.scopeName).toBe(manifest.contributes.grammars[0].scopeName);
   // the colors the server sends that are not the protocol's own are declared, and given a scope a theme colors
@@ -42,7 +43,7 @@ test("the extension goes up with Kli, and what its manifest names is there", () 
   expect(readFileSync(join(ext, "src/extension.ts"), "utf8")).toContain('registerWebviewPanelSerializer(PANEL');
   // Open builder: first on a runbook's title, on a .runbook in the explorer, and in the palette with a folder open
   expect(manifest.contributes.menus["editor/title"][0]).toEqual({ command: "kli.runbook.builder", when: "editorLangId == runbook", group: "navigation@0" });
-  expect(manifest.contributes.menus["explorer/context"]).toEqual([{ command: "kli.runbook.builder", when: "resourceExtname == .runbook", group: "navigation@9" }]);
+  expect(manifest.contributes.menus["explorer/context"]).toEqual([{ command: "kli.runbook.builder", when: "resourceExtname == .runbook || resourceLangId == runbook", group: "navigation@9" }]);
   // F5 is VS Code's own: it debugs the runbook open with kli dap (Ctrl+F5 runs it with no stops); Run goes as a task
   expect(manifest.contributes.keybindings).toBeUndefined();
   expect(manifest.contributes.breakpoints).toEqual([{ language: "runbook" }]);

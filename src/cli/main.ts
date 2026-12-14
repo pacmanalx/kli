@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import {
   collectStats,
@@ -25,6 +25,8 @@ import {
   stackOutputs,
   Workspace,
   checkRunbook,
+  isRunbookFile,
+  looksLikeRunbook,
   mainArguments,
   parseRunbook,
   projectCheck,
@@ -32,6 +34,7 @@ import {
   runbookChecks,
   RunbookError,
   RunbookRunner,
+  runbookName,
   rescuers,
   givenTime,
   nistPulse,
@@ -650,13 +653,13 @@ async function serveBuilder(core: Core): Promise<number> {
 async function serveRunbookBuilder(core: Core, file: string | undefined, json: boolean): Promise<number> {
   const err = useColor(process.stderr);
   if (file && !existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
-  if (file && !file.endsWith(".runbook")) throw new ArgsError(`kli runbookbuilder opens a .runbook file, not ${file}`);
+  if (file && !isRunbookFile(file)) throw new ArgsError(`kli runbookbuilder opens a .runbook or .rb file, not ${file}`);
   const builder = startRunbookBuilder(core, { root: process.cwd(), ...(file && { file }), onSave: (path) => process.stderr.write(dim(`saved ${path}`, err) + "\n") });
   if (json) console.log(JSON.stringify({ url: builder.url, root: process.cwd() }));
   else {
     const opened = openInBrowser(builder.url);
     console.log(`runbook builder ${opened ? "opened in your browser" : "is up"}: ${builder.url}`);
-    process.stderr.write(dim("on this machine only · the .runbook files of this folder and of ~/.kli/runbooks · Ctrl+C stops it", err) + "\n");
+    process.stderr.write(dim("on this machine only · the .runbook and .rb files of this folder and of ~/.kli/runbooks · Ctrl+C stops it", err) + "\n");
   }
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
@@ -797,6 +800,9 @@ async function dap(): Promise<number> {
 function loadRunbook(core: Core, file: string): { source: string; checked: Checked } | number {
   if (!existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
   const source = readFileSync(file, "utf8");
+  // a .rb is Ruby's as often: one with no main() is said as such, with the way to ask a model about it
+  if (file.endsWith(".rb") && !looksLikeRunbook(source))
+    throw new ArgsError(`${file} does not read as a runbook: a runbook has a main() (text main() { … }); to ask a model about the file, quote the request: kli "run ${file}"`);
   const err = useColor(process.stderr);
   const problems = (errors: RunbookError[]) => {
     process.stderr.write(errors.map((e) => runbookProblem(file, source, e, err)).join("\n\n") + "\n");
@@ -945,7 +951,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   process.once("SIGINT", () => controller.abort());
 
   const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${basename(checked.program.file).replace(/\.runbook$/, "")}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}${tape ? dim(` · replaying ${tape.session}: ${tape.steps.length} step${tape.steps.length === 1 ? "" : "s"} in its trace`, err) : ""}\n`);
+  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runbookName(checked.program.file)}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}${tape ? dim(` · replaying ${tape.session}: ${tape.steps.length} step${tape.steps.length === 1 ? "" : "s"} in its trace`, err) : ""}\n`);
 
   // the pre-registration's pulse: waited for when it is not out yet, checked, and the seed of the run
   let pulse: Pulse | undefined;

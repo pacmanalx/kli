@@ -40,10 +40,10 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
 - **Model stacks.** The same request to two or more models side by side, an aggregator that joins their answers, a
   verifier that judges each one against the request, a choice made by you or by a model, and agents that change the
   code each in its own copy of the folder while you apply the one you choose. Each step is measured.
-- **Runbooks.** A program in a `.runbook` file: Kli runs the variables, the loops, the `switch` and the sums, and a
-  model only answers each marker: a small local model can take the yes-or-no questions and a stronger one the
-  writing. `kli run` runs it, `--dry` shows where it would ask a model without asking, and you write it in the
-  browser (`kli runbookbuilder`) or in VS Code, where F5 debugs it.
+- **Runbooks.** A program in a `.runbook` (or `.rb`) file: Kli runs the variables, the loops, the `switch` and the sums,
+  and a model only answers each marker: a small local model can take the yes-or-no questions and a stronger one the
+  writing. `kli run` runs it, `--dry` shows where it would ask a model without asking, and you write it in the browser
+  (`kli runbookbuilder`) or in VS Code, where F5 debugs it.
 
 ## Install
 

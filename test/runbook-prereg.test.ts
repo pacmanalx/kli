@@ -45,6 +45,7 @@ test("a pre-registration names each file the run reads before it starts, by its 
     pulse: { source: "nist", from: "2026-12-06T17:00:00.000Z" },
   });
   expect(preregFile(join(folder, "x.runbook"))).toBe(join(folder, "x.prereg.json"));
+  expect(preregFile(join(folder, "x.rb"))).toBe(join(folder, "x.prereg.json"));
   expect(preregDiffers(p, c, { dir: folder, args: { n: "8" }, models })).toEqual([]);
 });
 

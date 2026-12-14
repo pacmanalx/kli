@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { lex, parseRunbook, RunbookError, type Ask, type Expr, type Program, type Stmt } from "../src/core/runbook/parser.ts";
+import { isRunbookFile, lex, looksLikeRunbook, parseRunbook, RUNBOOK_EXTENSIONS, runbookFunction, runbookName, RunbookError, type Ask, type Expr, type Program, type Stmt } from "../src/core/runbook/parser.ts";
 
 const hello = readFileSync(join(import.meta.dir, "..", "examples", "hello.runbook"), "utf8");
 
@@ -300,4 +300,17 @@ test("slice 4: a text alone after a ; on the same line is not a task (an = typed
   // after a { , a ) or a case's :, on its own line, it is a task
   const p = parseRunbook('text main() {\n  int n = 0;\n  "faça";\n  if ("x?") "faça";\n  { "faça"; }\n  switch ("a ou b?") { case "a": "faça"; break; }\n  return "x";\n}');
   expect(body(p).map((s) => s.kind)).toEqual(["var", "expr", "if", "block", "switch", "return"]);
+});
+
+test("a runbook's file is .runbook or .rb: its name without either, its main's function, #include of both; a .rb reads as one only with a main() of the language", () => {
+  expect(RUNBOOK_EXTENSIONS).toEqual([".runbook", ".rb"]);
+  expect(["a.runbook", "ops/b.rb"].map(isRunbookFile)).toEqual([true, true]);
+  expect(["a.c", "a.rbs", "a.runbook.bak", "rb"].map(isRunbookFile)).toEqual([false, false, false, false]);
+  expect([runbookName("ops/ola.rb"), runbookName("ola.runbook"), runbookFunction("ops/achar-codigo.rb")]).toEqual(["ola", "ola", "achar_codigo"]);
+  const p = parseRunbook('#include "parte.rb"\n#include "outra.runbook"\ntext main() { return parte() + outra(); }', "x.rb");
+  expect(p.uses.map((u) => [u.path, u.name])).toEqual([["parte.rb", "parte"], ["outra.runbook", "outra"]]);
+  expect(() => parseRunbook('#include "parte.c"\ntext main() { return ""; }')).toThrow('#include "parte.c": a runbook\'s file ends in .runbook or .rb');
+  // a runbook, whatever its main gives back; Ruby, never (a struct counts only when the file declares it)
+  for (const rb of [hello, "void main() {}", "  list<text> main(text a) {", "int(0..10) main() {", "struct Plano { text a; };\nPlano main() {"]) expect(looksLikeRunbook(rb)).toBe(true);
+  for (const ruby of ["def main(args)\n  puts main(1)\nend", "class Foo\n  def main; end\nend", "x = main(3)", "Plano main() {", ""]) expect(looksLikeRunbook(ruby)).toBe(false);
 });

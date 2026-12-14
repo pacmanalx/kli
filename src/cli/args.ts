@@ -1,4 +1,4 @@
-import { SEED_FORMAT, seedOf } from "../core/index.ts";
+import { isRunbookFile, SEED_FORMAT, seedOf } from "../core/index.ts";
 import { blockRows, type Block } from "./output.ts";
 
 /** Names follow the market harnesses (Claude Code, Codex, OpenCode, Gemini CLI). */
@@ -119,12 +119,13 @@ export function parseArgs(argv: string[]): Args {
   }
   if (model && stack) throw new ArgsError("--model and --stack: choose one (a stack has its own models)");
   const [first, ...rest] = positional;
-  // kli run takes a .runbook file; "kli run the tests" stays a prompt; kli prereg writes what a run will be
-  if ((first === "run" && (rest[0]?.endsWith(".runbook") || dry || replay)) || first === "prereg") {
+  // kli run takes a .runbook or .rb file; "kli run the tests" stays a prompt; kli prereg writes what a run will be
+  const isRunbook = (f?: string) => !!f && isRunbookFile(f);
+  if ((first === "run" && (isRunbook(rest[0]) || dry || replay)) || first === "prereg") {
     const verb = first;
     if (stack) throw new ArgsError(`--stack does not go with kli ${verb}: the runbook says which models it asks (env.model, env.decide)`);
     // kli run --replay <session> takes the runbook from the run it replays
-    const named = !replay || rest[0]?.endsWith(".runbook");
+    const named = !replay || isRunbook(rest[0]);
     const file = named ? rest[0] : undefined;
     const pairs = named ? rest.slice(1) : rest;
     if (replay && verb === "run") {
@@ -140,7 +141,7 @@ export function parseArgs(argv: string[]): Args {
     }
     if (verb === "prereg") {
       if (replay) throw new ArgsError("--replay goes with kli run: kli run x.runbook --replay");
-      if (!file?.endsWith(".runbook")) throw new ArgsError(`kli prereg takes a file that ends in .runbook, not ${file}`);
+      if (!isRunbook(file)) throw new ArgsError(`kli prereg takes a file that ends in .runbook or .rb, not ${file}`);
       if (!pulse) throw new ArgsError("kli prereg needs the time of the pulse the seed will come from: kli prereg x.runbook --pulse 14:00 (NIST's first pulse from then on)");
       if (seed || prereg || dry) throw new ArgsError(`${seed ? "--seed" : prereg ? "--prereg" : "--dry"} does not go with kli prereg: the seed is the pulse's`);
       return { command: "prereg", id: file, vars, model, pulse, print, json };
@@ -150,9 +151,10 @@ export function parseArgs(argv: string[]): Args {
     return { command: "run", id: file, vars, dry, model, print, json, ...(permissionMode && { permissionMode }), ...(seed && { seed }), ...(prereg && { prereg }), ...(replay && { replay }) };
   }
   // a runbook's name with something stuck after it is a typo or two command lines joined, not a prompt: in the VS Code
-  // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026)
+  // terminal, "kli run 'ola.runbook'cd …" went to a model as "run ola.runbookcd …" (03/12/2026). Only .runbook: a
+  // word with .rb inside is Ruby's as often (kli run spec/x_spec.rb:12 stays a prompt)
   if (first === "run" && rest[0]?.includes(".runbook"))
-    throw new ArgsError(`runbook not found: ${rest[0]} (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")`);
+    throw new ArgsError(`runbook not found: ${rest[0]} (kli run takes a file that ends in .runbook or .rb; to ask a model, quote the request: kli "run …")`);
   if (dry) throw new ArgsError("--dry goes with kli run: kli run --dry hello.runbook");
   if (seed) throw new ArgsError("--seed goes with kli run: kli run hello.runbook --seed 9f2c…");
   if (prereg) throw new ArgsError("--prereg goes with kli run: kli run x.runbook --prereg x.prereg.json");
@@ -187,9 +189,9 @@ export const HELP: readonly Block[] = [
       ["kli stats [--days N]", "charts from the traces: outcomes, latency and tokens by model, answers per day"],
       ["kli stackbuilder", "a page in the browser to draw the stacks as graphs, test them and save them"],
       ["kli runbookbuilder [file]", "a page in the browser to write the runbooks of this folder: the editor, the flow, each question tried (--json: the address as JSON and no browser, for an editor that shows the page; the VS Code extension)"],
-      ["kli run <file> [a=b…]", 'run a runbook (a .runbook file): Kli runs its structure, a model answers each ?("…")'],
+      ["kli run <file> [a=b…]", 'run a runbook (a .runbook or .rb file): Kli runs its structure, a model answers each ?("…")'],
       ["kli run --dry <file>", "check a runbook and list where it asks a model, and which one, without asking"],
-      ["kli prereg <file> [a=b…] --pulse <time>", "pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed"],
+      ["kli prereg <file> [a=b…] --pulse <time>", "pre-register a run: its files, arguments and models, and NIST's pulse that gives its seed (.runbook or .rb)"],
       ["kli lsp", "the language server of runbooks, for an editor (the VS Code extension starts it)"],
       ["kli dap", "the debugger of runbooks, for an editor (F5 in the VS Code extension starts it): breakpoints, the variables, a question's request and answer with its P, an answer forced, a step back in time"],
       ["kli mcp [list]", "the MCP servers (the config's and this folder's .mcp.json): connect to each and say how it is"],

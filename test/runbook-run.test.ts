@@ -47,6 +47,8 @@ interface Options {
   files?: Record<string, string>;
   /** kli run --seed: the master seed (64 hex digits). */
   seed?: string;
+  /** The runbook's file (t.runbook). */
+  file?: string;
   /** kli run --prereg: the pulse the seed came from, and the pre-registration. */
   pulse?: Pulse;
   prereg?: { file: string; sha256: string };
@@ -74,7 +76,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
     entropy: (name: string) => void entropySource(config, name),
     ...(o.runbooks && { runbook: (path: string) => (o.runbooks![path] !== undefined ? { file: path, source: o.runbooks![path]! } : undefined) }),
   };
-  const checked = checkRunbook(parseRunbook(source, "t.runbook"), resolve, options);
+  const checked = checkRunbook(parseRunbook(source, o.file ?? "t.runbook"), resolve, options);
   if (checked.errors.length) throw checked.errors[0];
   const folder = mkdtempSync(join(dir, "folder-"));
   for (const [name, text] of Object.entries(o.files ?? {})) {
@@ -678,6 +680,33 @@ test("listRunbooks: runbooks/ in the folder, then ~/.kli/runbooks; the folder's 
     { name: "a", path: join(root, "runbooks", "a.runbook") },
     { name: "b", path: join(home, "b.runbook") },
   ]);
+});
+
+test("listRunbooks takes .rb too, named without it; in one folder, x.runbook wins over x.rb", () => {
+  const root = mkdtempSync(join(dir, "root-"));
+  const home = mkdtempSync(join(dir, "home-"));
+  mkdirSync(join(root, "runbooks"));
+  for (const f of ["c.rb", "d.rb", "d.runbook"]) writeFileSync(join(root, "runbooks", f), "");
+  writeFileSync(join(home, "e.rb"), "");
+  expect(listRunbooks(root, home)).toEqual([
+    { name: "c", path: join(root, "runbooks", "c.rb") },
+    { name: "d", path: join(root, "runbooks", "d.runbook") },
+    { name: "e", path: join(home, "e.rb") },
+  ]);
+});
+
+test("a .rb runs as a .runbook does: its name has no extension, in the trace, the measures and the draws", async () => {
+  const source = '#include "parte.rb"\ntext main() {\n    bool ok = ?("ok?");\n    return "${parte()} ${round(random() * 1000)} ${ok}";\n}';
+  const o = { runbooks: { "parte.rb": 'text main() { return "p"; }' }, seed: "a".repeat(64) };
+  const rb = await run(source, () => "yes", { ...o, file: "ops/ola.rb" });
+  const same = await run(source, () => "yes", { ...o, file: "ops/ola.runbook" });
+  expect(rb.runner.name).toBe("ola");
+  expect(rb.r.ok).toBe(true);
+  // the same name draws the same numbers: the seed's message has the runbook's name, not its file's
+  expect(rb.r.value).toBe(same.r.value);
+  expect(String(rb.r.value)).toMatch(/^p \d+ true$/);
+  expect(rb.r.lines.map((l) => [l.line, l.runbook])).toEqual([[3, "ola"], [4, "ola"]]);
+  expect(rb.trace.filter((e) => e.type === "runbook").map((e) => e.type === "runbook" && e.name)).toEqual(["ola", "ola"]);
 });
 
 test("env.mode holds for the run only: the workspace's mode is the person's again when it ends", async () => {
