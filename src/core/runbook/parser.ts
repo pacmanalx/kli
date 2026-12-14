@@ -140,7 +140,7 @@ export interface Uses {
 
 /** The function a runbook's main becomes when another includes it: its file's name, with - and . as _. */
 export function runbookFunction(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.runbook$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
+  return (path.split("/").pop() ?? path).replace(/\.(runbook|rb)$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
 }
 
 export type Stmt =
@@ -465,7 +465,7 @@ class Parser {
       const m = /^#include\s*"([^"]+)"$/.exec(text);
       if (!m) this.fail('#include of a runbook: #include "name.runbook", with the path in quotes', t);
       const path = m![1]!;
-      if (!path.endsWith(".runbook")) this.fail(`#include "${path}": a runbook's file ends in .runbook (a skill goes in <>: #include <name>)`, t);
+      if (!path.endsWith(".runbook") && !path.endsWith(".rb")) this.fail(`#include "${path}": a runbook's file ends in .runbook or .rb (a skill goes in <>: #include <name>)`, t);
       const name = runbookFunction(path);
       if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) || KEYWORDS.has(name)) this.fail(`#include "${path}" would be the function ${name}(), which is not a name: rename the file`, t);
       return { path, name, span };

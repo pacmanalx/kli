@@ -37,7 +37,7 @@ test("kli run takes a .runbook and main's arguments as name=value; without a .ru
   expect(parseArgs(["run", "x.runbook", "texto=a=b c"]).vars).toEqual({ texto: "a=b c" });
   expect(parseArgs(["run", "the", "tests"])).toMatchObject({ command: "prompt", prompt: "run the tests" });
   // a runbook's name with something stuck after it (two command lines joined) is not sent to a model
-  expect(() => parseArgs(["run", "runbooks/ola.runbookcd", "/home/x"])).toThrow('runbook not found: runbooks/ola.runbookcd (kli run takes a file that ends in .runbook; to ask a model, quote the request: kli "run …")');
+  expect(() => parseArgs(["run", "runbooks/ola.runbookcd", "/home/x"])).toThrow('runbook not found: runbooks/ola.runbookcd (kli run takes a file that ends in .runbook or .rb; to ask a model, quote the request: kli "run …")');
   expect(parseArgs(["run the ola.runbookcd thing"])).toMatchObject({ command: "prompt", prompt: "run the ola.runbookcd thing" });
   expect(() => parseArgs(["run", "x.runbook", "solto"])).toThrow("after the runbook, kli run takes main's arguments as name=value, not solto");
   expect(() => parseArgs(["run", "x.runbook", "--stack", "s"])).toThrow(/--stack does not go with kli run/);
@@ -59,7 +59,7 @@ test("kli prereg takes a runbook, main's arguments and the time of the pulse; kl
   expect(parseArgs(["run", "--dry", "x.runbook", "--prereg=x.prereg.json"])).toMatchObject({ command: "run", dry: true, prereg: "x.prereg.json" });
   expect(() => parseArgs(["prereg", "x.runbook"])).toThrow("kli prereg needs the time of the pulse the seed will come from: kli prereg x.runbook --pulse 14:00 (NIST's first pulse from then on)");
   expect(() => parseArgs(["prereg", "--pulse", "14:00"])).toThrow("kli prereg needs a runbook: kli prereg hello.runbook --pulse 14:00");
-  expect(() => parseArgs(["prereg", "x.txt", "--pulse", "14:00"])).toThrow("kli prereg takes a file that ends in .runbook, not x.txt");
+  expect(() => parseArgs(["prereg", "x.txt", "--pulse", "14:00"])).toThrow("kli prereg takes a file that ends in .runbook or .rb, not x.txt");
   expect(() => parseArgs(["prereg", "x.runbook", "--pulse", "14:00", "--seed", "1"])).toThrow("--seed does not go with kli prereg: the seed is the pulse's");
   expect(() => parseArgs(["run", "x.runbook", "--prereg", "p.json", "--seed", "1"])).toThrow("--seed and --prereg: the pre-registration's pulse gives the seed; choose one");
   expect(() => parseArgs(["run", "x.runbook", "--pulse", "14:00"])).toThrow(/^--pulse goes with kli prereg/);

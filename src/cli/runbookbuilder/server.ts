@@ -78,7 +78,7 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
 
   // ---------- where the page may read and write: runbooks under the folder, in ~/.kli/runbooks, and the one opened
 
-  const allowed = (abs: string) => abs.endsWith(".runbook") && (abs.startsWith(root + sep) || abs.startsWith(home + sep) || abs === opened);
+  const allowed = (abs: string) => (abs.endsWith(".runbook") || abs.endsWith(".rb")) && (abs.startsWith(root + sep) || abs.startsWith(home + sep) || abs === opened);
   const fileOf = (given: unknown): string => {
     if (typeof given !== "string" || !given) throw new Error("which runbook? (a path)");
     const abs = given.startsWith("~/") ? join(homedir(), given.slice(2)) : resolve(root, given);
@@ -95,7 +95,15 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
       out.add(join(root, f));
       if (out.size > 300) break;
     }
-    if (existsSync(home)) for (const f of new Bun.Glob("*.runbook").scanSync({ cwd: home })) out.add(join(home, f));
+    for (const f of new Bun.Glob("**/*.rb").scanSync({ cwd: root, onlyFiles: true, followSymlinks: false })) {
+      if (/(^|\/)(node_modules|\.git|dist)\//.test(f)) continue;
+      out.add(join(root, f));
+      if (out.size > 300) break;
+    }
+    if (existsSync(home)) {
+      for (const f of new Bun.Glob("*.runbook").scanSync({ cwd: home })) out.add(join(home, f));
+      for (const f of new Bun.Glob("*.rb").scanSync({ cwd: home })) out.add(join(home, f));
+    }
     return [...out].map(shown);
   }
 

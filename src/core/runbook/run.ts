@@ -209,7 +209,10 @@ export function listRunbooks(root: string, home = join(KLI_DIR, "runbooks")): { 
   const out = new Map<string, string>();
   for (const dir of [home, join(root, "runbooks")]) {
     if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir).sort()) if (f.endsWith(".runbook")) out.set(f.slice(0, -".runbook".length), join(dir, f));
+    for (const f of readdirSync(dir).sort()) {
+      if (f.endsWith(".runbook")) out.set(f.slice(0, -".runbook".length), join(dir, f));
+      else if (f.endsWith(".rb")) out.set(f.slice(0, -".rb".length), join(dir, f));
+    }
   }
   return [...out].map(([name, path]) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -2555,7 +2558,7 @@ export class RunbookRunner {
   private async runFile(path: string, args: Value[], at: Span): Promise<Value> {
     let c = this.children.get(`run:${path}`);
     if (!c) {
-      if (!path.endsWith(".runbook")) return this.fail(`run() takes a runbook, a file that ends in .runbook: ${path}`, at);
+      if (!path.endsWith(".runbook") && !path.endsWith(".rb")) return this.fail(`run() takes a runbook, a file that ends in .runbook or .rb: ${path}`, at);
       const r = await this.ws.readText(path);
       this.tool("Read", `Read(${path})`, r.result, 0, at);
       const file = resolve(this.ws.root, path);

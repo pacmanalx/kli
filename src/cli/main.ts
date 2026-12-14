@@ -650,7 +650,7 @@ async function serveBuilder(core: Core): Promise<number> {
 async function serveRunbookBuilder(core: Core, file: string | undefined, json: boolean): Promise<number> {
   const err = useColor(process.stderr);
   if (file && !existsSync(file)) throw new ArgsError(`runbook not found: ${file}`);
-  if (file && !file.endsWith(".runbook")) throw new ArgsError(`kli runbookbuilder opens a .runbook file, not ${file}`);
+  if (file && !file.endsWith(".runbook") && !file.endsWith(".rb")) throw new ArgsError(`kli runbookbuilder opens a .runbook or .rb file, not ${file}`);
   const builder = startRunbookBuilder(core, { root: process.cwd(), ...(file && { file }), onSave: (path) => process.stderr.write(dim(`saved ${path}`, err) + "\n") });
   if (json) console.log(JSON.stringify({ url: builder.url, root: process.cwd() }));
   else {
@@ -945,7 +945,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
   process.once("SIGINT", () => controller.abort());
 
   const given = Object.entries(args.vars ?? {}).map(([k, v]) => `${k}=${v}`);
-  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${basename(checked.program.file).replace(/\.runbook$/, "")}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}${tape ? dim(` · replaying ${tape.session}: ${tape.steps.length} step${tape.steps.length === 1 ? "" : "s"} in its trace`, err) : ""}\n`);
+  const runbookName = basename(checked.program.file).replace(/\.(runbook|rb)$/, "");
+  if (!args.json) process.stderr.write(`${green("●", err)} runbook ${runbookName}${given.length ? ` (${given.join(", ")})` : ""}${prereg ? dim(` · as pre-registered in ${prereg.file}`, err) : ""}${tape ? dim(` · replaying ${tape.session}: ${tape.steps.length} step${tape.steps.length === 1 ? "" : "s"} in its trace`, err) : ""}\n`);
 
   // the pre-registration's pulse: waited for when it is not out yet, checked, and the seed of the run
   let pulse: Pulse | undefined;

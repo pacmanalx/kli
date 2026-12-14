@@ -1333,8 +1333,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               },
             ]
           : [
-              { title: "No runbooks yet", lines: ["Put .runbook files in runbooks/ here or in ~/.kli/runbooks/."] },
-              { title: "Commands", pairs: [["/runbook path/to/x.runbook", "runs any file"]] },
+              { title: "No runbooks yet", lines: ["Put .runbook or .rb files in runbooks/ here or in ~/.kli/runbooks/."] },
+              { title: "Commands", pairs: [["/runbook path/to/x.runbook", "runs any file (.runbook or .rb)"]] },
             ],
       });
       return schedule();
@@ -1343,7 +1343,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const words = [...rest.matchAll(/[^\s"=]+="[^"]*"|\S+/g)].map((m) => m[0]);
     const target = words[0]!;
     const found = listRunbooks(workspace.root).find((r) => r.name === target);
-    const file = found?.path ?? (target.endsWith(".runbook") ? resolve(workspace.root, target) : undefined);
+    const file = found?.path ?? ((target.endsWith(".runbook") || target.endsWith(".rb")) ? resolve(workspace.root, target) : undefined);
     if (!file || !existsSync(file)) {
       entries.push({ kind: "error", text: `no runbook called ${target} · /runbook lists them, or give a file: /runbook path/to/x.runbook` });
       return schedule();
