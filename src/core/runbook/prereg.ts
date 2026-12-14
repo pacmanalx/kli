@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { git } from "../copies.ts";
 import { SOURCES, type Source } from "../entropy.ts";
 import type { Checked } from "./check.ts";
+import { runbookName } from "./parser.ts";
 
 /**
  * A pre-registration: a run fixed before its seed exists, so that no one, not even who runs it, picks the seed that
@@ -39,9 +40,9 @@ export class PreregError extends Error {
   override name = "PreregError";
 }
 
-/** The pre-registration's file for a runbook: next to it, x.runbook → x.prereg.json. */
+/** The pre-registration's file for a runbook: next to it, x.runbook → x.prereg.json, x.rb → x.prereg.json. */
 export function preregFile(runbook: string): string {
-  return resolve(dirname(runbook), `${basename(runbook).replace(/\.runbook$/, "")}.prereg.json`);
+  return resolve(dirname(runbook), `${runbookName(runbook)}.prereg.json`);
 }
 
 /** The files a run reads before it starts: the runbook, the runbooks it includes and their skills, all the way down. */

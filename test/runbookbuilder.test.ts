@@ -186,6 +186,26 @@ test("the state lists the folder's runbooks (not node_modules), the config's mod
   expect(s.models).toContain("laptop/o/big");
 });
 
+test("a .rb is a runbook in runbooks/ or with a main() of the language; the other .rb are Ruby's, not listed", async () => {
+  const ruby = join(dir, "projeto-ruby");
+  mkdirSync(join(ruby, "runbooks"), { recursive: true });
+  mkdirSync(join(ruby, "lib"), { recursive: true });
+  writeFileSync(join(ruby, "runbooks", "vazio.rb"), "");
+  writeFileSync(join(ruby, "lib", "triagem.rb"), hello);
+  writeFileSync(join(ruby, "lib", "app.rb"), "class App\n  def main(args)\n    puts args\n  end\nend\n");
+  writeFileSync(join(ruby, "Gemfile.rb"), "source 'https://rubygems.org'\n");
+  const b = startRunbookBuilder(core, { root: ruby });
+  try {
+    const t = new URL(b.url).searchParams.get("t")!;
+    const s = (await (await fetch(new URL("/api/state", b.url), { headers: { "x-kli-token": t } })).json()) as any;
+    expect([...s.files].sort()).toEqual(["lib/triagem.rb", "runbooks/vazio.rb"]);
+    // a .rb the person names opens, Ruby or not: what it reads as is said by the problems
+    expect((await fetch(new URL("/api/file?path=lib/app.rb", b.url), { headers: { "x-kli-token": t } })).status).toBe(200);
+  } finally {
+    b.stop();
+  }
+});
+
 test("a runbook is read and saved as text, with the version before in .bak; a change outside is said, not overwritten", async () => {
   const f = (await (await call("/api/file?path=runbooks/ola.runbook")).json()) as any;
   expect(f).toMatchObject({ path: "runbooks/ola.runbook", source: hello });

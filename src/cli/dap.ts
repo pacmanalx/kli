@@ -18,6 +18,7 @@ import {
   RunbookError,
   runbookChecks,
   RunbookRunner,
+  runbookName,
   statementLines,
   typeText,
   Workspace,
@@ -495,7 +496,7 @@ export class DapServer {
   }
 
   private threads(): { id: number; name: string }[] {
-    const name = this.running?.runner.name ?? (this.program ? basename(this.program.file).replace(/\.runbook$/, "") : "runbook");
+    const name = this.running?.runner.name ?? (this.program ? runbookName(this.program.file) : "runbook");
     const out = [{ id: 1, name: `runbook ${name}` }];
     for (const t of this.running?.debugger?.threads ?? []) {
       if (!t) continue;

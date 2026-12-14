@@ -120,6 +120,16 @@ test("the completion knows the place: a statement, env's fields, a model, env.mo
   expect(labels(at(docs, "/*.md", 2)).items).toEqual([]);
 });
 
+test("the completion of #include \"…\" lists the runbooks next to this one, .runbook and .rb", () => {
+  const folder = join(dir, "vizinhos");
+  mkdirSync(folder, { recursive: true });
+  for (const f of ["a.runbook", "b.rb", "c.txt", "main.rb"]) writeFileSync(join(folder, f), "");
+  const source = '#include "';
+  const got = complete(analyze(source, join(folder, "main.rb"), ctx), source.length, ctx);
+  expect(got.items.map((i) => i.label).sort()).toEqual(["a.runbook", "b.rb"]);
+  expect(got.items.every((i) => i.kind === "file")).toBe(true);
+});
+
 test("the definition: a variable's declaration, a function of an included runbook, the file of an #include, a skill's section", () => {
   const a = analyze(docs, file, ctx);
   expect(definition(a, at(docs, "arquivos)", 2), ctx)).toEqual({ file, start: { line: 11, col: 16 }, end: { line: 11, col: 24 } });

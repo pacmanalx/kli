@@ -16,6 +16,8 @@ import { LanguageClient, TransportKind, type LanguageClientOptions, type ServerO
 import { builderPage, frameAddress, readAddress, themeOf, type BuilderAddress, type BuilderState } from "./builder.ts";
 import { argsOf, kliCommand, SESSION_ID, type KliRun } from "./command.ts";
 import { IdeLink } from "./ide.ts";
+// the language's own rule for what reads as a runbook: one engine, the core's (src/core/runbook/parser.ts)
+import { looksLikeRunbook } from "../../../src/core/runbook/parser.ts";
 
 let client: LanguageClient | undefined;
 
@@ -61,6 +63,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       for (const b of builders.values()) void b.panel.webview.postMessage({ type: "kli-theme", theme: themeOf(t.kind) });
     }),
   );
+  // a .rb that reads as a runbook is one, wherever it is (the ones in a runbooks/ folder come so by the manifest)
+  context.subscriptions.push(
+    vscode.workspace.onDidCloseTextDocument(noteClosed),
+    vscode.workspace.onDidOpenTextDocument(claimRunbook),
+  );
+  vscode.workspace.textDocuments.forEach(claimRunbook);
   // kli lsp starts with the first runbook open: a window with none has no server
   if (vscode.workspace.textDocuments.some((d) => d.languageId === "runbook")) await startLanguage(context);
   else {
@@ -73,12 +81,37 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
 }
 
+/**
+ * A .rb is a runbook's file and Ruby's too (14/12/2026). VS Code gives .rb to Ruby: claiming the extension in the
+ * manifest would take every Ruby file. So the ones in a runbooks/ folder come as runbooks by the manifest
+ * (filenamePatterns), and any other .rb that reads as a runbook (looksLikeRunbook: a main() with a type of the
+ * language) is made one as it opens. One the person gives back to Ruby (the language picker) stays Ruby until VS Code
+ * closes it: a change of language closes and opens the document in the same turn, and that is how it is told.
+ */
+const givenBack = new Set<string>();
+const justClosed = new Map<string, string>();
+
+function noteClosed(doc: vscode.TextDocument): void {
+  if (!doc.uri.fsPath.endsWith(".rb")) return;
+  const key = doc.uri.toString();
+  justClosed.set(key, doc.languageId);
+  setTimeout(() => justClosed.delete(key), 0);
+}
+
+function claimRunbook(doc: vscode.TextDocument): void {
+  if (doc.uri.scheme !== "file" || !doc.uri.fsPath.endsWith(".rb") || doc.languageId === "runbook") return;
+  const key = doc.uri.toString();
+  if (justClosed.get(key) === "runbook") givenBack.add(key);
+  if (givenBack.has(key) || !looksLikeRunbook(doc.getText())) return;
+  void vscode.languages.setTextDocumentLanguage(doc, "runbook");
+}
+
 /** kli lsp, for the runbooks: the problems as you type, the hover, the completion, the lenses, the colors. */
 async function startLanguage(context: vscode.ExtensionContext): Promise<void> {
   if (client) return;
   const kli = kliPath();
   const server: ServerOptions = { command: kli, args: ["lsp"], transport: TransportKind.stdio };
-  const watcher = vscode.workspace.createFileSystemWatcher("**/{*.runbook,SKILL.md}");
+  const watcher = vscode.workspace.createFileSystemWatcher("**/{*.runbook,*.rb,SKILL.md}");
   context.subscriptions.push(watcher);
   const options: LanguageClientOptions = {
     documentSelector: [{ scheme: "file", language: "runbook" }],
@@ -107,7 +140,7 @@ async function askArguments(title: string): Promise<string[] | undefined> {
 async function debug(uri: vscode.Uri | undefined): Promise<void> {
   const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
   if (!doc || doc.languageId !== "runbook") {
-    void vscode.window.showWarningMessage("Kli: open a .runbook first");
+    void vscode.window.showWarningMessage("Kli: open a runbook (.runbook or .rb) first");
     return;
   }
   const args = await askArguments("Kli: Debug runbook");
@@ -123,7 +156,7 @@ async function resolveDebug(config: vscode.DebugConfiguration): Promise<vscode.D
   if (config.type || config.request || config.name) return config;
   const doc = vscode.window.activeTextEditor?.document;
   if (doc?.languageId !== "runbook") {
-    void vscode.window.showWarningMessage("Kli: open a .runbook to debug it, or add a configuration of type kli to launch.json");
+    void vscode.window.showWarningMessage("Kli: open a runbook (.runbook or .rb) to debug it, or add a configuration of type kli to launch.json");
     return undefined;
   }
   const args = await askArguments("Kli: Debug runbook");
@@ -163,7 +196,7 @@ export function deactivate(): Promise<void> | undefined {
 async function run(uri: vscode.Uri | undefined, mode: KliRun["mode"]): Promise<void> {
   const doc = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
   if (!doc || doc.languageId !== "runbook") {
-    void vscode.window.showWarningMessage("Kli: open a .runbook first");
+    void vscode.window.showWarningMessage("Kli: open a runbook (.runbook or .rb) first");
     return;
   }
   if (doc.isDirty) await doc.save();
@@ -211,7 +244,7 @@ async function openBuilder(uri: vscode.Uri | undefined): Promise<void> {
     ? (vscode.workspace.getWorkspaceFolder(runbook.uri)?.uri.fsPath ?? dirname(runbook.uri.fsPath))
     : (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : await vscode.window.showWorkspaceFolderPick({ placeHolder: "the folder of the runbooks" }))?.uri.fsPath;
   if (!folder) {
-    void vscode.window.showWarningMessage("Kli: open a folder or a .runbook first");
+    void vscode.window.showWarningMessage("Kli: open a folder or a runbook (.runbook or .rb) first");
     return;
   }
   const file = runbook ? relative(folder, runbook.uri.fsPath) : undefined;

@@ -41,10 +41,10 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
 - **Model stacks.** O mesmo pedido a dois ou mais modelos lado a lado, um agregador que junta as respostas, um
   verificador que julga cada uma contra o pedido, uma escolha feita por você ou por um modelo, e agentes que mudam o
   código cada um numa cópia da pasta enquanto você aplica a que escolher. Cada etapa é medida.
-- **Runbooks.** Um programa num arquivo `.runbook`: o Kli roda as variáveis, os laços, o `switch` e as somas, e um
-  modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais forte
-  com a escrita. O `kli run` roda, o `--dry` mostra onde ele perguntaria a um modelo sem perguntar, e você escreve no
-  navegador (`kli runbookbuilder`) ou no VS Code, onde o F5 o depura.
+- **Runbooks.** Um programa num arquivo `.runbook` (ou `.rb`): o Kli roda as variáveis, os laços, o `switch` e as somas,
+  e um modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais
+  forte com a escrita. O `kli run` roda, o `--dry` mostra onde ele perguntaria a um modelo sem perguntar, e você escreve
+  no navegador (`kli runbookbuilder`) ou no VS Code, onde o F5 o depura.
 
 ## Instalar
 

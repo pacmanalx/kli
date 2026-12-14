@@ -138,9 +138,33 @@ export interface Uses {
   span: Span;
 }
 
+/** A runbook's file ends in .runbook or .rb (decided on 14/12/2026; .c would be C's). */
+export const RUNBOOK_EXTENSIONS = [".runbook", ".rb"] as const;
+
+/** Whether a path names a runbook's file: it ends in .runbook or .rb. */
+export function isRunbookFile(path: string): boolean {
+  return RUNBOOK_EXTENSIONS.some((x) => path.endsWith(x));
+}
+
+/** A runbook's name: its file's, without the folder and the extension (ola.rb and ola.runbook are ola). */
+export function runbookName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.(runbook|rb)$/, "");
+}
+
+/**
+ * Whether a text reads as a runbook and not as Ruby, which also ends in .rb: it has a main() with a type of the
+ * language before it (text main(…), void main(), list<text> main(), or a struct the file declares). What finds
+ * runbooks in a folder that is not only theirs (the runbookbuilder, the VS Code extension) asks this of a .rb.
+ */
+export function looksLikeRunbook(source: string): boolean {
+  const structs = [...source.matchAll(/^\s*struct\s+([\p{L}_][\p{L}\p{N}_]*)/gmu)].map((m) => m[1]!);
+  const types = ["bool", "int", "num", "text", "model", "void", "list", ...structs].join("|");
+  return new RegExp(`^\\s*(?:${types})(?:\\s*\\([^)\\n]*\\)|\\s*<[^>\\n]*>)?\\s+main\\s*\\(`, "mu").test(source);
+}
+
 /** The function a runbook's main becomes when another includes it: its file's name, with - and . as _. */
 export function runbookFunction(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.runbook$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
+  return runbookName(path).replace(/[^\p{L}\p{N}_]/gu, "_");
 }
 
 export type Stmt =
@@ -465,7 +489,7 @@ class Parser {
       const m = /^#include\s*"([^"]+)"$/.exec(text);
       if (!m) this.fail('#include of a runbook: #include "name.runbook", with the path in quotes', t);
       const path = m![1]!;
-      if (!path.endsWith(".runbook")) this.fail(`#include "${path}": a runbook's file ends in .runbook (a skill goes in <>: #include <name>)`, t);
+      if (!isRunbookFile(path)) this.fail(`#include "${path}": a runbook's file ends in .runbook or .rb (a skill goes in <>: #include <name>)`, t);
       const name = runbookFunction(path);
       if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) || KEYWORDS.has(name)) this.fail(`#include "${path}" would be the function ${name}(), which is not a name: rename the file`, t);
       return { path, name, span };
