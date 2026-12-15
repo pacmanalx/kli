@@ -1,11 +1,14 @@
 import { editKey, TextInput, units } from "./input.ts";
-import { bold, clay, clip, dim, green, red, yellow } from "./output.ts";
+import { bold, clay, clip, dim, green, red, wrap, yellow } from "./output.ts";
 
 /**
  * A form in the place of the input line: text fields, choices (←/→), checklists (Space) and buttons. ↑/↓ or Tab
  * move between them, Esc cancels. The form only edits its values; the caller decides what a button or a list does.
  */
-export type FormField =
+export type FormField = {
+  /** What the field is for, in words, under it while it has focus. */
+  note?: string;
+} & (
   | {
       type: "text";
       key: string;
@@ -19,12 +22,17 @@ export type FormField =
       /** Shown as dots (an API key). */
       secret?: boolean;
     }
-  | { type: "choice"; key: string; label: string; value: string; options: { value: string; label: string }[] }
-  | { type: "checks"; key: string; label: string; values: string[]; options: string[]; at: number };
+  /** `list`: Enter asks the caller for a list to choose from (many options, too many for ←/→). */
+  | { type: "choice"; key: string; label: string; value: string; options: { value: string; label: string }[]; list?: boolean }
+  /** `labels`: how each option shows, when not by itself. */
+  | { type: "checks"; key: string; label: string; values: string[]; options: string[]; labels?: string[]; at: number }
+);
 
 export interface Form {
   title: string;
   subtitle?: string;
+  /** Rows under the title, drawn already. */
+  text?: string[];
   fields: FormField[];
   buttons: string[];
   /** Focus: a field, or past the fields, a button. */
@@ -103,6 +111,7 @@ export function formKey(form: Form, key: string): FormAction {
       field.value = field.options[(i + step + field.options.length) % field.options.length]!.value;
       return { kind: "change", key: field.key };
     }
+    if (key === "\r" && field.list) return { kind: "list", key: field.key };
     if (key === "\r") focus(form, form.index + 1);
     return;
   }
@@ -130,19 +139,28 @@ export function formKey(form: Form, key: string): FormAction {
   return field.value !== before ? { kind: "change", key: field.key } : undefined;
 }
 
-/** The form's rows, and where the caret goes (row and column, both from 0) when a text field has focus. */
-export function formRows(form: Form, cols: number, color = true): { rows: string[]; cursor?: [number, number] } {
-  const labelW = Math.max(...form.fields.map((f) => width(f.label)));
+/**
+ * The form's rows, and where the caret goes (row and column, both from 0) when a text field has focus. With `maxRows`,
+ * a form too tall for it scrolls its fields, so the one with focus and the buttons stay in view.
+ */
+export function formRows(form: Form, cols: number, color = true, maxRows = Infinity): { rows: string[]; cursor?: [number, number] } {
+  const labelW = Math.max(0, ...form.fields.map((f) => width(f.label)));
   const valueCol = 3 + labelW + 2; // " ❯ " + label + two spaces
   const room = Math.max(10, cols - valueCol - 1);
-  const rows = [clip(" " + bold(form.title, color), cols)];
-  if (form.subtitle) rows.push(clip(" " + dim(form.subtitle, color), cols));
-  rows.push("");
+  const head = [clip(" " + bold(form.title, color), cols)];
+  if (form.subtitle) head.push(clip(" " + dim(form.subtitle, color), cols));
+  head.push(...(form.text ?? []), "");
+  // the fields, and which of their rows are of the one with focus (past them all, with a button in focus)
+  const rows: string[] = [];
+  let focused: [from: number, to: number] | undefined;
+  /** In a checklist, the row of the option it is at. */
+  let option: number | undefined;
   let cursor: [number, number] | undefined;
 
   form.fields.forEach((f, i) => {
     const on = i === form.index;
-    const head = ` ${on ? clay("❯", color) : " "} ${(on ? (s: string) => clay(bold(s, color), color) : (s: string) => s)(f.label.padEnd(labelW))}  `;
+    const from = rows.length;
+    const head = ` ${on ? clay("❯", color) : " "} ${(on ? (s: string) => clay(bold(s, color), color) : (s: string) => s)(f.label + " ".repeat(labelW - width(f.label)))}  `;
     if (f.type === "text") {
       const shown = f.value ? f.value : f.placeholder ? dim(f.placeholder, color) : "";
       const hint = on && f.hint ? "   " + dim(f.hint, color) : "";
@@ -160,46 +178,58 @@ export function formRows(form: Form, cols: number, color = true): { rows: string
       // a checklist wraps under its own column
       const items = f.options.map((o, j) => {
         const box = f.values.includes(o) ? green("◉", color) : dim("○", color);
-        const text = on && j === f.at ? clay(bold(o, color), color) : o;
-        return { text: `${box} ${text}`, w: width(o) + 2 };
+        const label = f.labels?.[j] ?? o;
+        const text = on && j === f.at ? clay(bold(label, color), color) : label;
+        return { text: `${box} ${text}`, w: width(label) + 2 };
       });
       let line = head;
       let used = 0;
-      for (const item of items) {
+      for (const [j, item] of items.entries()) {
         if (used && used + 2 + item.w > room) {
-          rows.push(line);
+          rows.push(clip(line, cols));
           line = " ".repeat(valueCol);
           used = 0;
         }
+        if (on && j === f.at) option = rows.length;
         line += (used ? "  " : "") + item.text;
         used += (used ? 2 : 0) + item.w;
       }
-      rows.push(line);
+      rows.push(clip(line, cols));
     }
+    if (on && f.note) rows.push(...wrap(f.note, room).map((l) => clip(" ".repeat(valueCol) + dim(l, color), cols)));
+    if (on) focused = [from, rows.length];
   });
 
-  rows.push("");
+  const tail = [""];
   const buttons = form.buttons.map((b, j) => {
     const on = form.index === form.fields.length + j;
     return on ? clay(bold(`[ ${b} ]`, color), color) : dim(`[ ${b} ]`, color);
   });
-  rows.push("   " + buttons.join("  "));
-  rows.push("");
+  tail.push("   " + buttons.join("  "), "");
   const m = form.message;
   if (m) {
     const paint = { busy: yellow, ok: green, error: red, info: dim }[m.kind];
     const icon = { busy: "◐", ok: "✓", error: "✕", info: "·" }[m.kind];
-    rows.push(clip(" " + paint(`${icon} ${m.text}`, color), cols));
+    tail.push(clip(" " + paint(`${icon} ${m.text}`, color), cols));
   }
   const f = form.fields[form.index];
   const keys =
     f?.type === "text"
       ? `type to edit${f.list ? " · Enter lists the choices" : ""}`
       : f?.type === "choice"
-        ? "←/→ change"
+        ? `←/→ change${f.list ? " · Enter lists the choices" : ""}`
         : f?.type === "checks"
           ? "←/→ move · Space toggles"
           : "←/→ button · Enter presses it";
-  rows.push(clip(" " + dim(`↑/↓ field · ${keys} · Esc cancel`, color), cols));
-  return { rows, cursor };
+  // too tall: the part of the fields around the one with focus
+  const space = Math.max(1, maxRows - head.length - tail.length - 1);
+  let [from, to] = focused ?? [rows.length, rows.length];
+  if (option !== undefined && to - from > space) [from, to] = [option, option + 1];
+  const start = rows.length > space ? Math.max(0, Math.min(from, Math.max(to - space, from - Math.floor(space / 2)), rows.length - space)) : 0;
+  const shown = rows.slice(start, start + space);
+  const below = rows.length - start - shown.length;
+  const hidden = start || below ? ` · ${[start && `${start} above`, below && `${below} below`].filter(Boolean).join(", ")}` : "";
+  tail.push(clip(" " + dim(`${form.fields.length ? "↑/↓ field · " : ""}${keys} · Esc cancel${hidden}`, color), cols));
+  const caret = cursor as [number, number] | undefined;
+  return { rows: [...head, ...shown, ...tail], cursor: caret && [head.length + caret[0] - start, caret[1]] };
 }

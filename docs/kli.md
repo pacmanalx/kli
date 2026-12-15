@@ -562,16 +562,16 @@ Claude Code (`qdrant-rag - search_rag (MCP)(stackbuilder)`). Se mesmo assim o `a
 parar numa recusa (o campo `denied_actions`), o Kli dá a resposta como falha (`stopped at a refused permission`), e
 não como resposta pronta.
 
-### MCP: as ferramentas, os recursos e os prompts de outros servidores (Kli 1.0.0, 1.4.0 e 1.5.0)
+### MCP: as ferramentas, os recursos e os prompts de outros servidores (Kli 1.0.0, 1.4.0 a 1.6.0)
 
 O Kli conecta a servidores **MCP** (Model Context Protocol) e oferece as ferramentas deles ao modelo, como o Claude
 Code: um RAG, o Google Chat, uma planilha, um banco. O protocolo é o de 2025-11-25, e o Kli aceita o servidor que
 responde com uma versão anterior, até a de 2024-11-05. Na 1.0 entraram só as **ferramentas** (decisão do Alexandre,
 10/12/2026); na 1.4.0, os **recursos** e os **prompts**, e o nome curto de uma ferramenta (decisões de 14/12/2026). O
 *sampling* ficou de fora, como no Claude Code, que não o oferece; a menção `@servidor:recurso` entrou na 1.5.0, e a
-*elicitation* vem depois. O código mora em
-`src/core/mcp/` (`transport.ts`, `client.ts`, `oauth.ts`, `store.ts` e `hub.ts`), sem dependência: o JSON-RPC, o
-SSE e o OAuth são escritos à mão, como os provedores.
+*elicitation*, em que o servidor pergunta à pessoa, na 1.6.0. O código mora em
+`src/core/mcp/` (`transport.ts`, `client.ts`, `elicit.ts`, `oauth.ts`, `store.ts` e `hub.ts`), sem dependência: o
+JSON-RPC, o SSE e o OAuth são escritos à mão, como os provedores.
 
 **De onde vêm os servidores.** Do `"mcpServers"` da configuração, no formato do `.mcp.json` do Claude Code, e do
 `.mcp.json` da pasta onde o `kli` roda. Um servidor do `.mcp.json` roda comandos nesta máquina ou fala com outro
@@ -651,7 +651,9 @@ ele muda. Um CLI como agente usa o MCP dele (o Claude Code, o Antigravity), não
 `KLI_MCP_TIMEOUT`, ou o `MCP_TIMEOUT` do Claude Code, em milissegundos). Um servidor que não sobe não para a sessão:
 o `/mcp` diz por quê, e o rastro grava `mcp` com o servidor, o tempo, as ferramentas ou o erro. Uma chamada não tem
 tempo-limite, como os modelos e os comandos (decisão de 03/11/2026): o Esc para, e o servidor recebe o
-`notifications/cancelled`.
+`notifications/cancelled`. Até a 1.5.0 isso não valia para um servidor HTTP: o `fetch` do Bun derruba um pedido que
+fica 5 minutos sem receber nada (medido em 15/12/2026 com o Bun 1.4.4: caiu aos 360 s; sem o limite, a resposta
+chegou aos 390 s).
 
 **O que o modelo ouve.** O prompt de sistema diz para usar ferramentas só quando o pedido é sobre os arquivos da
 pasta ou precisa de um comando, e isso afastaria o modelo de um RAG. Com servidores conectados (e fora do plan),
@@ -722,6 +724,52 @@ nome curto vale quando uma ferramenta só, entre os servidores conectados, se ch
 escolhe: a resposta diz os nomes inteiros (`search is a tool of more than one MCP server: call it by its whole name,
 mcp__chat__search or mcp__rag__search.`). As ferramentas do próprio Kli nunca são tomadas: o `Read` de um servidor só
 pelo nome inteiro.
+
+**O servidor pergunta à pessoa** (*elicitation*, Kli 1.6.0). No meio de uma chamada, um servidor pode precisar de
+algo que só a pessoa tem: um dado, uma escolha, um login noutro serviço. A pergunta aparece no lugar do prompt, com o
+nome do servidor no título, e a resposta vai para ele, não para o modelo. Ela vem de dois jeitos:
+
+- **Um formulário.** Cada campo é um texto, um número, um sim ou não, uma escolha ou uma lista de escolhas, e começa
+  com o valor que o servidor sugere. O `*` marca os obrigatórios, e o que o campo pede aparece nele (`a whole number,
+  18 or more`). Uma escolha sem sugestão começa em `choose one`: quem escolhe é a pessoa. Com mais de seis opções, o
+  Enter abre uma lista que filtra. O **Send** confere tudo antes de mandar e, se algo não serve, volta ao campo e diz
+  por quê (`✕ age must be 18 or more`).
+- **Uma página,** para o que não deve passar pelo Kli (uma chave, um login, um pagamento). O Kli mostra o endereço
+  inteiro, com o site em negrito, e só abre o navegador depois do sim. Ele avisa do que é estranho: letras de outro
+  alfabeto no nome do site, algo antes de um `@`, `http` sem cifra. Só abre `http` e `https`, e nunca busca a página
+  por conta própria. O endereço fica na conversa, para quem está noutra máquina.
+
+**Decline** é um não, e o **Esc** deixa a pergunta sem resposta; nos dois casos o servidor decide o que fazer, e a
+chamada segue. O **Ctrl+C** para o turno inteiro. Na conversa fica o que foi perguntado e o que a pessoa mandou. O
+rastro guarda a pergunta, os nomes dos campos (ou o site) e o que se fez, **nunca a resposta**; mas o que o servidor
+repetir no resultado da ferramenta vai ao modelo e ao rastro, como qualquer resultado.
+
+Alguns servidores, em vez de perguntar, recusam a chamada até que uma página seja aberta (o erro `-32042`). O Kli
+pergunta, abre, espera e faz a chamada de novo: sozinho quando o servidor avisa que a página acabou, ou quando a
+pessoa diz **I'm done, go on**.
+
+As regras que protegem quem está no terminal:
+
+- **Só durante uma chamada.** Uma pergunta que chega sem nada pedido ao servidor é recusada: ela tomaria o teclado de
+  quem está digitando. As teclas dos primeiros 300 ms também não respondem nada.
+- **Uma de cada vez,** na mesma fila das permissões, também com um `parallel foreach`.
+- **Três recusas seguidas** na mesma chamada, e as próximas recebem um não sem aparecer: um servidor que insiste
+  prenderia a tela.
+- **O texto do servidor vem limpo** de cores, de movimentos do cursor e de letras invisíveis: nada do que ele escreve
+  passa por algo que o Kli diz.
+
+**O Kli espera a resposta sem limite, mas o servidor pode ter o dele:** o SDK oficial do MCP desiste em 1 minuto, se
+quem fez o servidor não mudou isso. A pergunta então sai da tela, e a conversa diz `it no longer waits for an answer`.
+
+**Sem terminal** (`kli -p`, `kli run`), toda pergunta recebe um não, e o stderr diz qual foi. Se a chamada depende de
+uma página, ela falha com o endereço.
+
+Um servidor feito com o SDK de Java até a 0.17.0 não entende os dois modos e recusa a conexão. O Claude Code pede uma
+opção na configuração (`bareElicitationCapability`); o Kli tenta de novo sozinho, só com os formulários.
+
+**Conferido com o servidor de referência do MCP** (`@modelcontextprotocol/server-everything` 2.4.1, 15/12/2026): o
+formulário com os 13 campos, de todos os tipos, duas perguntas na mesma chamada, a página e a chamada que espera por ela, na tela,
+no `kli -p` e num runbook. O caso do Java só foi testado com um servidor falso.
 
 **Os comandos.** `kli mcp` (ou `kli mcp list`) conecta a cada servidor e diz como ele está (`connected · 13 tools · 4
 prompts · 4 resources`); `kli mcp get <nome>` mostra as instruções, as ferramentas, os prompts como se digitam e os
@@ -2752,8 +2800,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 2. **Conhecimento:** RAG primeiro. O caminho desenhado é o balizamento das stacks (seção "Balizamento (`ground`):
    desenho").
 3. **Escada de modelos:** degrau barato primeiro, sobe quando a chamada vem inválida; taxa de subida medida no rastro.
-4. **MCP:** as ferramentas (Kli 1.0.0), os recursos e os prompts (1.4.0) e a menção com `@` (1.5.0) estão feitos.
-   Faltam a *elicitation* e uma forma de oferecer só parte das ferramentas de um servidor. O *sampling* fica de fora.
+4. **MCP:** as ferramentas (Kli 1.0.0), os recursos e os prompts (1.4.0), a menção com `@` (1.5.0) e a *elicitation*
+   (1.6.0) estão feitos. Falta uma forma de oferecer só parte das ferramentas de um servidor. O *sampling* fica de fora.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a

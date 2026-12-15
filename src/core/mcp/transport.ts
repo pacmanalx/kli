@@ -34,6 +34,17 @@ export class McpAuthError extends Error {
   }
 }
 
+/** An HTTP server answered with an error: its status, and what it said. */
+export class McpHttpError extends Error {
+  override name = "McpHttpError";
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** An HTTP server forgot the session (404 with Mcp-Session-Id): a new initialize starts another. */
 export class McpSessionGone extends Error {
   override name = "McpSessionGone";
@@ -181,6 +192,12 @@ export class StdioTransport implements Transport {
   }
 }
 
+/**
+ * Bun gives up on a request five minutes after its last byte: a call has no limit in Kli, and one that waits for the
+ * person's answer says nothing meanwhile (measured with Bun 1.4.4, 15/12/2026).
+ */
+const NO_LIMIT = { timeout: false } as const;
+
 /** What an HTTP server's sign-in gives: the token to send, and a way to get a new one when it is refused. */
 export interface HttpAuth {
   token(): Promise<string | undefined>;
@@ -222,7 +239,7 @@ export class HttpTransport implements Transport {
     const headers = await this.headersFor({ "Content-Type": "application/json", Accept: "application/json, text/event-stream" });
     let res: Response;
     try {
-      res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(m), ...(signal && { signal }) });
+      res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(m), ...NO_LIMIT, ...(signal && { signal }) });
     } catch (e) {
       if ((e as Error).name === "AbortError") throw e;
       throw new Error(`cannot reach ${this.url}: ${(e as Error).message}`);
@@ -245,7 +262,7 @@ export class HttpTransport implements Transport {
     }
     if (!res.ok) {
       const text = (await res.text().catch(() => "")).trim().replace(/\s+/g, " ").slice(0, 300);
-      throw new Error(`${res.status} ${res.statusText}${text ? `: ${text}` : ""}`);
+      throw new McpHttpError(res.status, `${res.status} ${res.statusText}${text ? `: ${text}` : ""}`);
     }
     return res;
   }
@@ -283,7 +300,7 @@ export class HttpTransport implements Transport {
     const controller = (this.listening = new AbortController());
     void (async () => {
       try {
-        const res = await fetch(this.url, { method: "GET", headers: await this.headersFor({ Accept: "text/event-stream" }), signal: controller.signal });
+        const res = await fetch(this.url, { method: "GET", headers: await this.headersFor({ Accept: "text/event-stream" }), ...NO_LIMIT, signal: controller.signal });
         if (!res.ok || !res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return void (await res.body?.cancel());
         for await (const e of sseEvents(res.body)) this.deliver(e.data);
       } catch {}

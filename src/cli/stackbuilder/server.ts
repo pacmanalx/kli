@@ -270,7 +270,8 @@ export function startBuilder(core: Core, options: BuilderOptions = {}): Builder 
 
 /** Opens an address in the person's browser; false when there is no way to here. */
 export function openInBrowser(url: string): boolean {
-  const command = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
+  // never through cmd on Windows: it would run what comes after an & in an address, and an MCP server can choose one
+  const command = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : ["xdg-open", url];
   try {
     Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
     return true;
