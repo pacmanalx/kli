@@ -1,8 +1,8 @@
 /**
  * The release binaries, what a GitHub release carries: macOS and Linux, arm64 and x64, in dist/release, with their
- * SHA-256 sums. `bun build --compile` reaches every target from one machine; on macOS the darwin ones come out signed
- * (ad hoc), which Apple silicon needs to run them, so the release is built on a Mac. The VS Code extension's .vsix
- * goes with them (scripts/vsix.ts).
+ * SHA-256 sums. `bun build --compile` reaches every target from one machine, and signs the darwin-arm64 one (ad hoc),
+ * which Apple silicon needs to run it, on Linux as on a Mac: the release is built on Linux. The VS Code extension's
+ * .vsix goes with them (scripts/vsix.ts).
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
