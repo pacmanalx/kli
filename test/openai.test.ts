@@ -66,6 +66,17 @@ test("nothing listening becomes a connection ProviderError", async () => {
   expect(e.message).toContain("cannot connect");
 });
 
+test("a server that falls in the middle is a lost connection, not Bun's advice about fetch()", async () => {
+  const { createServer } = await import("node:net");
+  const falls = createServer((s) => void s.on("data", () => s.resetAndDestroy()).on("error", () => {}));
+  await new Promise<void>((ok) => falls.listen(0, "127.0.0.1", ok));
+  const url = `http://127.0.0.1:${(falls.address() as { port: number }).port}`;
+  const e = await new OpenAIProvider("falls", { type: "openai", url: `${url}/v1`, model: "m" }).chat({ messages: [] }).catch((x) => x);
+  falls.close();
+  expect(e).toBeInstanceOf(ProviderError);
+  expect(e.message).toContain(`lost the connection to ${url}`);
+});
+
 test("a server's own instructions go at the end of the system message, or make one", async () => {
   const { openaiMessages } = await import("../src/core/providers/openai.ts");
   const { connectionNow } = await import("../src/core/locations.ts");

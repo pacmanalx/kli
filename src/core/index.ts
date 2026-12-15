@@ -17,6 +17,9 @@ import type { Workspace } from "./tools.ts";
 import { Trace, type TraceSink } from "./trace.ts";
 import { ConfigError, type Config, type ProviderConfig, type SourceConfig, type StackConfig } from "./types.ts";
 
+/** How long `kli check` and the editor's Test wait for a model's word. Only they do: an answer has no limit. */
+const CHECK_MS = 45_000;
+
 /** Kli's core, kept apart from the terminal surface. */
 export class Core {
   readonly router: Router;
@@ -113,13 +116,15 @@ export class Core {
     }
     if (!info.ready) return { ok: false, skipped: true, error: info.auth, target };
     const started = performance.now();
+    let limit: AbortSignal | undefined;
     try {
       const provider = config === this.config ? await this.router.connect(target) : createProvider(target.label, await this.connection(target, config));
-      const r = await provider.chat({ messages: [{ role: "user", content: "Reply with just the word: ok" }], signal: AbortSignal.timeout(45_000) });
+      const r = await provider.chat({ messages: [{ role: "user", content: "Reply with just the word: ok" }], signal: (limit = AbortSignal.timeout(CHECK_MS)) });
       const [serves, slots] = await Promise.all([this.servesOther(target, config), this.slotsOff(target, config)]);
       return { ok: true, ms: Math.round(performance.now() - started), reply: r.text.trim(), target, ...(serves && { serves }), ...(slots && { slots }) };
     } catch (e) {
-      return { ok: false, ms: Math.round(performance.now() - started), error: (e as Error).message, target };
+      const error = limit?.aborted ? `no answer in ${CHECK_MS / 1000} s` : (e as Error).message;
+      return { ok: false, ms: Math.round(performance.now() - started), error, target };
     }
   }
 

@@ -12,12 +12,21 @@ export function errorMessage(body: string): string {
   return body.trim().slice(0, 300);
 }
 
+/**
+ * Bun gives up on a request that gets no byte for five minutes, before the answer or in the middle of it, and only
+ * this turns that off (measured with Bun 1.4.4, 15/12/2026: it fell at 360 s). For what has no limit in Kli: a model's
+ * answer, and an MCP call. A machine that is gone is still noticed, in 72 s: TCP's keepalive starts asking at 60.
+ */
+export const NO_LIMIT = { timeout: false } as const;
+
 export function describeFailure(e: unknown, url: string, timeoutMs?: number): string {
   if (e instanceof Error) {
-    if (e.name === "TimeoutError") return `timed out after ${(timeoutMs ?? 0) / 1000}s`;
+    if (e.name === "TimeoutError") return timeoutMs ? `timed out after ${timeoutMs / 1000}s` : "timed out";
     if (e.name === "AbortError") return "interrupted";
     const code = (e as { code?: string }).code;
     if (code === "ECONNREFUSED" || code === "ConnectionRefused") return `cannot connect to ${new URL(url).origin}`;
+    // the server fell, or the machine is gone (TCP's keepalive found nobody)
+    if (code === "ECONNRESET") return `lost the connection to ${new URL(url).origin}`;
     return e.message;
   }
   return String(e);
@@ -48,6 +57,7 @@ export async function streamSse(r: StreamRequest): Promise<void> {
       headers: { "Content-Type": "application/json", ...r.headers },
       body: JSON.stringify(r.body),
       signal: r.signal,
+      ...NO_LIMIT,
     });
   } catch (e) {
     throw new ProviderError(r.provider, describeFailure(e, r.url));

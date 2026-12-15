@@ -328,8 +328,8 @@ Google, as duas causas), e não pede outro login: ele seria recusado igual.
 - **Onde valem:** a conversa (tela cheia e `kli -p`) e as tarefas `!("…")` do runbook. Não em nó de stack nem em
   cópia do `superpose`: o servidor age fora da cerca. Um CLI como agente usa o MCP dele.
 - **Tempo:** a partida tem 30 s (`KLI_MCP_TIMEOUT` ou `MCP_TIMEOUT`, em ms); a chamada não tem tempo-limite, só o Esc
-  (que manda `notifications/cancelled`). Um servidor stdio para com o Kli (fim da entrada, TERM e KILL no grupo, e o
-  gancho de `exit` para o que sobrar).
+  (que manda `notifications/cancelled`); por HTTP, o `NO_LIMIT` desliga o limite do `fetch` do Bun. Um servidor
+  stdio para com o Kli (fim da entrada, TERM e KILL no grupo, e o gancho de `exit` para o que sobrar).
 - **A nota do sistema** (`mcpNote`, `session.ts`) existe porque o sistema manda usar ferramentas só para a pasta ou um
   comando. Medida em 10/12/2026 com quatro modelos locais (`docs/kli.md`, "MCP"): 109 de 120 com e sem ela; o lfm3
   ganhou 2, o gpt-oss perdeu 1 chamando o nome curto que as instruções de um servidor citam. Mudou a nota, a descrição
