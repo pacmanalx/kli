@@ -1,4 +1,4 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -23,6 +23,7 @@ import { agentListed, jobView, jobViewKey, jobViewRows, LISTED_LINES, type Follo
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
 import { openBrowser } from "./model-browser.ts";
+import { answered, arriving, formQuestion, pageQuestion, pageWait } from "./elicit-view.ts";
 import { askApproval, openMcp, stateWords, type OverlayHost } from "./mcp-view.ts";
 import { diffRows, permissionOverlay } from "./permission.ts";
 import { runYourself, shellNote } from "./shell-mode.ts";
@@ -1115,15 +1116,18 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     schedule();
   }
 
-  // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
-  // an edit opens in the linked editor too, and an answer there takes the question off the screen (`signal`)
-  workspace.ask = (request, signal) =>
-    new Promise((resolve) => {
+  /**
+   * A question in the place of the prompt, with the clock of the tool at work stopped until the answer. `signal`: the
+   * question is no longer needed (answered elsewhere, taken back), and `gone` is then its answer.
+   */
+  function question<T>(what: string, overlayOf: (end: (answer: T) => void) => Overlay, gone: T, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) return Promise.resolve(gone);
+    return new Promise((resolve) => {
       const before = status;
-      status = { kind: "asking", what: request.title };
+      status = { kind: "asking", what };
       asked = working;
       let over = false;
-      const end = (answer: Answer) => {
+      const end = (answer: T) => {
         if (over) return;
         over = true;
         overlays = overlays.filter((o) => o !== overlay);
@@ -1133,11 +1137,46 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         schedule();
         resolve(answer);
       };
-      const overlay = permissionOverlay(request, end, request.file && link ? link.name : undefined);
-      signal?.addEventListener("abort", () => end("no"), { once: true });
+      const overlay = overlayOf(end);
+      signal?.addEventListener("abort", () => end(gone), { once: true });
       overlays.push(overlay);
       schedule();
     });
+  }
+
+  // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
+  // an edit opens in the linked editor too, and an answer there takes the question off the screen (`signal`)
+  workspace.ask = (request, signal) => question<Answer>(request.title, (end) => permissionOverlay(request, end, request.file && link ? link.name : undefined), "no", signal);
+
+  // what an MCP server asks in the middle of a call comes here too, in the same line as the permissions
+  if (workspace.mcp) {
+    // `left`: the answer when the person stops the whole turn (Ctrl+C)
+    const put = <T>(what: string, overlayOf: (end: (answer: T) => void) => Overlay, left: T, gone: T, signal: AbortSignal) =>
+      workspace.inTurn(() =>
+        question<T>(
+          what,
+          (end) =>
+            arriving(overlayOf(end), () => {
+              end(left);
+              controller?.abort();
+            }),
+          gone,
+          signal,
+        ),
+      );
+    workspace.mcp.elicitor = {
+      ask: async (request, signal) => {
+        const gone: ElicitAnswer = { action: "cancel" };
+        const answer = await put<ElicitAnswer>(`${request.server} asks you`, (end) => (request.mode === "form" ? formQuestion(request, end) : pageQuestion(request, end)), { action: "cancel" }, gone, signal);
+        // the address is in the conversation too, for a machine whose browser is not at hand (ssh)
+        if (request.mode === "url" && answer.action === "accept") openInBrowser(request.url);
+        entries.push({ kind: "info", text: "", blocks: answered(request, answer, answer === gone), apart: true });
+        schedule();
+        return answer;
+      },
+      wait: (page, signal) => put(`finish at ${page.host}`, (end) => pageWait(page, end), false, false, signal),
+    };
+  }
 
   /** The editor's part of the footer: the file in front and the lines selected, which go with the next message. */
   function editorNote(): string {

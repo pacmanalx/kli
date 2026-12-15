@@ -1,6 +1,6 @@
 ---
 name: kli-ferramentas
-description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash, Diagnostics), dos servidores MCP, da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md, dos CLIs como agentes e do editor ligado (/ide, KLI_IDE) e da menção com @. Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts, editor.ts, src/core/mcp/, mcp-view.ts, mcp-command.ts, mentions.ts, mention-menu.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
+description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash, Diagnostics), dos servidores MCP, da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md, dos CLIs como agentes e do editor ligado (/ide, KLI_IDE) e da menção com @. Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts, editor.ts, src/core/mcp/, elicit-view.ts, mcp-view.ts, mcp-command.ts, mentions.ts, mention-menu.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
 ---
 
 # Kli · Ferramentas e permissão
@@ -298,13 +298,13 @@ O `kli` aberto no terminal do VS Code conversa com a janela, como o Claude Code.
   binário da branch no `kli.path`, um Edit aceito pelo ✓ e recusado pelo ✗, o Enter do terminal fechando a aba e o
   `kli.ide` desligando a trava.
 
-## 9. MCP (Kli 1.0.0, 1.4.0 e 1.5.0)
+## 9. MCP (Kli 1.0.0, 1.4.0 a 1.6.0)
 
 O que o MCP faz e por quê está no `docs/kli.md` ("MCP: as ferramentas, os recursos e os prompts de outros
 servidores"). As decisões são do Alexandre (10/12/2026): servidores da configuração (`mcpServers`) e do `.mcp.json` da
 pasta, com aprovação; um `allow` por servidor; stdio, HTTP e OAuth na 1.0. Em 14/12/2026 (Kli 1.4.0): os recursos
 (ler pergunta), os prompts como comandos e o nome curto; o *sampling* fica de fora. A menção `@` entrou na 1.5.0,
-junto com a de arquivos (seção 7); a *elicitation* vem depois. O OAuth do Google foi conferido no Gmail de verdade no mesmo dia: o cliente precisa da
+junto com a de arquivos (seção 7), e a *elicitation*, na 1.6.0. O OAuth do Google foi conferido no Gmail de verdade no mesmo dia: o cliente precisa da
 opção de agente de IA, e o projeto, do serviço MCP do produto; sem um deles, o Google recusa todo token com um
 `invalid_token` genérico. Um token recusado mesmo depois de renovado deixa o servidor `failed`, com o porquê (no
 Google, as duas causas), e não pede outro login: ele seria recusado igual.
@@ -357,6 +357,25 @@ Google, as duas causas), e não pede outro login: ele seria recusado igual.
   Kli (Read, Bash, Diagnostics, as dos recursos) nunca é tomada por uma de servidor com o mesmo nome.
 - **A recusa sem terminal** só sugere o `--permission-mode acceptEdits` quando é uma edição (escopo `edits`): para um
   comando ou uma ferramenta MCP ele não serve, e um modelo repetia a dica errada.
+- **A lista de recursos vai ao modelo sem os ícones** (`forModel` em `hub.ts`, Kli 1.6.0): o servidor de referência
+  manda cada um em base64, e a lista dele caiu de 17.022 para 3.390 caracteres sem eles.
+- **A *elicitation*** (Kli 1.6.0, `src/core/mcp/elicit.ts`, o `elicit` do `client.ts`, o `put` e o `visit` do `hub.ts`
+  e `src/cli/elicit-view.ts`; o que faz está no `docs/kli.md`, "O servidor pergunta à pessoa"). O que não se afrouxa
+  sem o Alexandre:
+  - **a página só abre com um sim,** depois do endereço inteiro à vista, e só `http` e `https`. O Kli nunca busca o
+    endereço, nem para ver o título;
+  - **uma pergunta só vale durante uma chamada, uma leitura ou um prompt** (`WORK` e `working`); fora disso, erro;
+  - **a resposta nunca vai ao rastro** nem, pelo Kli, ao modelo: o evento `elicit` leva a pergunta, os campos ou o
+    site, e a ação;
+  - **todo texto do servidor passa pelo `said`** antes da tela (cores, cursor, letras invisíveis);
+  - **quem põe a pergunta na tela é o `hub.elicitor`,** que a `tui.ts` liga, pela fila do `Workspace.inTurn` (a das
+    permissões) e com o `arriving` (os primeiros 300 ms e o Ctrl+C). Sem `elicitor`, a resposta é `decline`. Uma tela
+    nova liga o seu; não responda `accept` em lugar nenhum sem uma pessoa;
+  - **`timeout: false` nos pedidos HTTP** (`NO_LIMIT`): sem ele, o Bun derruba a chamada que espera a pessoa por 5 min.
+
+  Testes em `test/elicit.test.ts`, com o `FAKE_MCP_ASK` do `fake-mcp.ts`. Para conferir de verdade, o
+  `@modelcontextprotocol/server-everything` tem o formulário com todos os campos e as páginas; ponha um `open` falso no
+  `PATH`, senão o navegador de quem desenvolve abre.
 - **Muitas ferramentas pesam:** um servidor de planilha com 62 ferramentas soma ~13 mil tokens por pedido, mais que a
   janela de 4 mil de um modelo do Ollama, que corta o começo sem dizer. Uma lista de ferramentas por servidor e a busca
   de ferramentas do Claude Code são propostas, não decisões.

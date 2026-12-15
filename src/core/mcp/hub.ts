@@ -7,10 +7,11 @@ import type { ToolSpec } from "../providers/provider.ts";
 import { secret } from "../secrets.ts";
 import type { TraceSink } from "../trace.ts";
 import { ConfigError, type McpServerConfig } from "../types.ts";
-import { McpClient, type McpCallResult, type McpContent, type McpPrompt, type McpPromptResult, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpTool } from "./client.ts";
+import { McpClient, McpError, type McpCallResult, type McpContent, type McpPrompt, type McpPromptResult, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpTool } from "./client.ts";
+import { elicitRequest, requiredPages, type ElicitAnswer, type Elicitor, type ElicitPage, type ElicitRequest } from "./elicit.ts";
 import { accessToken, isGoogle, login, type LoginHooks, type OAuthOptions } from "./oauth.ts";
 import { McpStore } from "./store.ts";
-import { HttpTransport, McpAuthError, McpSessionGone, StdioTransport, type Transport } from "./transport.ts";
+import { HttpTransport, McpAuthError, McpHttpError, McpSessionGone, StdioTransport, type Transport } from "./transport.ts";
 
 /**
  * The MCP servers of a session: the config's and the approved ones of the folder's .mcp.json. They start together,
@@ -196,6 +197,8 @@ interface Entry {
   challenge?: string;
   /** The connection being made, so a second ask waits for it. */
   connecting?: Promise<void>;
+  /** It refused "elicitation" with its modes by name, and took it bare (forms alone). */
+  bare?: boolean;
 }
 
 export interface HubOptions {
@@ -209,6 +212,12 @@ export interface HubOptions {
   trace?: TraceSink;
 }
 
+/** The server answered initialize with an error of its own (not a sign-in, nor silence). */
+const refusedHandshake = (err: Error) => err instanceof McpError || (err instanceof McpHttpError && (err.status === 400 || err.status >= 500));
+
+/** A resource as the model lists it: without its icons, which are pictures for a screen, and the server's own notes. */
+const forModel = (r: McpResource | McpResourceTemplate): object => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "icons" && k !== "_meta"));
+
 /** What to do about the ${VAR}s of a server that nothing fills in. */
 const needs = (missing: string[]) => `needs ${[...new Set(missing)].join(", ")}: put ${new Set(missing).size > 1 ? "them" : "it"} in ~/.kli/.env (or the environment)`;
 
@@ -216,6 +225,12 @@ export class McpHub {
   readonly store: McpStore;
   /** Something changed (a server connected, failed, its tools changed): the screen draws again. */
   onChange?: () => void;
+  /** The screen that puts the servers' questions to the person; without one (kli -p, kli run), each is declined. */
+  elicitor?: Elicitor;
+  /** A question declined because there is no screen to put it on. */
+  onUnasked?: (request: ElicitRequest) => void;
+  /** The pages the person has open for a call that waits for them, by server and id: aborted when the server says one is done. */
+  private readonly pages = new Map<string, AbortController>();
   /** Why the folder's .mcp.json could not be read. */
   readonly projectError?: string;
   private readonly entries = new Map<string, Entry>();
@@ -340,10 +355,12 @@ export class McpHub {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), limit);
       let client: McpClient | undefined;
-      try {
-        client = new McpClient(this.transport(e), this.options.root, this.options.version);
+      const open = async (bare: boolean) => {
+        client = new McpClient(this.transport(e), this.options.root, this.options.version, bare);
         const c = client;
         c.onListChanged = () => this.changed();
+        c.onElicit = (params, signal) => this.elicit(e, params, signal);
+        c.onPageDone = (id) => this.pages.get(`${e.name}/${id}`)?.abort();
         c.onClose = (why) => {
           if (e.client !== c || this.closed) return;
           e.client = undefined;
@@ -354,6 +371,19 @@ export class McpHub {
         };
         await c.connect(controller.signal).catch((err: Error) => {
           throw controller.signal.aborted ? new Error(`it did not answer in ${Math.round(limit / 1000)} s`) : err;
+        });
+        return c;
+      };
+      try {
+        // a server that cannot read the modes of elicitation refuses the whole handshake (Java's SDK up to 0.17.0)
+        const c = await open(!!e.bare).catch(async (err: Error) => {
+          if (e.bare || !refusedHandshake(err)) throw err;
+          await client?.close().catch(() => {});
+          const again = await open(true).catch(() => {
+            throw err; // it was not that: what it said first is why
+          });
+          e.bare = true;
+          return again;
         });
         if (c.transport instanceof HttpTransport) c.transport.listen();
         e.client = c;
@@ -511,7 +541,7 @@ export class McpHub {
     const t = this.lookup(name);
     if (!t) return { ok: false, output: `There is no MCP tool called ${name}.`, summary: "unknown tool" };
     const progress = onOutput && ((message: string) => onOutput(message + "\n"));
-    const got = await this.guarded(this.entries.get(t.server)!, (c) => c.call(t.tool.name, input, signal, progress));
+    const got = await this.guarded(this.entries.get(t.server)!, (c) => c.call(t.tool.name, input, signal, progress), signal);
     if ("failed" in got) return got.failed;
     const r: McpCallResult = got.value;
     const text = resultText(r);
@@ -524,17 +554,29 @@ export class McpHub {
   /**
    * Asks a server something: one over HTTP that forgot the session gets a new one, and the question goes once more;
    * one that asks for a sign-in is marked so. Those, and a server not connected, are a failed result for the model;
-   * anything else (the server's own error, Esc) is thrown.
+   * anything else (the server's own error, Esc) is thrown. A question that waits for pages the person has to open goes
+   * again once they are done.
    */
-  private async guarded<T>(e: Entry, ask: (c: McpClient) => Promise<T>): Promise<{ value: T } | { failed: { ok: false; output: string; summary: string } }> {
+  private async guarded<T>(e: Entry, ask: (c: McpClient) => Promise<T>, signal?: AbortSignal): Promise<{ value: T } | { failed: { ok: false; output: string; summary: string } }> {
     if (!e.client) return { failed: { ok: false, output: `The MCP server ${e.name} is not connected${e.why ? `: ${e.why}` : ""}.`, summary: `${e.name} is not connected` } };
+    const asked = async () => {
+      for (;;)
+        try {
+          return { value: await ask(e.client!) };
+        } catch (err) {
+          const pages = requiredPages(e.name, err);
+          if (!pages) throw err;
+          await this.visit(pages, signal);
+          if (!e.client) throw new Error(e.why ?? "it is not connected any more");
+        }
+    };
     try {
-      return { value: await ask(e.client) };
+      return await asked();
     } catch (err) {
       if (err instanceof McpSessionGone) {
         await this.reconnect(e.name);
         if (!e.client) return { failed: { ok: false, output: `The MCP server ${e.name} went away: ${e.why ?? "it did not connect again"}.`, summary: `${e.name} went away` } };
-        return { value: await ask(e.client) };
+        return await asked();
       }
       if (err instanceof McpAuthError) {
         this.authFailed(e, err);
@@ -543,6 +585,62 @@ export class McpHub {
         return { failed: { ok: false, output: `The MCP server ${e.name} asks for a sign-in: the person signs in with /mcp (or kli mcp login ${e.name}).`, summary: "needs a sign-in" } };
       }
       throw err;
+    }
+  }
+
+  /** A server's question in the middle of a call: read, put to the person, and kept in the trace (never what was answered). */
+  private async elicit(e: Entry, params: unknown, signal: AbortSignal): Promise<ElicitAnswer> {
+    let request: ElicitRequest;
+    try {
+      request = elicitRequest(e.name, params);
+    } catch (err) {
+      this.options.trace?.record({ type: "elicit", server: e.name, mode: "unknown", action: "refused", ms: 0, error: (err as Error).message });
+      throw err;
+    }
+    return this.put(request, signal);
+  }
+
+  private async put(request: ElicitRequest, signal: AbortSignal): Promise<ElicitAnswer> {
+    const t0 = performance.now();
+    if (!this.elicitor) this.onUnasked?.(request);
+    const answer: ElicitAnswer = this.elicitor ? await this.elicitor.ask(request, signal) : { action: "decline" };
+    this.options.trace?.record({
+      type: "elicit",
+      server: request.server,
+      mode: request.mode,
+      action: answer.action,
+      ms: Math.round(performance.now() - t0),
+      ...(request.mode === "form" ? { fields: request.fields.map((f) => f.key) } : { host: request.host }),
+      content: request.message,
+    });
+    return answer;
+  }
+
+  /**
+   * The pages a call waits for (the error -32042): each with the person's yes before it opens, then the wait, which
+   * ends when the server says the page is done or the person says so. Without both, the call fails with why.
+   */
+  private async visit(pages: ElicitPage[], signal?: AbortSignal): Promise<void> {
+    const stopped = () => {
+      if (signal?.aborted) throw Object.assign(new Error("stopped"), { name: "AbortError" });
+    };
+    for (const page of pages) {
+      const key = `${page.server}/${page.id}`;
+      const done = new AbortController();
+      const over = signal ? AbortSignal.any([signal, done.signal]) : done.signal;
+      this.pages.set(key, done);
+      try {
+        const answer = await this.put(page, over);
+        stopped();
+        if (done.signal.aborted) continue;
+        if (!this.elicitor) throw new Error(`the person has to open a page first, and there is no terminal to ask: ${page.url}${page.message ? ` (${page.message})` : ""}`);
+        if (answer.action !== "accept") throw new Error(`it needs a page opened first (${page.host}), and the person said no`);
+        const again = await this.elicitor.wait(page, over);
+        stopped();
+        if (!again && !done.signal.aborted) throw new Error(`it needs what the person does at ${page.host}, and they gave up on it`);
+      } finally {
+        this.pages.delete(key);
+      }
     }
   }
 
@@ -605,7 +703,7 @@ export class McpHub {
           problems.push(got.failed.output);
           continue;
         }
-        items.push(...got.value.resources.map((r) => ({ server: e.name, ...r })), ...got.value.templates.map((t) => ({ server: e.name, ...t })));
+        items.push(...[...got.value.resources, ...got.value.templates].map((r) => ({ server: e.name, ...forModel(r) })));
       } catch (err) {
         if ((err as Error).name === "AbortError") throw err;
         problems.push(`The MCP server ${e.name} could not list its resources: ${(err as Error).message}`);
@@ -629,7 +727,7 @@ export class McpHub {
     if (e.client && !e.client.hasResources) return { ok: false, output: `The MCP server ${server} has no resources.`, summary: `${server} has no resources` };
     let got;
     try {
-      got = await this.guarded(e, (c) => c.read(uri, signal));
+      got = await this.guarded(e, (c) => c.read(uri, signal), signal);
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       return { ok: false, output: `The MCP server ${server} could not read ${uri}: ${(err as Error).message}`, summary: `error: ${(err as Error).message.slice(0, 80)}` };
@@ -657,7 +755,7 @@ export class McpHub {
     const e = this.entry(p.server);
     let got;
     try {
-      got = await this.guarded(e, (c) => c.prompt(p.prompt.name, args, signal));
+      got = await this.guarded(e, (c) => c.prompt(p.prompt.name, args, signal), signal);
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       throw new Error(`${p.server} could not give the prompt ${p.prompt.name}: ${(err as Error).message}`);

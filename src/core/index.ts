@@ -351,6 +351,7 @@ export {
   type McpServerStatus,
   type McpState,
 } from "./mcp/hub.ts";
+export { fieldHint, formContent, type ElicitAnswer, type ElicitField, type ElicitForm, type Elicitor, type ElicitPage, type ElicitRequest } from "./mcp/elicit.ts";
 export { OAuthError } from "./mcp/oauth.ts";
 export { McpStore } from "./mcp/store.ts";
 export { PROTOCOL as MCP_PROTOCOL } from "./mcp/client.ts";

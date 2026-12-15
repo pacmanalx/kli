@@ -35,6 +35,7 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   OAuth client you make, marked for an AI agent). Each tool asks before it runs, unless the server's `allow` lists it.
   A server's resources are read with `ListMcpResourcesTool` and `ReadMcpResourceTool` (reading asks too), and its
   prompts are commands: `/mcp__docs__review a.ts`. `@docs:docs://kli/install` puts a resource in your message.
+  When a server needs something from you in the middle of a call, it asks with a form or a page to open (elicitation).
   `kli mcp` adds, lists and signs in; `/mcp` shows them in a session.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
@@ -420,9 +421,9 @@ Kli is also a lab: a behavior that depends on a model is measured before it ship
 
 ## Status
 
-Kli 1.5. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
-is described to the model, not sent. Of MCP: tools, resources (with `@server:resource` too) and prompts;
-elicitation comes later, and sampling is left out, as in Claude Code.
+Kli 1.6. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
+is described to the model, not sent. Of MCP: tools, resources (with `@server:resource` too), prompts and
+elicitation (a server's questions to you); sampling is left out, as in Claude Code.
 
 The docs that describe every behavior and the reasons behind it are in Portuguese:
 [`docs/kli.md`](docs/kli.md). The program itself, its messages and its code are in English.

@@ -36,8 +36,9 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   pedem um cliente OAuth feito por você, marcado para agente de IA). Cada ferramenta pergunta antes de rodar, a não
   ser que o `allow` do servidor a libere. Os recursos de um servidor são lidos com o `ListMcpResourcesTool` e o
   `ReadMcpResourceTool` (ler também pergunta), e os prompts dele viram comandos: `/mcp__docs__review a.ts`.
-  `@docs:docs://kli/install` põe um recurso na mensagem. `kli mcp` cadastra, lista e entra; `/mcp` mostra os
-  servidores numa sessão.
+  `@docs:docs://kli/install` põe um recurso na mensagem. Quando um servidor precisa de algo seu no meio de uma chamada,
+  ele pergunta, por um formulário ou por uma página a abrir (*elicitation*). `kli mcp` cadastra, lista e entra; `/mcp`
+  mostra os servidores numa sessão.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -425,9 +426,10 @@ em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
 
 ## Estado
 
-Kli 1.5. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
+Kli 1.6. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
 ferramenta MCP são descritos ao modelo, não mandados. Do MCP: as ferramentas, os recursos (também com
-`@servidor:recurso`) e os prompts; a *elicitation* vem depois, e o *sampling* fica de fora, como no Claude Code.
+`@servidor:recurso`), os prompts e a *elicitation* (o servidor pergunta a você); o *sampling* fica de fora, como no
+Claude Code.
 
 O comportamento inteiro, com o porquê de cada decisão, está em [`docs/kli.md`](docs/kli.md). O guia de instalação
 para a sua IA seguir está em [`docs/instalacao.md`](docs/instalacao.md). O programa em si, as mensagens e o código

@@ -278,13 +278,8 @@ export class Workspace {
       const way = s.kind !== "edits" ? undefined : (this.editsWay ?? (this.alone === undefined ? "with --permission-mode acceptEdits, file edits go through" : undefined));
       return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively)"}${way ? `; ${way}` : ""}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
     }
-    // one question at a time, in the order they came (the tasks in the items of a runbook's parallel foreach ask at
-    // once); an "always" to the one before may already cover this one
-    const before = this.asking;
-    let done!: () => void;
-    this.asking = new Promise<void>((resolve) => (done = resolve));
-    try {
-      await before;
+    return this.inTurn(async () => {
+      // an "always" to the question before may already cover this one
       if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
       if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
       if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
@@ -295,6 +290,20 @@ export class Workspace {
         if (s.kind === "command") this.rules.push(...s.rules.filter((r) => !this.rules.some((had) => sameRule(had, r))));
         if (s.kind === "mcp") this.mcpAllowed.add(`${s.server}/${s.tool}`);
       }
+    });
+  }
+
+  /**
+   * One question to the person at a time, in the order they came: the tasks in the items of a runbook's parallel
+   * foreach ask at once, and an MCP server can ask something of its own meanwhile.
+   */
+  async inTurn<T>(question: () => Promise<T>): Promise<T> {
+    const before = this.asking;
+    let done!: () => void;
+    this.asking = new Promise<void>((resolve) => (done = resolve));
+    try {
+      await before;
+      return await question();
     } finally {
       done();
     }

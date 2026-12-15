@@ -55,6 +55,11 @@ export type TraceEvent =
   | { type: "shell"; command: string; code: number | null; ms: number; content?: string }
   /** An MCP server connected (with how many tools) or failed, at the start of a session or later. */
   | { type: "mcp"; server: string; ok: boolean; ms: number; tools?: number; error?: string }
+  /**
+   * An MCP server asked the person something in the middle of a call (elicitation): a form's fields or a page's host,
+   * and what the person did. `content` is the question; what the person answered is never kept.
+   */
+  | { type: "elicit"; server: string; mode: "form" | "url" | "unknown"; action: "accept" | "decline" | "cancel" | "refused"; ms: number; fields?: string[]; host?: string; error?: string; content?: string }
   /** A CLI that stayed after its answer took a turn of its own (work it left running ended, a schedule fired). */
   | { type: "later"; provider: string; content?: string; error?: string }
   /**

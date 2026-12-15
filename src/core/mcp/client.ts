@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import type { ElicitAnswer } from "./elicit.ts";
 import type { Message, Transport } from "./transport.ts";
 
 /** The newest version of the protocol Kli speaks, and the ones it still takes from a server that answers with them. */
@@ -77,6 +78,8 @@ export class McpError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    /** What came with it: the pages to open, in a call that waits for them. */
+    readonly data?: unknown,
   ) {
     super(message);
   }
@@ -86,11 +89,16 @@ const abortError = () => Object.assign(new Error("stopped"), { name: "AbortError
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
+/** What the person or the model asked of the server: only meanwhile may it ask the person something. */
+const WORK = new Set(["tools/call", "resources/read", "prompts/get"]);
+/** How many questions in a row the person refuses before the rest of that work's are declined without asking. */
+const REFUSALS = 3;
+
 /**
  * One server, over its transport: the handshake (initialize, the version both speak, initialized), its tools,
  * resources and prompts (every page of each list, again when it says a list changed), the calls, the reads and the
- * prompts asked for. What the server asks back is answered here: ping, and roots, which is the folder where Kli works.
- * Kli offers nothing else (no sampling, no elicitation), so a server does not ask for it.
+ * prompts asked for. What the server asks back is answered here: ping, roots (the folder where Kli works) and
+ * elicitation (a question to the person, which `onElicit` puts). Kli offers no sampling, so a server does not ask it.
  */
 export class McpClient {
   tools: McpTool[] = [];
@@ -103,15 +111,29 @@ export class McpClient {
   onListChanged?: () => void;
   /** The server went away by itself. */
   onClose?: (why: string) => void;
+  /** The server asks the person something, during a call; what comes back is its answer, and a McpError a refusal. */
+  onElicit?: (params: unknown, signal: AbortSignal) => Promise<ElicitAnswer>;
+  /** The server says the page it asked the person to open is done. */
+  onPageDone?: (id: string) => void;
   private next = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly progress = new Map<number, (message: string) => void>();
   private capabilities: Record<string, unknown> = {};
+  /** How many calls, reads and prompts wait for the server now. */
+  private working = 0;
+  /** The server's questions still open, by the id it gave each. */
+  private readonly questions = new Map<unknown, AbortController>();
+  /** How many questions in a row the person refused, in the work going on. */
+  private refusals = 0;
+  /** Every id the server used in a question: its numbers and Kli's run apart, and can be the same. */
+  private readonly theirs = new Set<unknown>();
 
   constructor(
     readonly transport: Transport,
     private readonly root: string,
     private readonly version: string,
+    /** Says only "elicitation": {} (forms alone), for a server that does not take its modes by name. */
+    private readonly bare = false,
   ) {}
 
   async connect(signal?: AbortSignal): Promise<void> {
@@ -121,7 +143,7 @@ export class McpClient {
     );
     const r = (await this.request(
       "initialize",
-      { protocolVersion: PROTOCOL, capabilities: { roots: { listChanged: false } }, clientInfo: { name: "kli", title: "Kli", version: this.version } },
+      { protocolVersion: PROTOCOL, capabilities: { roots: { listChanged: false }, elicitation: this.bare ? {} : { form: {}, url: {} } }, clientInfo: { name: "kli", title: "Kli", version: this.version } },
       signal,
     )) as { protocolVersion?: string; capabilities?: Record<string, unknown>; serverInfo?: { name?: string; version?: string }; instructions?: string };
     if (!r || typeof r.protocolVersion !== "string") throw new Error("its answer to initialize has no protocolVersion");
@@ -208,6 +230,8 @@ export class McpClient {
   private async request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) throw abortError();
     const id = this.next++;
+    const work = WORK.has(method);
+    if (work) this.working++;
     let settle!: Pending;
     const answer = new Promise<unknown>((resolve, reject) => (settle = { resolve, reject }));
     answer.catch(() => {});
@@ -226,6 +250,11 @@ export class McpClient {
       throw e;
     } finally {
       signal?.removeEventListener("abort", stop);
+      // nothing waits for the server any more: a question it left open goes off the screen
+      if (work && --this.working === 0) {
+        this.refusals = 0;
+        for (const q of this.questions.values()) q.abort();
+      }
     }
   }
 
@@ -237,22 +266,48 @@ export class McpClient {
     void this.transport.send({ jsonrpc: "2.0", id, ...(error ? { error } : { result }) }).catch(() => {});
   }
 
+  /**
+   * A question to the person, and its answer back to the server. One that comes out of nowhere, with nothing asked of
+   * the server, is refused: it would take the keys from whoever is typing. One the server gave up on gets no answer.
+   * A server that asks again and again after a no is declined by itself, or it would hold the screen.
+   */
+  private async elicit(id: unknown, params: Record<string, unknown>): Promise<void> {
+    this.theirs.add(id);
+    const refuse = (message: string) => this.respond(id, undefined, { code: -32602, message });
+    if (!this.onElicit || !this.working) return refuse("Kli takes a question to the person only while it waits for a call, a read or a prompt of this server");
+    if (this.bare && params.mode === "url") return refuse("Kli did not offer this server the mode url");
+    if (this.refusals >= REFUSALS) return this.respond(id, { action: "decline" });
+    const question = new AbortController();
+    this.questions.set(id, question);
+    try {
+      const answer = await this.onElicit(params, question.signal);
+      // one the server took back was not refused by the person
+      if (!question.signal.aborted) this.refusals = answer.action === "accept" ? 0 : this.refusals + 1;
+      if (this.questions.has(id)) this.respond(id, answer);
+    } catch (e) {
+      if (this.questions.has(id)) this.respond(id, undefined, { code: e instanceof McpError ? e.code : -32603, message: (e as Error).message });
+    } finally {
+      this.questions.delete(id);
+    }
+  }
+
   private receive(m: Message): void {
     const method = typeof m.method === "string" ? m.method : undefined;
     if (!method && "id" in m) {
       const p = this.pending.get(m.id as number);
       if (!p) return;
       this.pending.delete(m.id as number);
-      const error = m.error as { code?: number; message?: string } | undefined;
-      if (error) p.reject(new McpError(Number(error.code ?? 0), String(error.message ?? "error")));
+      const error = m.error as { code?: number; message?: string; data?: unknown } | undefined;
+      if (error) p.reject(new McpError(Number(error.code ?? 0), String(error.message ?? "error"), error.data));
       else p.resolve(m.result);
       return;
     }
     if (!method) return;
     const params = (m.params ?? {}) as Record<string, unknown>;
     if ("id" in m) {
-      // the server asks: the folder where Kli works, or whether it is there
+      // the server asks: the folder where Kli works, whether it is there, or something of the person
       if (method === "ping") return this.respond(m.id, {});
+      if (method === "elicitation/create") return void this.elicit(m.id, params);
       if (method === "roots/list") return this.respond(m.id, { roots: [{ uri: pathToFileURL(this.root).href, name: this.root.split("/").pop() || this.root }] });
       return this.respond(m.id, undefined, { code: -32601, message: `Kli does not offer ${method}` });
     }
@@ -265,8 +320,16 @@ export class McpClient {
     else if (method === "notifications/progress") {
       const message = typeof params.message === "string" ? params.message : undefined;
       if (message) this.progress.get(params.progressToken as number)?.(message);
+    } else if (method === "notifications/elicitation/complete") {
+      if (typeof params.elicitationId === "string") this.onPageDone?.(params.elicitationId);
     } else if (method === "notifications/cancelled") {
-      // the server gave up on a request of Kli's
+      // the server gave up on a question of its own (the official SDK does so after a minute)…
+      if (this.theirs.has(params.requestId)) {
+        const question = this.questions.get(params.requestId);
+        this.questions.delete(params.requestId);
+        return question?.abort();
+      }
+      // …or on a request of Kli's
       const p = this.pending.get(params.requestId as number);
       if (p) {
         this.pending.delete(params.requestId as number);
@@ -278,6 +341,8 @@ export class McpClient {
   private closed(why: string, tell = true): void {
     for (const p of this.pending.values()) p.reject(new Error(`the server went away: ${why}`));
     this.pending.clear();
+    for (const q of this.questions.values()) q.abort();
+    this.questions.clear();
     if (tell) this.onClose?.(why);
   }
 }

@@ -2,7 +2,9 @@
 // is below. FAKE_MCP_MODE changes how it starts: "crash" (exits saying why), "silent" (never answers initialize),
 // "noise" (prints a line that is not JSON first), "old" (answers with a version Kli does not speak). With
 // FAKE_MCP_RICH it also has resources (in two pages, with a template) and prompts; FAKE_MCP_TOOLS names its only
-// tools (each says its name back), for servers whose tools share a name.
+// tools (each says its name back), for servers whose tools share a name. FAKE_MCP_ASK gives it only the tools that ask
+// the person something (elicitation), and the mode "java" refuses a handshake that names the modes of elicitation, as
+// Java's SDK does up to 0.17.0.
 import { appendFileSync } from "node:fs";
 
 const mode = process.env.FAKE_MCP_MODE ?? "";
@@ -34,9 +36,10 @@ const page2: { name: string; description?: string; inputSchema: Record<string, u
 ];
 
 const rich = !!process.env.FAKE_MCP_RICH;
-const only = process.env.FAKE_MCP_TOOLS?.split(",");
+const asks = ["form", "page", "needs_page", "nag", "impatient", "later", "odd"];
+const only = process.env.FAKE_MCP_ASK ? asks : process.env.FAKE_MCP_TOOLS?.split(",");
 const resources1 = [
-  { uri: "file:///notes.md", name: "notes.md", description: "The notes", mimeType: "text/markdown" },
+  { uri: "file:///notes.md", name: "notes.md", description: "The notes", mimeType: "text/markdown", icons: [{ src: "data:image/png;base64,aGk=" }], _meta: { row: 1 } },
   { uri: "multi://both", name: "both" },
 ];
 const resources2 = [{ uri: "blob://logo.png", name: "logo.png", mimeType: "image/png" }];
@@ -73,12 +76,19 @@ function prompt(id: number, name: string, args: Record<string, string>) {
 
 let nextId = 1000;
 const asked = new Map<number, (result: unknown) => void>();
-const ask = (method: string) =>
+const ask = (method: string, params?: unknown) =>
   new Promise<unknown>((resolve) => {
     const id = nextId++;
     asked.set(id, resolve);
-    send({ jsonrpc: "2.0", id, method });
+    send({ jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) });
   });
+const contact = {
+  message: "Who are you?",
+  requestedSchema: { type: "object", properties: { name: { type: "string", title: "Name" }, age: { type: "integer", minimum: 18 } }, required: ["name"] },
+};
+const signIn = { mode: "url", elicitationId: "e1", url: "https://example.com/connect?e=1", message: "Sign in to go on." };
+/** The person went to the page needs_page asks for. */
+let visited = false;
 const text = (t: string) => ({ content: [{ type: "text", text: t }] });
 
 async function call(id: number, name: string, args: Record<string, unknown>, meta?: { progressToken?: unknown }) {
@@ -111,6 +121,41 @@ async function call(id: number, name: string, args: Record<string, unknown>, met
     case "quit":
       console.error("bye: the server quits");
       process.exit(0);
+    case "form":
+      return reply(text(JSON.stringify(await ask("elicitation/create", contact))));
+    case "page":
+      return reply(text(JSON.stringify(await ask("elicitation/create", signIn))));
+    case "odd":
+      return reply(text(JSON.stringify(await ask("elicitation/create", { message: "?", requestedSchema: { type: "object", properties: { deep: { type: "object" } } } }))));
+    case "needs_page": {
+      if (visited) return reply(text("in"));
+      send({ jsonrpc: "2.0", id, error: { code: -32042, message: "open a page first", data: { elicitations: [signIn] } } });
+      // "done": the server says so by itself, after that many ms; without it, only the person does
+      if (args.done)
+        setTimeout(() => {
+          visited = true;
+          send({ jsonrpc: "2.0", method: "notifications/elicitation/complete", params: { elicitationId: "someone-elses" } });
+          send({ jsonrpc: "2.0", method: "notifications/elicitation/complete", params: { elicitationId: "e1" } });
+        }, Number(args.done));
+      else visited = !!args.visit;
+      return;
+    }
+    case "nag": {
+      const answers: unknown[] = [];
+      for (let i = 0; i < 6; i++) answers.push(((await ask("elicitation/create", contact)) as { action: string }).action);
+      return reply(text(answers.join(" ")));
+    }
+    case "impatient": {
+      const question = nextId;
+      void ask("elicitation/create", contact).then(() => log("impatient answered"));
+      await Bun.sleep(100);
+      send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: question, reason: "too slow" } });
+      await Bun.sleep(100);
+      return reply(text("went on without it"));
+    }
+    case "later":
+      setTimeout(() => void ask("elicitation/create", contact).then((r) => log(`later ${JSON.stringify(r)}`)), 50);
+      return reply(text("done"));
     case "dotted.name":
       return reply(text("dotted"));
     case "touch":
@@ -135,11 +180,16 @@ for await (const chunk of Bun.stdin.stream()) {
     const m = JSON.parse(line);
     log(`got ${m.method ?? `answer ${m.id}`}`);
     if (!m.method) {
-      asked.get(m.id)?.(m.result);
+      asked.get(m.id)?.(m.result ?? { error: m.error });
       continue;
     }
     if (m.method === "initialize") {
       if (mode === "silent") continue;
+      log(`elicitation ${JSON.stringify(m.params.capabilities?.elicitation)}`);
+      if (mode === "java" && m.params.capabilities?.elicitation?.form) {
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: 'Unrecognized field "form"' } });
+        continue;
+      }
       const version = mode === "old" ? "2023-01-01" : m.params.protocolVersion;
       const capabilities = { tools: { listChanged: true }, ...(rich && { resources: { listChanged: true }, prompts: {} }) };
       send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: version, capabilities, serverInfo: { name: "fake", version: "1.0" }, ...(process.env.FAKE_MCP_INSTRUCTIONS && { instructions: process.env.FAKE_MCP_INSTRUCTIONS }) } });

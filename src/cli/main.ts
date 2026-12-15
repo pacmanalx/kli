@@ -231,6 +231,7 @@ async function startMcp(core: Core, root: string, trace: TraceSinkLike): Promise
   if (!hub) return undefined;
   const err = useColor(process.stderr);
   if (hub.projectError) process.stderr.write(yellow(`kli: ${hub.projectError}`, err) + "\n");
+  hub.onUnasked = (q) => process.stderr.write(yellow(`kli: the MCP server ${q.server} asked the person something, and got a no: there is no terminal to ask here${q.message ? ` (${q.message.replace(/\s+/g, " ").slice(0, 200)})` : ""}`, err) + "\n");
   await hub.ready();
   for (const s of hub.list()) if (s.state === "failed" || s.state === "needs-login") process.stderr.write(yellow(`kli: MCP server ${s.name}: ${s.why}`, err) + "\n");
   const waiting = hub.unapproved().map((s) => s.name);
@@ -551,6 +552,8 @@ function describeEvent(e: StoredEvent): string {
       return `${time}  shell        ! ${e.command} · ${secs(e.ms)} · exit ${e.code ?? "none"}`;
     case "mcp":
       return `${time}  mcp          ${e.server} · ${secs(e.ms)} · ${e.ok ? `connected · ${e.tools ?? 0} tool${e.tools === 1 ? "" : "s"}` : `✕ ${e.error}`}`;
+    case "elicit":
+      return `${time}  elicit       ${e.server} asked${e.mode === "form" ? ` for ${e.fields?.join(", ") || "a yes"}` : e.host ? ` to open ${e.host}` : ""} · ${secs(e.ms)} · ${e.action}${e.error ? `: ${e.error}` : ""}  ${short(e.content)}`;
     case "later":
       return `${time}  later        ${e.provider} went on in the background${e.error ? ` · ✕ ${e.error}` : ""}  ${short(e.content)}`;
     case "apply":

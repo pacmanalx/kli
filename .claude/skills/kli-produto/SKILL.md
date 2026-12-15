@@ -58,8 +58,8 @@ agente na pasta, com as ferramentas e as permissões dele. As flags de cada um e
 ## 6. Escopo
 
 - **Hoje:** só texto (o multimodal fica para depois). Do MCP: as ferramentas (1.0.0), os recursos e os prompts
-  (1.4.0) e a menção com `@` (1.5.0, junto com a de arquivos). A *elicitation* vem depois, e o *sampling* fica de fora,
-  como no Claude Code.
+  (1.4.0), a menção com `@` (1.5.0, junto com a de arquivos) e a *elicitation* (1.6.0). O *sampling* fica de fora, como
+  no Claude Code.
 - **Ordem das próximas fatias:** está no `docs/kli.md`, seção "Próximas fatias".
 - **Mudança de escopo** é decisão do Alexandre. Ideia nova vai como proposta, sem entrar no código.
 - **Deploy:** o Kli não tem deploy. No Kli, "deploy" é um uso: o modelo roda o deploy do projeto da pessoa pelo

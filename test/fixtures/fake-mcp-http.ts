@@ -57,7 +57,9 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
     stop: () => server.stop(true),
   };
   const json = (body: unknown, init: ResponseInit = {}) => Response.json(body, init);
-  const tools = [{ name: "lookup", description: "Looks a word up", inputSchema: { type: "object", properties: { word: { type: "string" } } } }];
+  /** The questions of the tool "who" to the person, by id, until the answer comes in a POST of its own. */
+  const questions = new Map<number, (result: unknown) => void>();
+  const tools = [{ name: "who", description: "Asks the person's name", inputSchema: { type: "object" } }, { name: "lookup", description: "Looks a word up", inputSchema: { type: "object", properties: { word: { type: "string" } } } }];
 
   const server = Bun.serve({
     port: 0,
@@ -124,6 +126,10 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
         if (sid !== session) return new Response("bad session", { status: 400 });
       }
       if (m.id === undefined) return new Response(null, { status: 202 });
+      if (!m.method) {
+        questions.get(m.id)?.((m as { result?: unknown }).result);
+        return new Response(null, { status: 202 });
+      }
       if (m.method === "initialize") {
         session = `s${++n}`;
         return json({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-http", version: "1" } } }, { headers: { "Mcp-Session-Id": session } });
@@ -132,6 +138,20 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
       if (m.method === "tools/call") {
         // the answer as an event stream, with a progress note before it
         const args = (m.params?.arguments ?? {}) as { word?: string };
+        if (m.params?.name === "who") {
+          // the question goes in the stream of the call, which stays open until the person answers
+          const id = 900 + ++n;
+          const answer = new Promise<unknown>((resolve) => questions.set(id, resolve));
+          const say = (e: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`);
+          const stream = new ReadableStream({
+            async start(c) {
+              c.enqueue(say({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: "Your name?", requestedSchema: { type: "object", properties: { name: { type: "string" } } } } }));
+              c.enqueue(say({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(await answer) }] } }));
+              c.close();
+            },
+          });
+          return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+        }
         const progress = (m.params?._meta as { progressToken?: unknown } | undefined)?.progressToken;
         const events = [
           ...(progress !== undefined ? [{ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: progress, progress: 1, message: "looking" } }] : []),

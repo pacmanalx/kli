@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v1.5.0 • Bun • Um binário, sem SDK</span>
+      <span>v1.6.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 1.5.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 1.6.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1352,7 +1352,7 @@ Hello, Ana
         <div class="feature-icon">🔌</div>
         <h3>Servidores MCP</h3>
         <p>
-          Os do <code>mcpServers</code> da configuração e os do <code>.mcp.json</code> da pasta, depois de um sim, como no Claude Code: os que o Kli roda (stdio) e os da rede (HTTP), com o login OAuth no navegador. Cada ferramenta pergunta antes de rodar, com os argumentos à vista, a não ser que o <code>allow</code> do servidor a libere. Os recursos de um servidor o modelo lista e lê (ler também pergunta), e os prompts viram comandos: <code>/mcp__docs__review a.ts</code>. Com <code>@docs:docs://kli/install</code>, você põe um recurso na mensagem. <code>kli mcp add</code> cadastra, <code>kli mcp login</code> entra, e o <code>/mcp</code> mostra como cada um está.
+          Os do <code>mcpServers</code> da configuração e os do <code>.mcp.json</code> da pasta, depois de um sim, como no Claude Code: os que o Kli roda (stdio) e os da rede (HTTP), com o login OAuth no navegador. Cada ferramenta pergunta antes de rodar, com os argumentos à vista, a não ser que o <code>allow</code> do servidor a libere. Os recursos de um servidor o modelo lista e lê (ler também pergunta), e os prompts viram comandos: <code>/mcp__docs__review a.ts</code>. Com <code>@docs:docs://kli/install</code>, você põe um recurso na mensagem. Quando um servidor precisa de algo seu no meio de uma chamada, ele pergunta: um formulário no terminal, ou uma página que só abre com o seu sim. <code>kli mcp add</code> cadastra, <code>kli mcp login</code> entra, e o <code>/mcp</code> mostra como cada um está.
         </p>
       </div>
 
@@ -1986,7 +1986,7 @@ Hello, Ana
         <div class="feature-icon">🧭</div>
         <h3>O que ainda falta</h3>
         <p>
-          Retomar uma sessão, resumir o contexto quando a conversa cresce, imagens, a <i>elicitation</i> do MCP e sandbox do sistema. Nisso o Claude Code, o Codex e o OpenCode vão à frente, e o Kli os usa como peças.
+          Retomar uma sessão, resumir o contexto quando a conversa cresce, imagens e sandbox do sistema. Nisso o Claude Code, o Codex e o OpenCode vão à frente, e o Kli os usa como peças.
         </p>
       </div>
     </div>
@@ -2250,11 +2250,11 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       </li>
       <li>
         <h4>MCP nas ferramentas <span class="status done">pronto</span></h4>
-        <p>Os servidores da configuração e do <code>.mcp.json</code>, por stdio e por HTTP, com OAuth, a pergunta antes de cada ferramenta e o <code>allow</code> de cada servidor: a versão 1.0. Os recursos e os prompts vieram na 1.4.0, e a menção com <code>@</code>, de arquivos e de recursos, na 1.5.0.</p>
+        <p>Os servidores da configuração e do <code>.mcp.json</code>, por stdio e por HTTP, com OAuth, a pergunta antes de cada ferramenta e o <code>allow</code> de cada servidor: a versão 1.0. Os recursos e os prompts vieram na 1.4.0, e a menção com <code>@</code>, de arquivos e de recursos, na 1.5.0. Na 1.6.0, o servidor também pergunta a você, por um formulário ou por uma página.</p>
       </li>
       <li>
         <h4>O dia a dia <span class="status open">em discussão</span></h4>
-        <p>O que fazer quando a conversa cresce além do contexto, retomar uma sessão, e do MCP a <i>elicitation</i>.</p>
+        <p>O que fazer quando a conversa cresce além do contexto, e retomar uma sessão.</p>
       </li>
     </ol>
   </section>
