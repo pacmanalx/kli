@@ -577,6 +577,16 @@ export class McpHub {
     return this.entries.has(server);
   }
 
+  /** A server connected that offers resources. */
+  offersResources(server: string): boolean {
+    return !!this.entries.get(server)?.client?.hasResources;
+  }
+
+  /** The resources a server listed (none while it is not connected). */
+  resourcesOf(server: string): McpResource[] {
+    return this.entries.get(server)?.client?.resources ?? [];
+  }
+
   /** The servers connected that offer resources (all, or the one named), each asked for its list again. */
   async listResources(server?: string, signal?: AbortSignal): Promise<{ ok: boolean; output: string; summary: string }> {
     const offering = () => [...this.entries.values()].filter((e) => e.client?.hasResources).map((e) => e.name);

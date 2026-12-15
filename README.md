@@ -23,17 +23,19 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   LM Studio and vLLM on this machine or on another one over SSH (Kli opens the tunnels); Anthropic, Vertex AI and any
   OpenAI-compatible API (OpenAI, OpenRouter, Gemini, Groq, DeepSeek…). A model is named `location/provider/model`:
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
-- **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts,
-  Shift+Tab for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it
-  ends, and the prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. The prompt edits like
-  Claude Code's: it wraps and grows up to 8 lines, Option+←/→ moves by word, Ctrl+K/U/Y cut and paste back, Ctrl+_
-  undoes. In VS Code's terminal it links to the editor, as Claude Code does: its edits open there as diffs to accept
-  or reject, the file and the lines you selected go with your message, and the editor's problems are a tool.
+- **A harness that works like Claude Code.** Read, Glob, Grep, Write, Edit and Bash with permission prompts, Shift+Tab
+  for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it ends, and the
+  prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. The prompt edits like Claude Code's:
+  it wraps and grows up to 8 lines, Option+←/→ moves by word, Ctrl+K/U/Y cut and paste back, Ctrl+_ undoes.
+  `@src/a.ts` puts a file in your message (`@src/` what a folder has), completed by a menu as you type. In VS Code's
+  terminal it links to the editor, as Claude Code does: its edits open there as diffs to accept or reject, the file
+  and the lines you selected go with your message, and the editor's problems are a tool.
 - **MCP servers.** The config's `mcpServers` and the folder's `.mcp.json`, as in Claude Code: servers Kli starts
-  (stdio) and servers on the network (HTTP), with the OAuth sign-in in the browser (Google's Workspace servers take
-  an OAuth client you make, marked for an AI agent). Each tool asks before it runs, unless the server's `allow` lists it. A server's
-  resources are read with `ListMcpResourcesTool` and `ReadMcpResourceTool` (reading asks too), and its prompts are
-  commands: `/mcp__docs__review a.ts`. `kli mcp` adds, lists and signs in; `/mcp` shows them in a session.
+  (stdio) and servers on the network (HTTP), with the OAuth sign-in in the browser (Google's Workspace servers take an
+  OAuth client you make, marked for an AI agent). Each tool asks before it runs, unless the server's `allow` lists it.
+  A server's resources are read with `ListMcpResourcesTool` and `ReadMcpResourceTool` (reading asks too), and its
+  prompts are commands: `/mcp__docs__review a.ts`. `@docs:docs://kli/install` puts a resource in your message.
+  `kli mcp` adds, lists and signs in; `/mcp` shows them in a session.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
@@ -390,6 +392,7 @@ servers by itself, here or over SSH.
 | `/mcp__<server>__<prompt> [args]` | a prompt of an MCP server goes to the model, with its arguments (`/help` lists them) |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | as you would expect |
 | Shift+Tab | default → accept edits → plan mode |
+| `@path` · `@server:address` | puts a file (`@src/a.ts`, `@src/a.ts#L10-20`, `@"my notes.md"`), a folder's list (`@src/`) or a resource of an MCP server in your message; a menu completes it (↑/↓, Enter or Tab). Outside the folder, and for a resource, it asks first |
 | `!command` | you run a command yourself, with the terminal (a password or a login works); the model gets what it showed |
 | Esc | stops the answer (every node of a stack) |
 | Ctrl+B | sends a running command, runbook or CLI agent to the background |
@@ -417,9 +420,9 @@ Kli is also a lab: a behavior that depends on a model is measured before it ship
 
 ## Status
 
-Kli 1.4. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
-is described to the model, not sent. Of MCP: tools, resources and prompts; elicitation and `@server:resource`
-mentions come later, and sampling is left out, as in Claude Code.
+Kli 1.5. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
+is described to the model, not sent. Of MCP: tools, resources (with `@server:resource` too) and prompts;
+elicitation comes later, and sampling is left out, as in Claude Code.
 
 The docs that describe every behavior and the reasons behind it are in Portuguese:
 [`docs/kli.md`](docs/kli.md). The program itself, its messages and its code are in English.

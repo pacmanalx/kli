@@ -181,6 +181,7 @@ export const HELP: readonly Block[] = [
       ['kli "prompt"', "answer and exit"],
       ["kli", "start an interactive session (/help there lists its commands and keys)"],
       ['cat x | kli "prompt"', "piped input becomes context"],
+      ['kli "explain @src/a.ts"', "@path puts a file in the prompt, or the list of a folder; @server:address, a resource of an MCP server"],
       ["kli init", "find the CLIs and local servers on this machine and write a config with example stacks"],
       ["kli locations", "where inference runs: locations, their providers, credentials"],
       ["kli models [where]", "the models a location or provider offers (kli models mac/ollama)"],

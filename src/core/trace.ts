@@ -9,8 +9,11 @@ import { join } from "node:path";
 export type TraceEvent =
   /** `profile` only in sessions from before locations. */
   | { type: "start"; user: string; surface: string; profile?: string }
-  /** `editor`: the file of the linked editor, and the lines selected in it, that went with the words. */
-  | { type: "prompt"; content?: string; editor?: { file: string; lines?: string } }
+  /**
+   * `editor`: the file of the linked editor, and the lines selected in it, that went with the words. `mentions`: what
+   * the words named with @ (as typed) and how reading each went; what they have is not kept here.
+   */
+  | { type: "prompt"; content?: string; editor?: { file: string; lines?: string }; mentions?: { what: string; ok: boolean; summary: string }[] }
   | { type: "request"; provider: string; model: string; messages: number }
   | {
       type: "response";

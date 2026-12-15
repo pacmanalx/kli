@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { claimCopies, Copy, Here, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type CommandResult, type Repo } from "./copies.ts";
 import { Fence } from "./fence.ts";
 import { ground, Sources, type GroundResult } from "./ground.ts";
+import { withMentions, type Mentioned } from "./mentions.ts";
 import { projectCommands, projectFolders, projectHere, type ProjectCommands } from "./project.ts";
 import type { Router } from "./router.ts";
 import { Session, type ToolEvent } from "./session.ts";
@@ -155,6 +156,8 @@ export interface StackOptions {
   onEvent?: (event: StackEvent) => void;
   /** Asks the person which answer: the letter, or undefined when they did not choose. Without it, no person chooses. */
   ask?: (choice: ChoiceRequest) => Promise<string | undefined>;
+  /** What the message named with @, read once for every node (core/mentions.ts). A grounding node searches with the words alone. */
+  mentions?: Mentioned;
 }
 
 
@@ -292,7 +295,7 @@ export class StackRunner {
     // a round no one closed (nothing applied, nothing said): each request is a round of its own
     await this.discard();
     const order = stackOrder(this.stack);
-    this.trace.record({ type: "prompt", content: text });
+    this.trace.record({ type: "prompt", content: text, ...(options.mentions?.items.length && { mentions: options.mentions.items }) });
     this.trace.record({ type: "stack", name: this.name, phase: "start", nodes: order });
     const started = performance.now();
     const results = new Map<string, Promise<NodeResult>>();
@@ -367,8 +370,10 @@ export class StackRunner {
     const { signal, onEvent, ask } = options;
     const node = this.stack.nodes[id]!;
     const role = node.role ?? "answer";
+    // the message as the models read it: what it names with @ before its words
+    const whole = withMentions(request, options.mentions);
     // a judge does not wait for the slowest answer: it judges them as they come
-    if (role === "verify") return this.judge(id, node, request, run, options);
+    if (role === "verify") return this.judge(id, node, whole, run, options);
     const inputs = await Promise.all((node.from ?? []).map(run));
     const base: NodeResult = { node: id, role, model: nodeModel(node), status: "skipped", text: "", ms: 0, steps: 0, tools: [] };
     const finish = (r: NodeResult) => this.finish(r, onEvent);
@@ -406,7 +411,7 @@ export class StackRunner {
       tools: toolLabels(r),
       ...(r.changes && { size: sizeOf(r) }),
     }));
-    if (role === "choose") return finish(await this.choose(id, node, request, answers, groundings, { base, signal, onEvent, ask }));
+    if (role === "choose") return finish(await this.choose(id, node, whole, answers, groundings, { base, signal, onEvent, ask }));
     // the inputs that did not answer: what one said before it failed goes on, marked unfinished; the others by letter
     const unanswered = inputs.filter((r) => r.status !== "ok" && r.role !== "ground");
     const unfinished = unanswered
@@ -415,7 +420,7 @@ export class StackRunner {
     const silent = unanswered.filter((r) => !unfinished.some((u) => u.node === r.node)).map((r) => LETTERS[places.indexOf(r.node)] ?? r.node);
     const given = [...answers, ...unfinished].sort((a, b) => a.label.localeCompare(b.label));
     const labels = Object.fromEntries(given.map((a) => [a.label, a.node]));
-    const prompt = !node.from?.length ? request : role === "aggregate" ? aggregatePrompt(request, given, groundings, silent) : joinPrompt(request, given, groundings, silent);
+    const prompt = !node.from?.length ? whole : role === "aggregate" ? aggregatePrompt(whole, given, groundings, silent) : joinPrompt(whole, given, groundings, silent);
     onEvent?.({ type: "start", node: id, model: nodeModel(node) });
     // a node that writes gets its copy first (made the first time it answers in a round); its time starts after
     let copy: Copy | Here | undefined;

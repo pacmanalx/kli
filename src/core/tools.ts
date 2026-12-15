@@ -397,8 +397,13 @@ export class Workspace {
     if (!all.length) return { ok: true, output: "(empty file)", summary: "empty file" };
     const offset = Math.max(1, Number(i.offset) || 1);
     const limit = Math.max(1, Math.min(MAX_LINES, Number(i.limit) || MAX_LINES));
-    const part = all.slice(offset - 1, offset - 1 + limit);
-    const body = part.map((l, k) => `${String(offset + k).padStart(6)}\t${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + "…" : l}`).join("\n");
+    const rows = all.slice(offset - 1, offset - 1 + limit).map((l, k) => `${String(offset + k).padStart(6)}\t${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + "…" : l}`);
+    if (!rows.length) return { ok: true, output: `(no line ${offset}: ${shown} has ${lines(all.length)})`, summary: `no line ${offset}: the file has ${lines(all.length)}` };
+    // `max_chars` is a mention's (@file in the person's message): as many whole lines as fit, and where to read on
+    let size = 0;
+    const room = rows.findIndex((r) => (size += r.length + 1) > (Number(i.max_chars) || Infinity));
+    const part = room < 0 ? rows : rows.slice(0, Math.max(1, room));
+    const body = part.join("\n");
     const more = offset - 1 + part.length < all.length ? `\n… ${all.length - (offset - 1 + part.length)} more lines (read on with offset ${offset + part.length})` : "";
     // the first time the model looks inside a folder below this one, it gets that folder's instructions too
     const found = foldersBelow(this.root, abs)

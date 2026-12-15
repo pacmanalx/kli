@@ -28,9 +28,11 @@ import {
   isRunbookFile,
   looksLikeRunbook,
   mainArguments,
+  mayNameResource,
   parseRunbook,
   projectCheck,
   promptArguments,
+  readMentions,
   solverFence,
   runbookChecks,
   RunbookError,
@@ -62,6 +64,7 @@ import {
   type StackRunner,
   type StoredEvent,
   type McpHub,
+  type Mentioned,
 } from "../core/index.ts";
 import { ArgsError, buildPrompt, helpText, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
@@ -112,6 +115,10 @@ async function prompt(core: Core, args: Args): Promise<number> {
   // gives the text that goes to the model, as in the full screen
   let hub: McpHub | undefined;
   let asked = args.prompt;
+  // no one to ask here: what needs permission is refused, unless the mode lets file edits through
+  const workspace = new Workspace(process.cwd());
+  workspace.mode = args.permissionMode ?? "default";
+  let mentions: Mentioned | undefined;
   if (asked && /^\/\S/.test(asked.trim())) {
     hub = await startMcp(core, process.cwd(), trace);
     const line = asked.trim();
@@ -124,6 +131,22 @@ async function prompt(core: Core, args: Args): Promise<number> {
         throw new ArgsError((e as Error).message);
       }
     }
+  } else if (asked) {
+    // what the message names with @ (never what a pipe brings): one that cannot be read stops here, before any model
+    if (mayNameResource(asked)) workspace.mcp = hub = await startMcp(core, workspace.root, trace);
+    try {
+      mentions = await readMentions(asked, workspace, controller.signal);
+    } catch (e) {
+      await hub?.close();
+      if (!controller.signal.aborted) throw e;
+      process.stderr.write(yellow("interrupted", err) + "\n");
+      return EXIT.interrupted;
+    }
+    if (mentions?.problem) {
+      await hub?.close();
+      throw new ArgsError(mentions.problem);
+    }
+    if (!args.json) for (const i of mentions?.items ?? []) process.stderr.write(`${i.ok ? green("●", err) : red("●", err)} ${i.what}\n  ${dim(`⎿ ${i.summary}`, err)}\n`);
   }
   const text = buildPrompt(asked, input);
   if (stack) {
@@ -138,14 +161,11 @@ async function prompt(core: Core, args: Args): Promise<number> {
     if (r?.route !== "one") {
       // a stack's nodes do not use the MCP servers
       await hub?.close();
-      return promptStack(core, trace, args, runner, text, controller);
+      return promptStack(core, trace, args, runner, text, controller, mentions);
     }
     await runner.close();
   }
 
-  // no one to ask here: what needs permission is refused, unless the mode lets file edits through
-  const workspace = new Workspace(process.cwd());
-  workspace.mode = args.permissionMode ?? "default";
   workspace.mcp = hub ?? (await startMcp(core, workspace.root, trace));
   const session = core.session("cli", workspace, trace);
   if (args.model) session.use(args.model);
@@ -153,6 +173,7 @@ async function prompt(core: Core, args: Args): Promise<number> {
     let midLine = false;
     const r = await session.send(text, {
       signal: controller.signal,
+      ...(mentions && { mentions }),
       onDelta: args.json
         ? undefined
         : (t) => {
@@ -244,7 +265,7 @@ type TraceSinkLike = Parameters<Core["explain"]>[0];
  * A stack gave no answer: the config's fallback answers the prompt alone, in the folder and with the permission of
  * kli -p (when it covers; the answer goes to stdout, as the stack's would), or explains what failed (on stderr).
  */
-async function rescueStack(core: Core, trace: TraceSinkLike, args: Args, r: StackResult, text: string, signal: AbortSignal): Promise<{ ok: boolean; rescue?: { mode: "cover" | "explain"; model: string; text: string } }> {
+async function rescueStack(core: Core, trace: TraceSinkLike, args: Args, r: StackResult, text: string, signal: AbortSignal, mentions?: Mentioned): Promise<{ ok: boolean; rescue?: { mode: "cover" | "explain"; model: string; text: string } }> {
   const failure = stackFailure(r, text);
   const err = useColor(process.stderr);
   const workspace = new Workspace(process.cwd());
@@ -261,6 +282,7 @@ async function rescueStack(core: Core, trace: TraceSinkLike, args: Args, r: Stac
       signal,
       fallback: cover.rest,
       rescue: "cover",
+      ...(mentions && { mentions }),
       ...(!args.json && {
         onDelta: (t: string) => {
           process.stdout.write(t);
@@ -292,7 +314,7 @@ async function rescueStack(core: Core, trace: TraceSinkLike, args: Args, r: Stac
  * A stack answers: each node's line goes to stderr as it ends; the answers go to stdout, as they come when there is
  * one output, or one after the other, each under its node's name, when there are several to compare.
  */
-async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner: StackRunner, text: string, controller: AbortController): Promise<number> {
+async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner: StackRunner, text: string, controller: AbortController, mentions?: Mentioned): Promise<number> {
   const outputs = stackOutputs(runner.stack);
   const single = outputs.length === 1 ? outputs[0] : undefined;
   const err = useColor(process.stderr);
@@ -316,6 +338,7 @@ async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner:
   try {
     const r = await runner.send(text, {
       signal: controller.signal,
+      ...(mentions && { mentions }),
       onEvent: args.json
         ? undefined
         : (e) => {
@@ -336,7 +359,7 @@ async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner:
     const answered = r.outputs.some((o) => o.status === "ok");
     if (args.json) {
       // no answer came: the fallback takes it before the JSON is written, and goes in it
-      const rescued = answered ? undefined : await rescueStack(core, trace, args, r, text, controller.signal);
+      const rescued = answered ? undefined : await rescueStack(core, trace, args, r, text, controller.signal, mentions);
       const node = ({ text, ...m }: NodeResult) => m;
       console.log(JSON.stringify({ session: runner.id, stack: r.name, ms: r.ms, nodeMs: r.nodeMs, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd, nodes: r.nodes.map(node), outputs: r.outputs.map((o) => ({ node: o.node, model: o.answeredBy ?? o.model, status: o.status, text: o.text })), ...(rescued?.rescue && { rescue: rescued.rescue }) }, null, 2));
       return answered || rescued?.ok ? EXIT.ok : EXIT.failure;
@@ -362,7 +385,7 @@ async function promptStack(core: Core, trace: TraceSinkLike, args: Args, runner:
       process.stderr.write(stackFooter(r, runner.id, err) + "\n");
     }
     if (answered) return EXIT.ok;
-    return (await rescueStack(core, trace, args, r, text, controller.signal)).ok ? EXIT.ok : EXIT.failure;
+    return (await rescueStack(core, trace, args, r, text, controller.signal, mentions)).ok ? EXIT.ok : EXIT.failure;
   } catch (e) {
     await runner.close();
     if (controller.signal.aborted) {
@@ -507,7 +530,7 @@ function describeEvent(e: StoredEvent): string {
     case "start":
       return `${time}  start        ${e.user} · ${e.surface}${e.profile ? ` · ${e.profile}` : ""}`;
     case "prompt":
-      return `${time}  prompt       ${short(e.content)}${e.editor ? ` · with ${e.editor.lines ? `${e.editor.lines} of ` : ""}${e.editor.file} from the editor` : ""}`;
+      return `${time}  prompt       ${short(e.content)}${e.editor ? ` · with ${e.editor.lines ? `${e.editor.lines} of ` : ""}${e.editor.file} from the editor` : ""}${e.mentions?.length ? ` · with ${e.mentions.map((m) => `${m.what} (${m.summary})`).join(", ")}` : ""}`;
     case "request":
       return `${time}  request      ${e.provider} · ${e.model} · ${e.messages} messages`;
     case "response": {

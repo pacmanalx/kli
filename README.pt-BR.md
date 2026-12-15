@@ -24,18 +24,20 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   compatível com a OpenAI (OpenAI, OpenRouter, Gemini, Groq, DeepSeek…). Um modelo se chama `local/provedor/modelo`:
   `local/ollama/qwen3:4b`, `gpubox/llama.cpp/qwen2.5-7b`, `local/claude/sonnet`, `anthropic/claude-sonnet-5-5`.
 - **Um harness que funciona como o Claude Code.** Read, Glob, Grep, Write, Edit e Bash com pedido de permissão,
-  Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano
-  (o modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
-  `CLAUDE.local.md`. O prompt edita como o do Claude Code: quebra e cresce até 8 linhas, Option+←/→ anda por
-  palavra, Ctrl+K/U/Y cortam e colam de volta, Ctrl+_ desfaz. No terminal do VS Code, ele se liga ao editor, como o
-  Claude Code: as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão
-  com a mensagem, e os problemas do editor viram uma ferramenta.
+  Shift+Tab para aceitar edições e para o plan mode, `!comando`, Ctrl+B para mandar um comando para o segundo plano (o
+  modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
+  `CLAUDE.local.md`. O prompt edita como o do Claude Code: quebra e cresce até 8 linhas, Option+←/→ anda por palavra,
+  Ctrl+K/U/Y cortam e colam de volta, Ctrl+_ desfaz. `@src/a.ts` põe um arquivo na mensagem (`@src/`, o que a pasta
+  tem), e um menu completa enquanto você digita. No terminal do VS Code, ele se liga ao editor, como o Claude Code: as
+  edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, e
+  os problemas do editor viram uma ferramenta.
 - **Servidores MCP.** O `mcpServers` da configuração e o `.mcp.json` da pasta, como no Claude Code: servidores que o
   Kli roda (stdio) e servidores na rede (HTTP), com o login OAuth no navegador (os servidores do Workspace do Google
-  pedem um cliente OAuth feito por você, marcado para agente de IA). Cada ferramenta pergunta antes de rodar, a não ser que o `allow` do
-  servidor a libere. Os recursos de um servidor são lidos com o `ListMcpResourcesTool` e o `ReadMcpResourceTool`
-  (ler também pergunta), e os prompts dele viram comandos: `/mcp__docs__review a.ts`. `kli mcp` cadastra, lista e
-  entra; `/mcp` mostra os servidores numa sessão.
+  pedem um cliente OAuth feito por você, marcado para agente de IA). Cada ferramenta pergunta antes de rodar, a não
+  ser que o `allow` do servidor a libere. Os recursos de um servidor são lidos com o `ListMcpResourcesTool` e o
+  `ReadMcpResourceTool` (ler também pergunta), e os prompts dele viram comandos: `/mcp__docs__review a.ts`.
+  `@docs:docs://kli/install` põe um recurso na mensagem. `kli mcp` cadastra, lista e entra; `/mcp` mostra os
+  servidores numa sessão.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -395,6 +397,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |
 | Shift+Tab | padrão → aceitar edições → plan mode |
+| `@caminho` · `@servidor:endereço` | põe na mensagem um arquivo (`@src/a.ts`, `@src/a.ts#L10-20`, `@"minhas notas.md"`), a lista de uma pasta (`@src/`) ou um recurso de um servidor MCP; um menu completa (↑/↓, Enter ou Tab). Fora da pasta, e para um recurso, pergunta antes |
 | `!comando` | você roda um comando, com o terminal (senha e login funcionam); o modelo recebe o que apareceu |
 | Esc | para a resposta (todos os nós de uma stack) |
 | Ctrl+B | manda para o segundo plano um comando, um runbook ou um CLI que está trabalhando |
@@ -422,9 +425,9 @@ em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
 
 ## Estado
 
-Kli 1.4. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
-ferramenta MCP são descritos ao modelo, não mandados. Do MCP: as ferramentas, os recursos e os prompts; a
-*elicitation* e a menção `@servidor:recurso` vêm depois, e o *sampling* fica de fora, como no Claude Code.
+Kli 1.5. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
+ferramenta MCP são descritos ao modelo, não mandados. Do MCP: as ferramentas, os recursos (também com
+`@servidor:recurso`) e os prompts; a *elicitation* vem depois, e o *sampling* fica de fora, como no Claude Code.
 
 O comportamento inteiro, com o porquê de cada decisão, está em [`docs/kli.md`](docs/kli.md). O guia de instalação
 para a sua IA seguir está em [`docs/instalacao.md`](docs/instalacao.md). O programa em si, as mensagens e o código

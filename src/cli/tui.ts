@@ -1,4 +1,4 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, rescuers, stackOutputs, Workspace, type Answer, type Core, type McpPromptCommand, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -17,6 +17,7 @@ import { takeTypedAhead, TOKENS, type Tokens } from "./theme.ts";
 import { beside, blockRows, bold, changesSummary, clay, clip, dim, GUTTER, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow, type Block, type Pair } from "./output.ts";
 import { markdown, type Rendered } from "./markdown.ts";
 import { editKey, PromptInput, rowText } from "./input.ts";
+import { complete, mentionAt, mentionText, menuRows, MENU_ROWS, offered, projectPaths, suggest, type Menu } from "./mention-menu.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { agentListed, jobView, jobViewKey, jobViewRows, LISTED_LINES, type Followed } from "./job-view.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
@@ -37,7 +38,7 @@ import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/serve
 const SPINNER = "◐◓◑◒";
 /** The most rows the prompt takes before it scrolls under the caret (Alexandre, 09/12/2026: "8 linhas, é o suficiente"). */
 const INPUT_ROWS = 8;
-const HINTS = "Enter send · Esc/Ctrl+C stop · ! command · /model · /stack · /stats · /new · /status · /help · /exit";
+const HINTS = "Enter send · Esc/Ctrl+C stop · ! command · @ file · /model · /stack · /stats · /new · /status · /help · /exit";
 /** How many of a stack's answers the model hears when it is asked again (the last ones). */
 const MISSED = 5;
 
@@ -59,6 +60,19 @@ function drawnOnce(draw: (width: number) => string[]): (width: number) => string
   let last: { width: number; rows: string[] } | undefined;
   return (width) => (last?.width === width ? last.rows : (last = { width, rows: draw(width) }).rows);
 }
+
+/** How a message goes besides its text. */
+interface More {
+  /** What goes on screen as the person's message, when the model gets something else (an MCP prompt). */
+  shown?: string;
+  /** It is on screen already. */
+  onScreen?: boolean;
+  /** What it names with @, read. */
+  mentions?: Mentioned;
+}
+
+/** How long the list of the folder's files serves the menu of @ before it is made again. */
+const PATHS_MS = 3000;
 
 /** How long /entropy waits for a source's health: a look, not a seed. */
 const ENTROPY_LOOK_MS = 3000;
@@ -83,6 +97,8 @@ const SESSION_HELP: readonly Block[] = [
       ["/stats", "outcomes, latency and tokens of this session (kli stats for all of them)"],
       ["/status", "model, fallback, instructions, user, config and session file"],
       ["/new or /clear", "start a new session"],
+      ["@path", "puts a file in your message, or the list of a folder: @src/a.ts, @src/, @\"my notes.md\", @src/a.ts#L10-20; a menu completes it as you type (outside this folder, it asks first)"],
+      ["@server:address", "puts a resource of an MCP server in your message (@docs:docs://kli/install); the menu lists them, and reading one asks first"],
       ["!command", "run a command yourself, in this terminal (a password, sudo, a login work); the model sees it with your next message"],
       ["/help", "this help"],
       ["/exit or /quit", "leave (also exit or quit alone, Ctrl+D, or Ctrl+C on an empty line)"],
@@ -205,7 +221,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** What a stack answered that the model's conversation has not heard yet: it hears it with its next message. */
   let missed: string[] = [];
   /** The message the triage sent to one model, until the next one: /stack again runs it on the whole stack. */
-  let triaged: string | undefined;
+  let triaged: { text: string; mentions?: Mentioned } | undefined;
   let totals = { prompts: 0, tokens: 0 };
   let controller: AbortController | undefined;
   /** A prompt is being answered (the person's, or a wake-up): nothing else starts until it ends. */
@@ -221,6 +237,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let liveRow = 0;
   /** The answer being written now: it settles when a tool starts or the turn ends. */
   let writing: Entry | undefined;
+  /** The menu under the prompt while an @ is being typed, and the @ it was closed on (Esc), by its place. */
+  let menu: Menu | undefined;
+  let menuClosed: number | undefined;
+  /** The folder's files for that menu, listed again when it opens (the list before stays until the new one comes). */
+  let paths: { list?: string[]; at: number; going: boolean } = { at: 0, going: false };
   /** Pickers and forms over the input line; the last one gets the keys. */
   let overlays: Overlay[] = [];
   // KLI_ANIMATION=off keeps the golem still (less motion on screen, or a slow terminal over SSH)
@@ -478,7 +499,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
     const linked = editorNote();
     const hints = editor.chars[0] === "!" ? yellow("! runs it yourself in this terminal (passwords, sudo and logins work) · the model sees it with your next message", true) : dim(HINTS, true);
-    let bottom = [...prompt.rows, clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + (linked ? linked + dim(" · ", true) : "") + hints, cols - 1)];
+    const under = menu && !overlay ? menuRows(menu, cols, Math.max(1, Math.min(MENU_ROWS + 1, rows - top.length - prompt.rows.length - 3))) : undefined;
+    let bottom = [...prompt.rows, ...(under ?? [clip(" " + (mode ? yellow(mode, true) + dim(" (shift+tab to cycle) · ", true) : "") + jobsNote + (linked ? linked + dim(" · ", true) : "") + hints, cols - 1)])];
     let bottomCursor: [number, number] | undefined = prompt.cursor;
     if (overlay) {
       const room = rows - top.length - 4;
@@ -546,9 +568,49 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     liveRow = 0;
   }
 
-  /** `shown`: what goes on screen as the person's message, when the model gets something else (an MCP prompt). */
-  async function send(text: string, shown?: string): Promise<void> {
-    return turn(() => (stackName ? sendStack(stackName, text, false, shown) : sendModel(text, undefined, undefined, shown)));
+  /** The person's message: what it names with @ is read first, and goes with it to the model or to the stack. */
+  async function send(text: string): Promise<void> {
+    return turn(async () => {
+      entries.push({ kind: "user", text });
+      const read = await mentioned(text);
+      if (read === false) return;
+      const more: More = { onScreen: true, ...(read && { mentions: read }) };
+      await (stackName ? sendStack(stackName, text, false, more) : sendModel(text, undefined, undefined, more));
+    });
+  }
+
+  /**
+   * Reads what the message names with @, and says what each gave under it. False when the message does not go (one was
+   * refused, or could not be read, or Esc): it comes back to the prompt, to be changed and sent again.
+   */
+  async function mentioned(text: string): Promise<Mentioned | undefined | false> {
+    const stop = (controller = new AbortController());
+    status = { kind: "running", what: "reading what you mentioned", since: Date.now() };
+    ticker = setInterval(schedule, 100);
+    let read: Mentioned | undefined;
+    let why: string | undefined;
+    try {
+      read = await readMentions(text, workspace, stop.signal, (m) => {
+        status = { kind: "running", what: `reading ${m.text}`, since: Date.now() };
+        schedule();
+      });
+      why = read?.problem;
+    } catch (e) {
+      why = stop.signal.aborted ? "interrupted" : (e as Error).message;
+    } finally {
+      controller = undefined;
+      clearInterval(ticker);
+      status = { kind: "ready" };
+      schedule();
+    }
+    if (why === undefined) {
+      if (read) entries.push({ kind: "info", text: read.items.map((i) => `${i.what} · ${i.summary}`).join("\n") });
+      return read;
+    }
+    entries.push({ kind: stop.signal.aborted ? "info" : "error", text: `${why} · not sent: your message is back in the prompt` });
+    // what was typed meanwhile stays: the message is then one ↑ away
+    if (!editor.chars.length) editor.set(text);
+    return false;
   }
 
   /**
@@ -584,7 +646,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         status = { kind: "ready" };
         schedule();
       }
-      if (text) await (stackName ? sendStack(stackName, text, false, line) : sendModel(text, undefined, undefined, line));
+      // what the server wrote is not looked at for an @: only what the person types is
+      if (text) await (stackName ? sendStack(stackName, text, false, { shown: line }) : sendModel(text, undefined, undefined, { shown: line }));
     });
   }
 
@@ -649,8 +712,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    * The model answers. `triaged`: the triage of a stack sent the message here (it is on screen already), and the
    * stack's nodes hear the answer, so the conversation stays one.
    */
-  async function sendModel(text: string, triagedBy?: StackRunner, cover?: { session: Session; rest: string[] }, shown?: string): Promise<void> {
-    if (!triagedBy && text) entries.push({ kind: "user", text: shown ?? text });
+  async function sendModel(text: string, triagedBy?: StackRunner, cover?: { session: Session; rest: string[] }, more: More = {}): Promise<void> {
+    if (!triagedBy && text && !more.onScreen) entries.push({ kind: "user", text: more.shown ?? text });
     // the fallback answers what a stack could not: its own session, and the model hears the exchange after
     const answering = cover?.session ?? session;
     let failure: Failure | undefined;
@@ -677,6 +740,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     try {
       const r = await answering.send(text, {
         signal: controller.signal,
+        ...(more.mentions && { mentions: more.mentions }),
         ...(cover && { fallback: cover.rest, rescue: "cover" as const }),
         onEvent,
         onLater: (job) => adoptLater(job, handed, text),
@@ -861,8 +925,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   }
 
   /** The stack answers: its tree fills in as the nodes work, and its answers come side by side when there are two. */
-  async function sendStack(name: string, text: string, whole = false, shown?: string): Promise<void> {
-    entries.push({ kind: "user", text: shown ?? text });
+  async function sendStack(name: string, text: string, whole = false, more: More = {}): Promise<void> {
+    if (!more.onScreen) entries.push({ kind: "user", text: more.shown ?? text });
+    const { mentions } = more;
     try {
       runner ??= core.stack(name, "tui", workspace.root, trace);
     } catch (e) {
@@ -875,11 +940,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const route = await triageFirst(stackRunner, text);
       if (!route) return;
       if (route === "one") {
-        triaged = text;
-        return sendModel(text, stackRunner);
+        triaged = { text, ...(mentions && { mentions }) };
+        return sendModel(text, stackRunner, undefined, { mentions });
       }
     }
-    const r = await showStack(name, stackRunner, stackView(name, stackRunner.stack, Date.now()), (options) => stackRunner.send(text, options));
+    const r = await showStack(name, stackRunner, stackView(name, stackRunner.stack, Date.now()), (options) => stackRunner.send(text, { ...options, ...(mentions && { mentions }) }));
     if (!r) return;
     if (!r.outputs.some((o) => o.status === "ok") && core.fallback) {
       // no answer came: the fallback answers the prompt alone (the stack's nodes hear it), or explains what failed
@@ -887,7 +952,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const cover = core.coverSession(workspace, trace, failure);
       if (!cover) return explainOnScreen(failure);
       entries.push({ kind: "info", text: rescueLine("stack", "cover", cover.session.model!, true) });
-      return sendModel(text, stackRunner, cover);
+      return sendModel(text, stackRunner, cover, { mentions });
     }
     const answer = stackAnswer(r);
     lastExchange = { prompt: text, answer };
@@ -1699,7 +1764,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function stackAgain(): void {
     if (!stackName) entries.push({ kind: "info", text: "no stack answers now · /stack chooses one" });
     else if (!triaged) entries.push({ kind: "info", text: "the last message already went to the stack: /stack again runs on the whole stack a message the triage gave to the model alone" });
-    else void turn(() => sendStack(stackName!, triaged!, true));
+    else {
+      const { text, mentions } = triaged;
+      void turn(() => sendStack(stackName!, text, true, { mentions }));
+    }
   }
 
   /** What the triage does now, for /status and /triage. */
@@ -2002,6 +2070,89 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
   }
 
+  /** The folder's files for the menu of @: listed in the background, and the menu follows when they come. */
+  function listPaths(): void {
+    if (paths.going || Date.now() - paths.at < PATHS_MS) return;
+    paths.going = true;
+    void projectPaths(workspace.root)
+      .catch(() => [])
+      .then((list) => {
+        paths = { list, at: Date.now(), going: false };
+        if (menu || openable) lookUp();
+        schedule();
+      });
+  }
+
+  /** The last key typed or erased text: only then the menu of @ opens (never on a prompt ↑ brought back, or a paste). */
+  let openable = false;
+
+  /** The menu of @ for what is at the caret now: opened, narrowed or closed. */
+  function lookUp(): void {
+    const first = editor.chars[0];
+    // a ! command is the shell's, and a /command has its own words
+    const typed = first === "!" || first === "/" ? undefined : mentionAt(editor.chars, editor.cursor);
+    if (typed?.start !== menuClosed) menuClosed = undefined;
+    if (!typed || menuClosed !== undefined || !(menu || openable)) return void (menu = undefined);
+    if (!menu) listPaths();
+    // in plan mode nothing is read from a server
+    const items = suggest(typed.query, workspace.root, paths.list, workspace.mode === "plan" ? { servers: [], resources: [] } : offered(workspace.mcp?.list() ?? []));
+    if (!items.length) return void (menu = undefined);
+    // the suggestion chosen stays chosen while the same text is there (the list of files came, a server connected)
+    const at = menu?.typed.query === typed.query ? items.findIndex((i) => i.value === menu!.items[menu!.index]?.value) : 0;
+    menu = { typed, items, index: Math.max(0, at) };
+  }
+
+  /** The keys of the menu of @: ↑/↓ choose, Enter and Tab take, Esc closes; says whether the key was the menu's. */
+  function menuKey(key: string): boolean {
+    if (!menu) return false;
+    const n = menu.items.length;
+    switch (key) {
+      case "\x1b[A":
+      case "\x1bOA":
+      case "\x10":
+        menu.index = (menu.index - 1 + n) % n;
+        return true;
+      case "\x1b[B":
+      case "\x1bOB":
+      case "\x0e":
+        menu.index = (menu.index + 1) % n;
+        return true;
+      case "\x1b":
+        menuClosed = menu.typed.start;
+        menu = undefined;
+        return true;
+      case "\r":
+        // typed whole already: Enter sends the message, as without the menu
+        if (complete(menu)) {
+          const { typed, items, index } = menu;
+          menu = undefined;
+          // a folder gone into with Tab still has its quotes open
+          if (editor.chars[typed.start + 1] === '"' && (typed.end === typed.start + 2 || editor.chars[typed.end - 1] !== '"')) editor.replace(typed.start, typed.end, mentionText(items[index]!.value));
+          return false;
+        }
+        take(false);
+        return true;
+      case "\t":
+        // a folder just entered: on to what it has
+        if (complete(menu) && n > 1) menu.index = (menu.index + 1) % n;
+        else take(true);
+        return true;
+    }
+    return false;
+  }
+
+  /** Writes the suggestion chosen in the prompt. Tab goes into a folder; a server and an address with blanks go on too. */
+  function take(tab: boolean): void {
+    const { typed, items, index } = menu!;
+    const { kind, value } = items[index]!;
+    const on = kind === "server" || kind === "template" || (kind === "folder" && tab);
+    const space = !on && !/^\s/.test(editor.chars[typed.end] ?? "");
+    editor.replace(typed.start, typed.end, mentionText(value, on) + (space ? " " : ""));
+    menu = undefined;
+    openable = on;
+    lookUp();
+  }
+
   function onKey(key: string): void {
     animator.input(Date.now());
     const overlay = overlays.at(-1);
@@ -2011,6 +2162,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return schedule();
     }
     const busy = !!controller;
+    if (menuKey(key)) return schedule();
+    const was = editor.text;
     // the editing keys are Claude Code's (input.ts); Enter, Esc, Ctrl+C, ↑/↓ and the rest are the screen's
     if (!editKey(editor, key))
       switch (key) {
@@ -2075,6 +2228,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           reprint();
           break;
       }
+    openable = (key.startsWith("text:") || key === "\x7f" || key === "\b") && editor.text !== was;
+    lookUp();
     schedule();
   }
 

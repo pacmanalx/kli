@@ -76,6 +76,15 @@ export class TextInput {
     this.last = paste ? "other" : "type";
   }
 
+  /** Puts `text` in the place of a span, with the caret after it (a completion): Ctrl+_ undoes it at once. */
+  replace(start: number, end: number, text: string): void {
+    this.save();
+    const add = units(this.clean(text));
+    this.chars.splice(start, end - start, ...add);
+    this.cursor = start + add.length;
+    this.last = "other";
+  }
+
   backspace(): void {
     if (this.cursor > 0) this.erase(this.cursor - 1, this.cursor);
   }
