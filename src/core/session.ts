@@ -1,5 +1,6 @@
 import { instructionsPrompt } from "./instructions.ts";
 import type { AgentToolEvent, LaterTurn } from "./providers/provider.ts";
+import { withoutAt, type Mentioned } from "./mentions.ts";
 import type { ChatOptions, RoutedResponse, Router } from "./router.ts";
 import type { ToolResult, Workspace } from "./tools.ts";
 import type { RescueMode, TraceSink } from "./trace.ts";
@@ -35,6 +36,8 @@ export interface SendOptions extends ChatOptions {
   onTool?: (event: ToolEvent) => void;
   /** The config's fallback takes something that failed: this turn's events carry the tag, and count for the model, not as a prompt. */
   rescue?: RescueMode;
+  /** What the person's words named with @, already read (core/mentions.ts): it goes before them. */
+  mentions?: Mentioned;
 }
 
 /**
@@ -148,7 +151,7 @@ export class Session {
    * no one was talking, and the model is woken to say what came of it (as Claude Code does).
    */
   async send(text: string, options: SendOptions = {}): Promise<RoutedResponse & { steps: number }> {
-    const { onTool, rescue, ...chat } = options;
+    const { onTool, rescue, mentions, ...chat } = options;
     // the MCP servers started with the session: their tools go from the first prompt
     await this.workspace?.mcp?.ready();
     this.sayMcp();
@@ -161,11 +164,12 @@ export class Session {
     const seen = text && this.workspace ? this.workspace.editor?.context?.(this.workspace.root) : undefined;
     const editor = seen && seen.text !== this.editorSaid ? seen : undefined;
     if (editor) this.editorSaid = editor.text;
-    const told = [...notes, ...(editor ? [editor.text] : [])].map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
-    const content = !told ? text : text ? `${told}\n\n${text}` : told;
+    // what the message mentions goes last, next to the words that mention it
+    const told = [...notes, ...(editor ? [editor.text] : []), ...(text && mentions?.text ? [mentions.text] : [])].map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
+    const content = !told ? text : text ? `${told}\n\n${withoutAt(text, mentions)}` : told;
     if (!content) throw new Error("nothing to send");
     this.messages.push({ role: "user", content });
-    trace.record({ type: "prompt", content: text || content, ...(editor && { editor: { file: editor.file, ...(editor.lines && { lines: editor.lines }) } }) });
+    trace.record({ type: "prompt", content: text || content, ...(editor && { editor: { file: editor.file, ...(editor.lines && { lines: editor.lines }) } }), ...(text && mentions?.items.length && { mentions: mentions.items }) });
     const started = performance.now();
     const totals = { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0, counted: false, cost: false };
     const notices: string[] = [];

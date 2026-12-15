@@ -77,6 +77,7 @@ Códigos de saída: `0` ok, `1` falha do provedor, `2` erro de uso ou de configu
 kli "quanto é 25% de 80?"          # responde e sai (o mesmo que kli -p "...")
 kli                                # sessão interativa
 git diff | kli "revise"            # o que vem pela entrada padrão vira contexto
+kli "explique @src/a.ts"           # o arquivo vai com a pergunta (ver O @)
 kli -m mac/ollama/lfm3 "..."       # escolhe o modelo: local/provedor/modelo
 kli --stack compare "..."          # uma stack responde, desta vez (ver Model stacks)
 kli init                           # acha as fontes desta máquina e grava a configuração, com stacks de exemplo
@@ -112,7 +113,7 @@ escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao model
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
 `/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
-você mesmo; Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
+você mesmo; `@caminho` põe um arquivo ou uma pasta na mensagem, e `@servidor:endereço`, um recurso MCP (abaixo); Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 o prompt edita como o do Claude Code (abaixo).
 
 **O prompt edita como o do Claude Code** (09/12/2026, Kli 0.29.0). O texto quebra na largura e cresce para baixo até
@@ -143,6 +144,58 @@ a resposta** que estava chegando. Agora o `ESC` seguido de Delete, de Enter ou d
 anda por grafemas (um emoji com tom de pele ou uma letra com acento contam como um), e o texto colado perde os
 caracteres de controle, menos a quebra de linha e o tab: um `ESC` colado redesenharia a tela. Os campos de texto dos
 formulários (o `/model`, os locais) editam com as mesmas teclas, numa linha.
+
+**O `@` põe um arquivo ou um recurso na mensagem** (15/12/2026, Kli 1.5.0), como no Claude Code. O modelo recebe o
+conteúdo junto da pergunta, sem precisar de uma ferramenta para ler, o que ajuda mais os modelos pequenos:
+
+| O que se digita | O que vai com a mensagem |
+|---|---|
+| `@src/a.ts` | o arquivo, com as linhas numeradas, como no Read |
+| `@src/a.ts#L10-20` (ou `#L7`, `#10-20`) | só essas linhas |
+| `@"minhas notas.md"` | um caminho com espaço, entre aspas |
+| `@src/` | a lista do que a pasta tem, não o conteúdo |
+| `@docs:docs://kli/install` | um recurso de um servidor MCP: `@servidor:endereço` (ver MCP) |
+
+- **O menu:** ao digitar `@`, o menu abre embaixo do prompt com os arquivos e as pastas do projeto e com os recursos
+  dos servidores conectados. O que se digita filtra, por um pedaço do caminho ou pelo começo das palavras dele
+  (`@srctui` acha `src/cli/tui.ts`). ↑/↓ (ou Ctrl+P e Ctrl+N) escolhem, e Enter ou Tab pegam. Numa pasta, o Tab entra
+  nela e o Enter fica com ela. Com a menção já completa, o Enter envia. O Esc fecha o menu naquele `@`, e o Ctrl+_
+  desfaz o que ele pôs. O ↑ do histórico e uma colagem não abrem o menu. A lista vem do `rg` e deixa de fora o que o
+  `.gitignore` deixa, o `.git` e o `node_modules` (sem o `rg`, o Kli anda pelas pastas e o `.gitignore` não conta); um
+  caminho que ela não tem se acha pela pasta (`@dist/`). `@./`, `@../`, `@~/` e `@/` listam o disco pasta por pasta. A
+  pasta pessoal e as de cima dela não são varridas.
+- **O que é uma menção:** só o que existe. Um `@joao`, um `@types/node` e um `@Override` são palavras e vão como
+  foram escritos. A pontuação do fim é da frase (`veja @src/a.ts, por favor`). Vale só o que a **pessoa digita**: o
+  que vem por um pipe, o texto que um servidor MCP devolve num prompt, o `!comando`, os argumentos de um `/comando` e
+  as tarefas de um runbook não passam por isso.
+- **A permissão é a da ferramenta que lê.** Na pasta, nada pergunta. Fora dela, o Kli pergunta, como no Read, e um
+  recurso pergunta como no `ReadMcpResourceTool` (com o mesmo "don't ask again" por servidor e o mesmo `allow`). No
+  plan, um recurso é recusado.
+- **Se a pessoa recusa, ou o servidor não dá o recurso, a mensagem não vai:** o texto volta ao prompt, e nenhum modelo
+  responde sem o que se apontou. No `kli -p`, que não tem a quem perguntar, isso é um erro antes de gastar modelo, com
+  o que fazer. Um arquivo binário não para a mensagem: o modelo fica sabendo que ele não foi lido.
+- **O tamanho:** um arquivo vai até 100 mil caracteres (~25 mil tokens, o limite do Claude Code), em linhas inteiras,
+  e o fim diz de que linha continuar com o Read. O `AGENTS.md` ou o `CLAUDE.md` da pasta do arquivo vai junto, e o
+  arquivo conta como lido: o modelo já pode editá-lo.
+- **Na conversa,** cada menção aparece sob a pergunta, com o resumo do que se leu (`@src/a.ts`, `Read 120 lines`), e o
+  rastro guarda no `prompt` os nomes e os resumos (`mentions`), sem o conteúdo.
+- **Numa stack,** o Kli lê uma vez, e todos os nós recebem. O nó `ground` procura só com as palavras digitadas, e a
+  triagem lê só elas. A reserva e o `/stack again` levam as mesmas menções.
+
+**Diferenças do Claude Code:** no `claude -p`, um recurso com `@` fica como texto; no `kli -p`, ele é lido quando o
+`allow` do servidor deixa. Os prompts MCP já funcionavam ali, e os modelos pequenos erram o endereço quando leem
+sozinhos (ver "Os recursos").
+
+**O `@` sai do texto que vai ao modelo quando o Kli leu o que ele aponta** (`veja @src/a.ts` chega como `veja
+src/a.ts`). O Claude Code, como modelo, abre por conta própria todo `@` que acha no pedido. Medido em 15/12/2026 com o
+Haiku e um arquivo de 28 KB: 36,7 mil tokens de entrada sem o arquivo, 50,1 mil com o conteúdo, 63,4 mil com o conteúdo
+e o `@`. Ele ia duas vezes, e de novo a cada turno. Sem o `@`, vai uma. O que o Kli não leu fica com o `@`, e assim o
+Claude Code, como agente e no plan, ainda abre uma imagem apontada.
+
+**Um `@caminho` dentro de um texto de fora** (um arquivo anexado, um pipe, o valor de um runbook) também é aberto pelo
+Claude Code, de qualquer lugar do disco e sem ferramenta nenhuma: quem escreveu o texto escolhia um arquivo da máquina
+para entrar no pedido. Isolado, isso acabou na 1.5.0 (ver "CLIs como agentes"). Como agente e no plan, continua:
+cuidado com texto de fora quando quem responde é o Claude Code na sua pasta.
 
 **A conversa fica no terminal**, como no Claude Code: cada pergunta, resposta, ferramenta e stack que termina vai para
 o histórico de rolagem do próprio terminal, então rolar para cima (a roda do mouse, o trackpad, Shift+PgUp) chega até
@@ -455,6 +508,17 @@ Sem pasta (o `kli check`) ou noutra máquina (onde a pasta não existe), o CLI r
 comandos, MCP nem URL. Um CLI com argumentos próprios na configuração roda como eles dizem (o `claude-agent` do exemplo continua
 só lendo).
 
+**Isolado, o Claude Code não abre arquivos** (15/12/2026, Kli 1.5.0). Ele abre sozinho todo `@caminho` que acha no
+pedido, mesmo com `--tools ""`, e um `@/caminho` citado num e-mail ou num log levava aquele arquivo ao modelo. O Kli
+desliga os anexos dele com `--settings '{"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1"}}'`. Vai como argumento, e não no
+ambiente do Kli, porque o ambiente não chega a um CLI de outra máquina. Medido com o Haiku, o segredo de um arquivo de
+fora da pasta chegou ao modelo em 5 de 5 sem a opção e em 0 de 5 com ela, num marcador de runbook, num nó de stack sem
+ferramentas e por SSH (um `ssh` falso, que roda o comando na mesma máquina). A perda: isolado, uma imagem apontada com
+`@` também não é aberta. **Só no isolado:** as skills, as ferramentas adiadas (as de MCP) e o aviso do modo plan também
+são anexos, e sem eles o Claude Code como agente via 0 skills e 0 ferramentas adiadas, no lugar de 29 e 312. Um CLI com
+`args` próprios também fica de fora; nesta máquina, a variável pode ir no `env` dele. O Antigravity, o Kimi e o
+OpenCode, isolados, não abrem o `@` (0 de 5 cada).
+
 **Argumentos só do agente (`agentArgs`).** Um CLI que o Kli conhece aceita, na configuração, argumentos que entram só
 quando ele trabalha como agente na pasta: `"claude": { "type": "cli", "command": "claude", "model": "sonnet",
 "agentArgs": ["--chrome"] }`. No plan e no isolado, nunca: o plan só lê, e o isolado roda sem ferramentas. O caso que
@@ -498,14 +562,14 @@ Claude Code (`qdrant-rag - search_rag (MCP)(stackbuilder)`). Se mesmo assim o `a
 parar numa recusa (o campo `denied_actions`), o Kli dá a resposta como falha (`stopped at a refused permission`), e
 não como resposta pronta.
 
-### MCP: as ferramentas, os recursos e os prompts de outros servidores (Kli 1.0.0 e 1.4.0)
+### MCP: as ferramentas, os recursos e os prompts de outros servidores (Kli 1.0.0, 1.4.0 e 1.5.0)
 
 O Kli conecta a servidores **MCP** (Model Context Protocol) e oferece as ferramentas deles ao modelo, como o Claude
 Code: um RAG, o Google Chat, uma planilha, um banco. O protocolo é o de 2025-11-25, e o Kli aceita o servidor que
 responde com uma versão anterior, até a de 2024-11-05. Na 1.0 entraram só as **ferramentas** (decisão do Alexandre,
 10/12/2026); na 1.4.0, os **recursos** e os **prompts**, e o nome curto de uma ferramenta (decisões de 14/12/2026). O
-*sampling* ficou de fora, como no Claude Code, que não o oferece; a *elicitation* e a menção `@servidor:recurso` vêm
-depois. O código mora em
+*sampling* ficou de fora, como no Claude Code, que não o oferece; a menção `@servidor:recurso` entrou na 1.5.0, e a
+*elicitation* vem depois. O código mora em
 `src/core/mcp/` (`transport.ts`, `client.ts`, `oauth.ts`, `store.ts` e `hub.ts`), sem dependência: o JSON-RPC, o
 SSE e o OAuth são escritos à mão, como os provedores.
 
@@ -630,6 +694,14 @@ listou os recursos acabou com a leitura certa (21 de 21). Duas variantes não mu
   leram de novo nenhuma vez em 7 (o qwen3 chega a citar o endereço certo na resposta e para ali).
 
 A lista e o erro ficam como no Claude Code.
+
+**O recurso com `@`** (Kli 1.5.0). `@docs:docs://kli/install` na mensagem põe o recurso nela: quem escolhe é a pessoa,
+e o modelo não precisa acertar o endereço, que é onde os pequenos erram. O menu do `@` lista os recursos dos servidores
+conectados junto com os arquivos, pelo endereço ou pelo nome. Um modelo de endereço (`db://clientes/{id}`) entra até a
+lacuna, e a pessoa completa. A permissão é a mesma da leitura pelo modelo: pergunta, com o "don't ask again" por
+servidor, ou o `allow`. O endereço precisa de um esquema (`algo:…`) ou estar na lista do servidor: `@docs: veja` é só
+texto. Um servidor que não conectou, ou que espera login ou aprovação, é dito, e a mensagem não vai. As regras que
+valem também para os arquivos estão em "Como se usa".
 
 **Os prompts** (Kli 1.4.0). Um prompt é uma mensagem que o servidor guarda pronta, com argumentos. Na tela cheia ele
 vira um comando: **`/mcp__<servidor>__<prompt> arg1 arg2`**, ou **`/<servidor>:<prompt>`**, a forma que o menu do
@@ -2680,8 +2752,8 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
 2. **Conhecimento:** RAG primeiro. O caminho desenhado é o balizamento das stacks (seção "Balizamento (`ground`):
    desenho").
 3. **Escada de modelos:** degrau barato primeiro, sobe quando a chamada vem inválida; taxa de subida medida no rastro.
-4. **MCP:** as ferramentas estão feitas (Kli 1.0.0). Faltam os recursos, os prompts, o *sampling*, a
-   *elicitation* e uma forma de oferecer só parte das ferramentas de um servidor.
+4. **MCP:** as ferramentas (Kli 1.0.0), os recursos e os prompts (1.4.0) e a menção com `@` (1.5.0) estão feitos.
+   Faltam a *elicitation* e uma forma de oferecer só parte das ferramentas de um servidor. O *sampling* fica de fora.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a

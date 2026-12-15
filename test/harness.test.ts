@@ -136,6 +136,24 @@ test("isolated, a CLI that takes a system prompt gets Kli's in place of its own;
   expect([...CLI_PRESETS.claude!.modes.agent, ...CLI_PRESETS.claude!.modes.plan]).not.toContain("{system}");
 });
 
+test("Claude Code isolated opens no @/path of the prompt; as an agent and in plan mode it keeps its attachments", async () => {
+  const { args, format, modes } = CLI_PRESETS.claude!;
+  const given = (extra: Partial<HarnessProviderConfig> = {}) => harness("given", { args: [fake, "given", "{mode}"], modes, ...extra });
+  const settings = (a: string[]) => (a.includes("--settings") ? JSON.parse(a[a.indexOf("--settings") + 1]!) : undefined);
+  const off = { env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" } };
+  const content = "see @/etc/hosts";
+  const run = async (p: HarnessProvider, workspace?: { root: string; mode: "default" | "plan" }) => JSON.parse((await p.chat({ messages: [{ role: "user", content }], workspace })).text);
+  // the prompt goes as it is: what keeps the file out is the setting
+  const alone = await run(given());
+  expect(alone.stdin).toBe(content);
+  expect(settings(alone.args)).toEqual(off);
+  // its skills, its MCP tools and the notice of plan mode are attachments too (15/12/2026)
+  for (const mode of ["default", "plan"] as const) expect(settings((await run(given(), { root: process.cwd(), mode })).args)).toBeUndefined();
+  // on another machine it goes in the arguments, quoted for the shell there: Kli's environment does not reach it
+  const ssh = new HarnessProvider("box/claude", { type: "harness", command: "claude", model: "m", args, format, modes, ssh: ["ssh", "box"] });
+  expect(settings(ssh.how({ root: process.cwd(), mode: "default" }).args)).toEqual(off);
+});
+
 /** The tool steps a CLI reported, as Kli shows them. */
 async function steps(mode: string, format: HarnessProviderConfig["format"]) {
   const seen: string[] = [];

@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discover, discoveryScript, serverSlots } from "../src/core/discover.ts";
+import { CLI_PRESETS } from "../src/core/presets.ts";
 import { HarnessProvider, harnessArgs } from "../src/core/providers/harness.ts";
 import type { Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
@@ -105,6 +106,18 @@ test("a CLI on another machine runs over ssh, the prompt quoted for the shell th
     });
     const r = await p.chat({ messages: [{ role: "user", content: `it's "quoted" $HOME` }] });
     expect(r.text).toBe(`got ${`it's "quoted" $HOME`.length} chars`);
+    // Claude Code's own arguments arrive whole, the JSON of its settings and the empty ones too
+    const { modes } = CLI_PRESETS.claude!;
+    const given = new HarnessProvider("box/claude", {
+      type: "harness",
+      command: process.execPath,
+      model: "m",
+      args: [fake, "given", "{mode}"],
+      modes,
+      ssh: sshCommand({ type: "machine", ssh: "user@box", providers: {} }),
+    });
+    const there = JSON.parse((await given.chat({ messages: [{ role: "user", content: "oi" }], workspace: { root: process.cwd(), mode: "default" } })).text);
+    expect(there.args).toEqual(modes.isolated.map((a) => (a === "{system}" ? "" : a)));
   } finally {
     delete process.env.KLI_SSH;
   }

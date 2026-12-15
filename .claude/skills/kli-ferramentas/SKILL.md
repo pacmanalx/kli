@@ -1,6 +1,6 @@
 ---
 name: kli-ferramentas
-description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash, Diagnostics), dos servidores MCP, da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md, dos CLIs como agentes e do editor ligado (/ide, KLI_IDE). Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts, editor.ts, src/core/mcp/, mcp-view.ts, mcp-command.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
+description: As regras das ferramentas do Kli (Read, Glob, Grep, Write, Edit, Bash, BashOutput, KillBash, Diagnostics), dos servidores MCP, da permissão, dos comandos, do !comando, das instruções AGENTS.md/CLAUDE.md, dos CLIs como agentes e do editor ligado (/ide, KLI_IDE) e da menção com @. Use antes de mexer em tools.ts, shell.ts, jobs.ts, instructions.ts, shell-mode.ts, permission.ts, editor.ts, src/core/mcp/, mcp-view.ts, mcp-command.ts, mentions.ts, mention-menu.ts ou nos presets e leitores dos CLIs, e sempre que for liberar, afrouxar ou endurecer uma permissão.
 ---
 
 # Kli · Ferramentas e permissão
@@ -136,6 +136,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   Code roda sem ferramentas, sem MCP, sem hooks e sem `CLAUDE.md` (`--safe-mode`: em `~/.kli/harness` ele achava o
   `~/.claude/CLAUDE.md` da pessoa subindo as pastas); o Antigravity, em `--mode plan --sandbox`, sem comandos, MCP nem
   URL.
+- **Isolado, o Claude Code não abre o `@caminho` do pedido** (15/12/2026, `CLAUDE_OPENS_NOTHING` em `presets.ts`). Ele
+  o abria sozinho, de qualquer lugar do disco e até com `--tools ""`: um texto de fora escolhia o arquivo. Vai por
+  `--settings`, e não pelo ambiente, que não atravessa o `ssh`. Não leve a opção ao agente nem ao plan: as skills, as
+  ferramentas adiadas (MCP) e o aviso do modo plan também são anexos, e somem junto. Nesses dois a falha continua. CLI
+  novo: confira, com um `@/caminho` de fora da pasta dentro do conteúdo, que ele não abre o arquivo.
 - **Prompt de sistema** (29/11/2026): isolado, o Claude Code recebe o sistema do Kli em `--system-prompt` (`{system}`
   no preset; vazio se não houver), no lugar do prompt de agente dele. Com o prompt dele, o Haiku acertou 79 de 88
   decisões curtas; com o do Kli, 84, com 1/6 da entrada. Como agente e no plan, o prompt dele fica (ensina as
@@ -245,6 +250,24 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Conferir no terminal:** toda mudança de tela é conferida num terminal de verdade (skill `kli-entrega`). O
   `scratchpad/e2e/drive2.py` usa o `pyte.HistoryScreen`, que guarda o histórico de rolagem.
 
+- **O `@` da mensagem** (Kli 1.5.0, `src/core/mentions.ts` e `src/cli/mention-menu.ts`; o que faz está no
+  `docs/kli.md`, "Como se usa"):
+  - **lê com as ferramentas do Kli** (Read, Glob `*`, `ReadMcpResourceTool`) pelo `Workspace.run`, e a permissão é a
+    delas: livre na pasta, pergunta fora dela e para um recurso, recurso recusado no plan. Ler sem perguntar porque a
+    pessoa digitou o `@` é afrouxar: só com o Alexandre;
+  - **só o que a pessoa digitou.** Nunca o pipe, o texto de um prompt MCP, a resposta de um modelo, o `!comando` nem
+    uma tarefa de runbook: um `@` que veio de fora leria um arquivo sem ninguém ter pedido. Um caminho novo que mande
+    texto ao modelo não chama o `readMentions` sem pensar nisso;
+  - **uma recusa, ou um recurso que não veio, para a mensagem** (`problem`): o texto volta ao prompt, e no `kli -p` é
+    erro de uso, antes de gastar modelo;
+  - **o conteúdo vai numa `<note from="kli">` antes do texto, e o `@` do que foi lido sai do texto** (`withoutAt`): o
+    Claude Code abre sozinho todo `@` do pedido, e o arquivo ia duas vezes, a cada turno (medido em 15/12/2026). O
+    rastro e a tela guardam o que a pessoa digitou;
+  - **o menu** (`menuKey` na `tui.ts`) só abre ao digitar ou apagar, nunca por uma colagem ou pelo ↑ do histórico. A
+    busca é por pedaço do caminho ou começo de palavras, não por letras soltas: com letras soltas, um `@joao` achava um
+    arquivo, e o Enter o trocava. Mudou a busca? O teste dos nomes de gente em `test/mentions.test.ts` fica. Um projeto
+    com 50 mil caminhos responde em até ~60 ms por tecla.
+
 ## 8. O editor ligado (Kli 0.28.0)
 
 O `kli` aberto no terminal do VS Code conversa com a janela, como o Claude Code. A extensão é quem serve; o Kli liga.
@@ -275,13 +298,13 @@ O `kli` aberto no terminal do VS Code conversa com a janela, como o Claude Code.
   binário da branch no `kli.path`, um Edit aceito pelo ✓ e recusado pelo ✗, o Enter do terminal fechando a aba e o
   `kli.ide` desligando a trava.
 
-## 9. MCP (Kli 1.0.0 e 1.4.0)
+## 9. MCP (Kli 1.0.0, 1.4.0 e 1.5.0)
 
 O que o MCP faz e por quê está no `docs/kli.md` ("MCP: as ferramentas, os recursos e os prompts de outros
 servidores"). As decisões são do Alexandre (10/12/2026): servidores da configuração (`mcpServers`) e do `.mcp.json` da
 pasta, com aprovação; um `allow` por servidor; stdio, HTTP e OAuth na 1.0. Em 14/12/2026 (Kli 1.4.0): os recursos
-(ler pergunta), os prompts como comandos e o nome curto; o *sampling* fica de fora; a *elicitation* e a menção `@`
-(com a de arquivos) vêm depois. O OAuth do Google foi conferido no Gmail de verdade no mesmo dia: o cliente precisa da
+(ler pergunta), os prompts como comandos e o nome curto; o *sampling* fica de fora. A menção `@` entrou na 1.5.0,
+junto com a de arquivos (seção 7); a *elicitation* vem depois. O OAuth do Google foi conferido no Gmail de verdade no mesmo dia: o cliente precisa da
 opção de agente de IA, e o projeto, do serviço MCP do produto; sem um deles, o Google recusa todo token com um
 `invalid_token` genérico. Um token recusado mesmo depois de renovado deixa o servidor `failed`, com o porquê (no
 Google, as duas causas), e não pede outro login: ele seria recusado igual.
