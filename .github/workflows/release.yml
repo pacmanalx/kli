@@ -10,8 +10,11 @@ permissions:
 
 jobs:
   release:
-    # on a Mac, so the macOS binaries come out signed (ad hoc), as Apple silicon needs
-    runs-on: macos-latest
+    # Linux, as in test.yml: `bun build --compile` signs the macOS binaries (ad hoc, as Apple silicon needs) from here
+    # too. Until 1.5.0 this ran on macos-latest, and in 5 of 41 releases GitHub gave it no runner in 15 minutes and
+    # cancelled it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -19,7 +22,9 @@ jobs:
           bun-version: 1.4.4
       - name: The tag is the version in package.json
         run: test "v$(bun -e 'console.log(require("./package.json").version)')" = "$GITHUB_REF_NAME"
-      - run: brew install ripgrep
+      # ripgrep for the Grep tool; bubblewrap for the fence of the nodes that write
+      - name: Tools the tests use
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep bubblewrap
       - run: bun install --frozen-lockfile
       # the VS Code extension's dependencies: bun run release makes its .vsix too
       - run: bun install --frozen-lockfile --cwd editors/vscode

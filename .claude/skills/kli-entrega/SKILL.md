@@ -11,10 +11,10 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
 ## 1. Antes de dizer que está pronto
 
 - **Verdes:** `bun test`, `bun run typecheck` e `bun run build`, aqui, antes de cada commit: num Mac, essa é a suíte
-  do macOS. O workflow `test` roda os três **só no Linux** (~30 s), no PR e no `main`; o macOS roda aqui antes de
-  cada commit e de novo no workflow `release`, a cada tag. Os runners de macOS do GitHub ficavam de 10 a 15 minutos
-  na fila e chegaram a ser cancelados sem rodar (30/11/2026), e o job de lá só repetia o que já rodou aqui. Um PR só
-  de `docs/`, `landing/`, skills ou READMEs (`.md`) não dispara o CI.
+  do macOS. O workflow `test` roda os três **só no Linux** (~1 min), no PR e no `main`, e o `release` também: **o
+  macOS só roda aqui**, e quem desenvolve sem um Mac diz isso no PR. Os runners de macOS do GitHub ficavam de 10 a 15
+  minutos na fila e chegaram a ser cancelados sem rodar (30/11/2026), e o job de lá só repetia o que já rodou aqui. Um
+  PR só de `docs/`, `landing/`, skills ou READMEs (`.md`) não dispara o CI.
 - **O build pode trocar o Kli de quem desenvolve:** quem instalou do código tem o `kli` do PATH apontando para o
   `dist/kli` (link com caminho absoluto). Só compile com os testes verdes, e diga que é preciso reabrir o `kli`.
 - **Mudou a tela:** veja de verdade num terminal falso (pty).
@@ -92,8 +92,15 @@ O repositório é público (`pacmanalx/kli`, MIT). Regras pessoais de quem mant�
   features de 23/11.
 - **Release:** a versão sobe no `package.json` dentro do PR. Depois do merge, uma tag `v<versão>` no `main` dispara
   o workflow `release`, que confere a tag contra o `package.json`, roda os testes, compila os quatro binários
-  (`bun run release`, num Mac, para os do macOS saírem assinados) e publica o release com o `SHA256SUMS`. Confira
-  com `gh release view v<versão>` e o `curl` do README.
+  (`bun run release`) e publica o release com o `SHA256SUMS`. Confira com `gh release view v<versão>` e o `curl` do
+  README; num Mac, rode o binário baixado e o `codesign -v` nele.
+  - **No Linux, inclusive os binários do macOS** (15/12/2026): o `bun build --compile` assina o de arm64 também de lá.
+    Até a 1.5.0 o workflow usava um Mac do GitHub: em 5 de 41 versões ele esperou 15 minutos na fila e foi cancelado
+    sem máquina, e repetir dobrava a espera. Não volte para o `macos-latest`. Ao trocar a versão do Bun, confira a
+    assinatura de novo.
+  - **Espere no máximo 5 minutos,** com uma consulta em segundo plano: ele leva 1 ou 2. Se nenhum passo começou até
+    lá, não tente de novo na fila: cancele o run (`gh run cancel`), avise e publique daqui, do commit da tag, com os
+    mesmos passos do workflow (os testes, o `bun run release` e o `gh release create`).
 - **O que relatar ao fechar:** branch, commit e PR, com o hash; o que mudou e para quem; o que foi testado e como, e
   o que não foi; se o binário foi recompilado e se é preciso reabrir o `kli`; o que ficou pendente (uma decisão, um
   comando com `!`, uma chave).
