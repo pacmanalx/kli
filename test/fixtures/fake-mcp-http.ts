@@ -31,6 +31,8 @@ export interface FakeHttp {
   forget(): void;
   /** Every access token so far stops working. */
   expireTokens(): void;
+  /** From now on it refuses every token, new ones too (401 invalid_token), as Google does when the client is not marked for an AI agent. */
+  refuseTokens(): void;
   stop(): void;
 }
 
@@ -43,6 +45,7 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
   let refresh = new Set<string>();
   let n = 0;
   let forgetNext = false;
+  let refusing = false;
   let session = "";
   const state: FakeHttp = {
     url: "",
@@ -50,6 +53,7 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
     seen,
     forget: () => (forgetNext = true),
     expireTokens: () => (valid = new Set()),
+    refuseTokens: () => (refusing = true),
     stop: () => server.stop(true),
   };
   const json = (body: unknown, init: ResponseInit = {}) => Response.json(body, init);
@@ -99,6 +103,7 @@ export function startFakeHttp(options: FakeHttpOptions = {}): FakeHttp {
       if (url.pathname !== "/mcp") return new Response("not found", { status: 404 });
 
       const token = req.headers.get("authorization")?.replace(/^Bearer /, "");
+      if (refusing && token) return new Response("unauthorized", { status: 401, headers: { "WWW-Authenticate": `Bearer realm="${origin}", error="invalid_token"` } });
       if (options.auth && (!token || !valid.has(token)))
         return new Response("unauthorized", { status: 401, headers: { "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read"` } });
       if (options.needsHeader && req.headers.get(options.needsHeader[0]) !== options.needsHeader[1]) return new Response("unauthorized", { status: 401 });

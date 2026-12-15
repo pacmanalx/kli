@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import type { McpHub, McpServerStatus } from "../core/index.ts";
+import { promptCommand, promptUsage, type McpHub, type McpServerStatus } from "../core/index.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { chosen, type Picker } from "./picker.ts";
 import { dim, green, red, yellow } from "./output.ts";
@@ -7,10 +7,12 @@ import { openInBrowser } from "./stackbuilder/server.ts";
 
 /** How a server is, in a few words: "connected · 3 tools", "needs a sign-in", "not approved". */
 export function stateWords(s: McpServerStatus): string {
-  const tools = `${s.tools.length} tool${s.tools.length === 1 ? "" : "s"}`;
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  // the tools always; the prompts and the resources when it has them
+  const has = [count(s.tools.length, "tool"), ...(s.prompts.length ? [count(s.prompts.length, "prompt")] : []), ...(s.resources.length + s.templates.length ? [count(s.resources.length + s.templates.length, "resource")] : [])].join(" · ");
   switch (s.state) {
     case "connected":
-      return `connected · ${tools}${s.signedIn ? " · signed in" : ""}`;
+      return `connected · ${has}${s.signedIn ? " · signed in" : ""}`;
     case "connecting":
       return "connecting…";
     case "failed":
@@ -46,11 +48,19 @@ export function serverRows(list: McpServerStatus[], color: boolean): string[] {
 export function serverDetail(s: McpServerStatus, color: boolean): string[] {
   const rows = serverRows([s], color);
   if (s.instructions) rows.push("", dim("instructions", color), ...s.instructions.split("\n").map((l) => `  ${l}`));
-  if (s.tools.length) {
-    rows.push("", dim("tools", color));
-    const width = Math.max(...s.tools.map((t) => t.name.length));
-    for (const t of s.tools) rows.push(`  ${t.name.padEnd(width)}  ${dim((t.description ?? t.title ?? "").split("\n")[0]!.slice(0, 100), color)}`);
-  }
+  const section = (title: string, items: { name: string; about?: string }[]) => {
+    if (!items.length) return;
+    rows.push("", dim(title, color));
+    const width = Math.max(...items.map((i) => i.name.length));
+    for (const i of items) rows.push(`  ${i.name.padEnd(width)}  ${dim((i.about ?? "").split("\n")[0]!.slice(0, 100), color)}`);
+  };
+  section("tools", s.tools.map((t) => ({ name: t.name, about: t.description ?? t.title })));
+  // a prompt as it is typed in kli, with its arguments
+  section(
+    "prompts",
+    s.prompts.map((p) => ({ name: promptUsage({ command: promptCommand(s.name, p.name), server: s.name, prompt: p }), about: p.description ?? p.title })),
+  );
+  section("resources", [...s.resources.map((r) => ({ name: r.uri, about: [r.name, r.description].filter(Boolean).join(": ") })), ...s.templates.map((t) => ({ name: t.uriTemplate, about: [t.name, t.description].filter(Boolean).join(": ") }))]);
   return rows;
 }
 

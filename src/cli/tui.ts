@@ -1,4 +1,4 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, ProviderError, rescuers, stackOutputs, Workspace, type Answer, type Core, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, rescuers, stackOutputs, Workspace, type Answer, type Core, type McpPromptCommand, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -546,8 +546,46 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     liveRow = 0;
   }
 
-  async function send(text: string): Promise<void> {
-    return turn(() => (stackName ? sendStack(stackName, text) : sendModel(text)));
+  /** `shown`: what goes on screen as the person's message, when the model gets something else (an MCP prompt). */
+  async function send(text: string, shown?: string): Promise<void> {
+    return turn(() => (stackName ? sendStack(stackName, text, false, shown) : sendModel(text, undefined, undefined, shown)));
+  }
+
+  /**
+   * A prompt of an MCP server (/mcp__docs__review file.ts): the server gives its messages, with the arguments filled
+   * in, and they go to the model (or the stack) as the person's message; the screen shows the command as typed.
+   */
+  function askPrompt(p: McpPromptCommand, line: string): void {
+    const failed = (text: string) => {
+      entries.push({ kind: "command", text: line });
+      entries.push({ kind: "error", text });
+    };
+    let args: Record<string, string>;
+    try {
+      args = promptArguments(p, line.replace(/^\S+/, ""));
+    } catch (e) {
+      return failed((e as Error).message);
+    }
+    void turn(async () => {
+      const stop = (controller = new AbortController());
+      status = { kind: "running", what: `${p.server} - ${p.prompt.name} (MCP prompt)`, since: Date.now() };
+      ticker = setInterval(schedule, 100);
+      let text: string | undefined;
+      try {
+        text = await workspace.mcp!.getPrompt(p, args, stop.signal);
+      } catch (e) {
+        if (stop.signal.aborted) {
+          entries.push({ kind: "command", text: line });
+          entries.push({ kind: "info", text: "interrupted" });
+        } else failed((e as Error).message);
+      } finally {
+        controller = undefined;
+        clearInterval(ticker);
+        status = { kind: "ready" };
+        schedule();
+      }
+      if (text) await (stackName ? sendStack(stackName, text, false, line) : sendModel(text, undefined, undefined, line));
+    });
   }
 
   /** A turn of the conversation: no wake-up starts while it runs, and what waited for it comes when it ends. */
@@ -611,8 +649,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    * The model answers. `triaged`: the triage of a stack sent the message here (it is on screen already), and the
    * stack's nodes hear the answer, so the conversation stays one.
    */
-  async function sendModel(text: string, triagedBy?: StackRunner, cover?: { session: Session; rest: string[] }): Promise<void> {
-    if (!triagedBy && text) entries.push({ kind: "user", text });
+  async function sendModel(text: string, triagedBy?: StackRunner, cover?: { session: Session; rest: string[] }, shown?: string): Promise<void> {
+    if (!triagedBy && text) entries.push({ kind: "user", text: shown ?? text });
     // the fallback answers what a stack could not: its own session, and the model hears the exchange after
     const answering = cover?.session ?? session;
     let failure: Failure | undefined;
@@ -823,8 +861,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   }
 
   /** The stack answers: its tree fills in as the nodes work, and its answers come side by side when there are two. */
-  async function sendStack(name: string, text: string, whole = false): Promise<void> {
-    entries.push({ kind: "user", text });
+  async function sendStack(name: string, text: string, whole = false, shown?: string): Promise<void> {
+    entries.push({ kind: "user", text: shown ?? text });
     try {
       runner ??= core.stack(name, "tui", workspace.root, trace);
     } catch (e) {
@@ -1859,6 +1897,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function command(line: string): void {
     const [name] = line.split(/\s+/);
     if (name === "/exit" || name === "/quit") return finish(0);
+    // a prompt of an MCP server: a message to the model, not a command of Kli's
+    const prompt = name!.length > 1 ? workspace.mcp?.findPrompt(name!.slice(1)) : undefined;
+    if (prompt) return askPrompt(prompt, line);
     // the command stays on screen, as in Claude Code: what it says comes under it, and the next one starts apart
     entries.push({ kind: "command", text: line });
     if (name === "/stackbuilder") return openBuilder();
@@ -1954,7 +1995,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       });
     } else {
       if (name !== "/help") entries.push({ kind: "error", text: `unknown command: ${name}` });
-      entries.push({ kind: "info", text: "", blocks: SESSION_HELP });
+      // the prompts of the MCP servers connected, after Kli's commands
+      const prompts = workspace.mcp?.prompts() ?? [];
+      const mcp: Block[] = prompts.length ? [{ title: "MCP prompts", pairs: prompts.map((p): Pair => [promptUsage(p), p.prompt.description ?? p.prompt.title ?? `a prompt of ${p.server}`]) }] : [];
+      entries.push({ kind: "info", text: "", blocks: [SESSION_HELP[0]!, ...mcp, ...SESSION_HELP.slice(1)] });
     }
   }
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArgsError, parseArgs } from "../src/cli/args.ts";
 import { parseAdd } from "../src/cli/mcp-command.ts";
-import { serverRows, stateWords } from "../src/cli/mcp-view.ts";
+import { serverDetail, serverRows, stateWords } from "../src/cli/mcp-view.ts";
 import { permissionOverlay } from "../src/cli/permission.ts";
 import type { McpServerStatus } from "../src/core/index.ts";
 
@@ -34,7 +34,7 @@ test("kli mcp add: a command (after -- or not), an address, and the flags of Cla
   expect(() => parseAdd(["--transport", "http", "-e", "A=b", "x", "https://a"])).toThrow("--env is for a server Kli starts");
 });
 
-const s = (more: Partial<McpServerStatus>): McpServerStatus => ({ name: "rag", from: "config", transport: "stdio", where: "uvx rag-mcp", state: "connected", tools: [], ...more });
+const s = (more: Partial<McpServerStatus>): McpServerStatus => ({ name: "rag", from: "config", transport: "stdio", where: "uvx rag-mcp", state: "connected", tools: [], resources: [], templates: [], prompts: [], ...more });
 
 test("kli mcp list: a line for each server, and what to do about one that is not connected", () => {
   const rows = serverRows(
@@ -56,6 +56,33 @@ test("kli mcp list: a line for each server, and what to do about one that is not
     "  ⎿ command not found: old-mcp",
   ]);
   expect(stateWords(s({ tools: [{ name: "a" }], signedIn: true }))).toBe("connected · 1 tool · signed in");
+  // the prompts and the resources (templates count) only when it has them
+  expect(stateWords(s({ tools: [{ name: "a" }, { name: "b" }], prompts: [{ name: "review" }], resources: [{ uri: "file:///a", name: "a" }], templates: [{ uriTemplate: "db://{id}", name: "row" }] }))).toBe("connected · 2 tools · 1 prompt · 2 resources");
+});
+
+test("kli mcp get: the tools, the prompts as they are typed, and the resources with their templates", () => {
+  const rows = serverDetail(
+    s({
+      name: "my.docs",
+      tools: [{ name: "search", description: "Searches\nthe docs" }],
+      prompts: [{ name: "review", description: "Reviews a file", arguments: [{ name: "file", required: true }, { name: "focus" }] }],
+      resources: [{ uri: "file:///notes.md", name: "notes.md", description: "The notes" }],
+      templates: [{ uriTemplate: "db://rows/{id}", name: "row" }],
+    }),
+    false,
+  );
+  expect(rows.slice(1)).toEqual([
+    "",
+    "tools",
+    "  search  Searches",
+    "",
+    "prompts",
+    "  /mcp__my_docs__review <file> [focus]  Reviews a file",
+    "",
+    "resources",
+    "  file:///notes.md  notes.md: The notes",
+    "  db://rows/{id}    row",
+  ]);
 });
 
 test("the question before an MCP tool: its arguments, and 'don't ask again' for that tool", () => {
@@ -64,6 +91,11 @@ test("the question before an MCP tool: its arguments, and 'don't ask again' for 
   expect(rows).toContain("Use rag - search · MCP needs your permission");
   expect(rows).toContain('   "query": "kli"');
   expect(rows).toContain("Yes, and don't ask again this session for rag - search");
+  // reading a resource: the "always" is for the server's resources
+  const read = permissionOverlay({ tool: "MCP", title: "Read file:///notes.md from rag", scope: { kind: "mcp", server: "rag", tool: "ReadMcpResourceTool" } }, () => {});
+  const shown = read.rows(100, 30).rows.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+  expect(shown).toContain("Read file:///notes.md from rag · MCP needs your permission");
+  expect(shown).toContain("Yes, and don't ask again this session for the resources of rag");
 });
 
 test("kli mcp add and remove change the config file (with the one before kept as .bak)", async () => {

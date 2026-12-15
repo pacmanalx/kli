@@ -252,7 +252,8 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
         const tick = setInterval(() => send({ type: "tick" }), 5000);
         const workspace = new Workspace(root);
         workspace.mode = mode;
-        workspace.alone = "the runbookbuilder has no one to ask: choose acceptEdits to let file edits through (as kli run --permission-mode)";
+        workspace.alone = "the runbookbuilder has no one to ask";
+        workspace.editsWay = "choose acceptEdits to let file edits through (as kli run --permission-mode)";
         const t = builderTrace();
         try {
           const values = mainArguments(a.checked!.main!, body.args ?? {});

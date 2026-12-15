@@ -24,6 +24,47 @@ export interface McpContent {
   resource?: { uri?: string; mimeType?: string; text?: string; blob?: string };
 }
 
+/** Something a server lets be read by its address (a file, a row, a page), with what it says it is. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+/** An address with blanks (RFC 6570), for the resources a server makes as they are asked for. */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** What resources/read gives: each piece is text or a blob (base64). */
+export interface McpResourceContents {
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+/** A message the server keeps ready, which the person asks for by name, with its arguments (all strings). */
+export interface McpPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments?: { name: string; title?: string; description?: string; required?: boolean }[];
+}
+
+/** What prompts/get gives: the messages, each with one piece of content (text, an image, a resource…). */
+export interface McpPromptResult {
+  description?: string;
+  messages: { role: "user" | "assistant"; content: McpContent }[];
+}
+
 export interface McpCallResult {
   content?: McpContent[];
   structuredContent?: unknown;
@@ -46,17 +87,20 @@ const abortError = () => Object.assign(new Error("stopped"), { name: "AbortError
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
 /**
- * One server, over its transport: the handshake (initialize, the version both speak, initialized), its tools (every
- * page of the list, again when it says the list changed) and the calls. What the server asks back is answered here:
- * ping, and roots, which is the folder where Kli works. Kli offers nothing else (no sampling, no elicitation), so a
- * server does not ask for it.
+ * One server, over its transport: the handshake (initialize, the version both speak, initialized), its tools,
+ * resources and prompts (every page of each list, again when it says a list changed), the calls, the reads and the
+ * prompts asked for. What the server asks back is answered here: ping, and roots, which is the folder where Kli works.
+ * Kli offers nothing else (no sampling, no elicitation), so a server does not ask for it.
  */
 export class McpClient {
   tools: McpTool[] = [];
+  resources: McpResource[] = [];
+  templates: McpResourceTemplate[] = [];
+  prompts: McpPrompt[] = [];
   /** The server's name, version and instructions (initialize). */
   info?: { name?: string; version?: string; instructions?: string };
-  /** The list of tools changed (already read again). */
-  onToolsChanged?: () => void;
+  /** A list (of tools, resources or prompts) changed, and was read again. */
+  onListChanged?: () => void;
   /** The server went away by itself. */
   onClose?: (why: string) => void;
   private next = 1;
@@ -87,23 +131,62 @@ export class McpClient {
     this.info = { ...r.serverInfo, ...(typeof r.instructions === "string" && r.instructions.trim() && { instructions: r.instructions.trim() }) };
     await this.notify("notifications/initialized");
     await this.listTools(signal);
+    // a server whose list of resources or prompts fails still gives its tools: the list stays empty
+    await this.listResources(signal).catch(() => {});
+    await this.listPrompts(signal).catch(() => {});
+  }
+
+  /** The server offers resources (and so the tools that list and read them). */
+  get hasResources(): boolean {
+    return !!this.capabilities.resources;
+  }
+
+  /** Every page of a list (at most 100 pages). */
+  private async pages<T>(method: string, key: string, valid: (item: T) => boolean, signal?: AbortSignal): Promise<T[]> {
+    const all: T[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const r = (await this.request(method, cursor ? { cursor } : undefined, signal)) as Record<string, unknown> | undefined;
+      const items = Array.isArray(r?.[key]) ? (r![key] as T[]) : [];
+      all.push(...items.filter((i) => i && typeof i === "object" && valid(i)));
+      cursor = typeof r?.nextCursor === "string" && r.nextCursor ? r.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    return all;
   }
 
   /** Every page of the list of tools (none when the server offers no tools). */
   async listTools(signal?: AbortSignal): Promise<void> {
-    if (!this.capabilities.tools) {
-      this.tools = [];
+    this.tools = this.capabilities.tools ? await this.pages<McpTool>("tools/list", "tools", (t) => typeof t.name === "string" && !!t.name, signal) : [];
+  }
+
+  /** Its resources and the templates of the ones it makes (none when it offers no resources). */
+  async listResources(signal?: AbortSignal): Promise<void> {
+    if (!this.capabilities.resources) {
+      this.resources = [];
+      this.templates = [];
       return;
     }
-    const all: McpTool[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 100; page++) {
-      const r = (await this.request("tools/list", cursor ? { cursor } : undefined, signal)) as { tools?: McpTool[]; nextCursor?: string };
-      all.push(...(r?.tools ?? []).filter((t) => t && typeof t.name === "string" && t.name));
-      cursor = typeof r?.nextCursor === "string" && r.nextCursor ? r.nextCursor : undefined;
-      if (!cursor) break;
-    }
-    this.tools = all;
+    this.resources = await this.pages<McpResource>("resources/list", "resources", (r) => typeof r.uri === "string" && !!r.uri, signal);
+    // the templates are optional: a server that does not know the method has none
+    this.templates = await this.pages<McpResourceTemplate>("resources/templates/list", "resourceTemplates", (t) => typeof t.uriTemplate === "string" && !!t.uriTemplate, signal).catch(() => []);
+  }
+
+  /** Its prompts (none when it offers no prompts). */
+  async listPrompts(signal?: AbortSignal): Promise<void> {
+    this.prompts = this.capabilities.prompts ? await this.pages<McpPrompt>("prompts/list", "prompts", (p) => typeof p.name === "string" && !!p.name, signal) : [];
+  }
+
+  /** What a resource has, by its address. */
+  async read(uri: string, signal?: AbortSignal): Promise<McpResourceContents[]> {
+    const r = (await this.request("resources/read", { uri }, signal)) as { contents?: McpResourceContents[] } | undefined;
+    return Array.isArray(r?.contents) ? r.contents.filter((c) => c && typeof c === "object") : [];
+  }
+
+  /** A prompt's messages, with its arguments filled in. */
+  async prompt(name: string, args: Record<string, string>, signal?: AbortSignal): Promise<McpPromptResult> {
+    const r = (await this.request("prompts/get", { name, arguments: args }, signal)) as Partial<McpPromptResult> | undefined;
+    return { ...(typeof r?.description === "string" && { description: r.description }), messages: Array.isArray(r?.messages) ? r.messages.filter((m) => m && typeof m === "object" && m.content) : [] };
   }
 
   /** Calls a tool; what it says of its progress goes to `onProgress`. Stopping it tells the server (cancelled). */
@@ -173,10 +256,12 @@ export class McpClient {
       if (method === "roots/list") return this.respond(m.id, { roots: [{ uri: pathToFileURL(this.root).href, name: this.root.split("/").pop() || this.root }] });
       return this.respond(m.id, undefined, { code: -32601, message: `Kli does not offer ${method}` });
     }
-    if (method === "notifications/tools/list_changed")
-      void this.listTools()
-        .then(() => this.onToolsChanged?.())
-        .catch(() => {});
+    const again = method === "notifications/tools/list_changed" ? this.listTools() : method === "notifications/resources/list_changed" ? this.listResources() : method === "notifications/prompts/list_changed" ? this.listPrompts() : undefined;
+    if (again)
+      void again.then(
+        () => this.onListChanged?.(),
+        () => {},
+      );
     else if (method === "notifications/progress") {
       const message = typeof params.message === "string" ? params.message : undefined;
       if (message) this.progress.get(params.progressToken as number)?.(message);

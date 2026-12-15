@@ -1,4 +1,4 @@
-import { describeRules, type Answer, type DiffLine, type PermissionRequest } from "../core/index.ts";
+import { describeRules, READ_RESOURCE, type Answer, type DiffLine, type PermissionRequest } from "../core/index.ts";
 import type { Overlay } from "./overlay.ts";
 import { bold, clip, dim, green, red, yellow } from "./output.ts";
 import { pickerKey, pickerRows, type Picker } from "./picker.ts";
@@ -37,7 +37,7 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
       : request.scope.kind === "command"
         ? `Yes, and don't ask again this session for ${describeRules(request.scope.rules)}`
         : request.scope.kind === "mcp"
-          ? `Yes, and don't ask again this session for ${request.scope.server} - ${request.scope.tool}`
+          ? `Yes, and don't ask again this session for ${request.scope.tool === READ_RESOURCE ? `the resources of ${request.scope.server}` : `${request.scope.server} - ${request.scope.tool}`}`
           : undefined;
   const answers: Answer[] = always ? ["yes", "always", "no"] : ["yes", "no"];
   const picker: Picker = {

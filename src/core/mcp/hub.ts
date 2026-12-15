@@ -7,8 +7,8 @@ import type { ToolSpec } from "../providers/provider.ts";
 import { secret } from "../secrets.ts";
 import type { TraceSink } from "../trace.ts";
 import type { McpServerConfig } from "../types.ts";
-import { McpClient, type McpCallResult, type McpTool } from "./client.ts";
-import { accessToken, login, type LoginHooks, type OAuthOptions } from "./oauth.ts";
+import { McpClient, type McpCallResult, type McpContent, type McpPrompt, type McpPromptResult, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpTool } from "./client.ts";
+import { accessToken, isGoogle, login, type LoginHooks, type OAuthOptions } from "./oauth.ts";
 import { McpStore } from "./store.ts";
 import { HttpTransport, McpAuthError, McpSessionGone, StdioTransport, type Transport } from "./transport.ts";
 
@@ -31,6 +31,10 @@ export interface McpServerStatus {
   state: McpState;
   why?: string;
   tools: McpTool[];
+  resources: McpResource[];
+  /** The addresses with blanks of the resources it makes as they are asked for. */
+  templates: McpResourceTemplate[];
+  prompts: McpPrompt[];
   ms?: number;
   /** It signs in with OAuth and has a sign-in kept. */
   signedIn?: boolean;
@@ -53,9 +57,11 @@ export function expand(value: string, missing: string[]): string {
   });
 }
 
+/** Letters, digits, _ and -: what every model's API takes in a tool's name, and what a /command can be typed with. */
+const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, "_");
+
 /** A name the model's APIs all take: letters, digits, _ and -, at most 64 characters. */
 function toolName(server: string, tool: string, taken: Set<string>): string {
-  const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, "_");
   let name = `mcp__${safe(server)}__${safe(tool)}`;
   if (name.length > 64 || taken.has(name)) name = `${name.slice(0, 55)}_${createHash("sha256").update(`${server}/${tool}`).digest("hex").slice(0, 8)}`;
   return name;
@@ -76,15 +82,104 @@ export function projectServers(root: string): { servers: Record<string, McpServe
 
 /** The text of what a tool returned, for the model: images and other media are said, not sent (Kli is text only). */
 export function resultText(r: McpCallResult): string {
-  const parts: string[] = [];
-  for (const c of r.content ?? []) {
-    if (c.type === "text" && typeof c.text === "string") parts.push(c.text);
-    else if (c.type === "image" || c.type === "audio") parts.push(`[${c.type} (${c.mimeType ?? "unknown type"}) left out: Kli works with text only]`);
-    else if (c.type === "resource_link") parts.push(`[resource: ${c.name ?? ""} ${c.uri ?? ""}]`.replace(/\s+\]/, "]"));
-    else if (c.type === "resource" && c.resource) parts.push(typeof c.resource.text === "string" ? c.resource.text : `[resource ${c.resource.uri ?? ""} (${c.resource.mimeType ?? "binary"}) left out: Kli works with text only]`);
-  }
+  const parts = (r.content ?? []).map(contentText).filter((t): t is string => t !== undefined);
   if (!parts.length && r.structuredContent !== undefined) parts.push(JSON.stringify(r.structuredContent, null, 2));
   return parts.join("\n");
+}
+
+/** One piece of content as text: images and other media are said, not sent. */
+function contentText(c: McpContent): string | undefined {
+  if (!c || typeof c !== "object") return undefined;
+  if (c.type === "text" && typeof c.text === "string") return c.text;
+  if (c.type === "image" || c.type === "audio") return `[${c.type} (${c.mimeType ?? "unknown type"}) left out: Kli works with text only]`;
+  if (c.type === "resource_link") return `[resource: ${c.name ?? ""} ${c.uri ?? ""}]`.replace(/\s+\]/, "]");
+  if (c.type === "resource" && c.resource) return typeof c.resource.text === "string" ? c.resource.text : `[resource ${c.resource.uri ?? ""} (${c.resource.mimeType ?? "binary"}) left out: Kli works with text only]`;
+  return undefined;
+}
+
+/**
+ * What a resource has, for the model: the text of the one piece as it is; several pieces each in its own
+ * <resource uri="…">; a blob is said, not sent (Kli works with text only).
+ */
+export function contentsText(contents: McpResourceContents[]): string {
+  const body = (c: McpResourceContents) => (typeof c.text === "string" ? c.text : `[${c.blob !== undefined ? "binary content" : "content"} (${c.mimeType ?? "unknown type"}) left out: Kli works with text only]`);
+  if (contents.length === 1) return body(contents[0]!);
+  return contents.map((c) => `<resource uri="${c.uri}"${c.mimeType ? ` mimeType="${c.mimeType}"` : ""}>\n${body(c)}\n</resource>`).join("\n");
+}
+
+/** A prompt's messages as one message from the person: their texts in order, media said and not sent. */
+export function promptText(r: McpPromptResult): string {
+  return r.messages
+    .map((m) => contentText(m.content))
+    .filter((t): t is string => !!t?.trim())
+    .join("\n\n");
+}
+
+/** The tools that list and read the resources of the servers, as Claude Code has them (not the server's own). */
+export const LIST_RESOURCES = "ListMcpResourcesTool";
+export const READ_RESOURCE = "ReadMcpResourceTool";
+
+const RESOURCE_SPECS: ToolSpec[] = [
+  {
+    name: LIST_RESOURCES,
+    description:
+      "Lists the resources of the MCP servers connected: what a server lets be read by its address (a document, a record, a page), each with its server, uri, name and type, and the templates of addresses (uriTemplate) a server fills in as asked. Read one with ReadMcpResourceTool.",
+    parameters: { type: "object", properties: { server: { type: "string", description: "Only this MCP server's resources (default: every server's)" } }, required: [] },
+  },
+  {
+    name: READ_RESOURCE,
+    description: "Reads a resource of an MCP server, by the server's name and the resource's uri (from ListMcpResourcesTool, or a template's uri filled in).",
+    parameters: { type: "object", properties: { server: { type: "string", description: "The MCP server's name" }, uri: { type: "string", description: "The resource's uri" } }, required: ["server", "uri"] },
+  },
+];
+
+/** A prompt of a server as the person types it: /mcp__<server>__<prompt> (or /<server>:<prompt>), then its arguments. */
+export interface McpPromptCommand {
+  /** mcp__<server>__<prompt>, without the slash. */
+  command: string;
+  server: string;
+  prompt: McpPrompt;
+}
+
+/** The command of a server's prompt, without the slash: mcp__<server>__<prompt>, with what cannot be typed as _. */
+export const promptCommand = (server: string, prompt: string) => `mcp__${safe(server)}__${safe(prompt)}`;
+
+/** How a prompt is typed: /mcp__docs__review <file> [focus]. */
+export function promptUsage(p: McpPromptCommand): string {
+  const args = (p.prompt.arguments ?? []).filter((a) => a && typeof a.name === "string").map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`));
+  return [`/${p.command}`, ...args].join(" ");
+}
+
+/**
+ * The words after a prompt's command, as its arguments, in the order the server lists them: a word each, or "words in
+ * quotes"; with more words than arguments, the last one takes the rest of the line. A required one missing is an
+ * error, with how the prompt is typed.
+ */
+export function promptArguments(p: McpPromptCommand, rest: string): Record<string, string> {
+  const names = (p.prompt.arguments ?? []).filter((a) => a && typeof a.name === "string");
+  const words: { text: string; at: number }[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g;
+  for (let m; (m = re.exec(rest)); ) words.push({ text: m[1] !== undefined ? m[1].replace(/\\(.)/g, "$1") : (m[2] ?? m[3]!), at: m.index });
+  if (!names.length && words.length) throw new Error(`/${p.command} takes no arguments`);
+  const args: Record<string, string> = {};
+  names.forEach((a, i) => {
+    const w = words[i];
+    if (!w) return;
+    args[a.name] = i === names.length - 1 && words.length > names.length ? rest.slice(w.at).trim() : w.text;
+  });
+  const missing = names.filter((a) => a.required && !(a.name in args));
+  if (missing.length) throw new Error(`/${p.command} needs ${missing.map((a) => a.name).join(" and ")}: ${promptUsage(p)}`);
+  return args;
+}
+
+/**
+ * Why a server refused the sign-in Kli has. Google's MCP servers answer a bare invalid_token both when the OAuth client
+ * is not marked for an AI agent and when the client's project has not turned on the server's API (its host's name).
+ */
+export function refusedWhy(message: string, serverUrl: string, tokenEndpoint: string | undefined): string {
+  if (tokenEndpoint && isGoogle(tokenEndpoint))
+    return `${message}: Google does so when the OAuth client is not marked "Use this client for an AI-powered agent", or when its project has not turned on ${new URL(serverUrl).hostname}`;
+  return `${message}: signing in again would not help`;
 }
 
 const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
@@ -175,6 +270,9 @@ export class McpHub {
         state: e.state,
         ...(e.why && { why: e.why }),
         tools: e.client?.tools ?? [],
+        resources: e.client?.resources ?? [],
+        templates: e.client?.templates ?? [],
+        prompts: e.client?.prompts ?? [],
         ...(e.ms !== undefined && { ms: e.ms }),
         ...(http && !this.hasAuthHeader(e.config) && this.store.auth(this.urlOf(e))?.tokens && { signedIn: true }),
         ...(e.client?.info?.instructions && { instructions: e.client.info.instructions }),
@@ -242,7 +340,7 @@ export class McpHub {
       try {
         client = new McpClient(this.transport(e), this.options.root, this.options.version);
         const c = client;
-        c.onToolsChanged = () => this.changed();
+        c.onListChanged = () => this.changed();
         c.onClose = (why) => {
           if (e.client !== c || this.closed) return;
           e.client = undefined;
@@ -262,11 +360,8 @@ export class McpHub {
       } catch (err) {
         await client?.close().catch(() => {});
         e.ms = Math.round(performance.now() - t0);
-        if (err instanceof McpAuthError) {
-          e.state = "needs-login";
-          e.challenge = err.challenge;
-          e.why = `${err.message}: sign in with /mcp, or kli mcp login ${e.name}`;
-        } else {
+        if (err instanceof McpAuthError) this.authFailed(e, err);
+        else {
           e.state = "failed";
           e.why = (err as Error).message;
         }
@@ -348,6 +443,23 @@ export class McpHub {
     return this.names;
   }
 
+  /**
+   * The tool behind a name the model used: its whole name (mcp__<server>__<tool>), or the server's own name for it
+   * when only one server has a tool called so (the servers' instructions name their tools so: list_spaces).
+   */
+  private lookup(name: string): { server: string; tool: McpTool } | undefined {
+    const table = this.table();
+    const whole = table.get(name);
+    if (whole) return whole;
+    const same = this.sameShort(name);
+    return same.length === 1 ? table.get(same[0]!) : undefined;
+  }
+
+  /** The whole names of the tools whose own name is `name` (with a character no API takes as _, as in the whole name). */
+  sameShort(name: string): string[] {
+    return [...this.table()].filter(([, t]) => t.tool.name === name || safe(t.tool.name) === name).map(([whole]) => whole);
+  }
+
   /** The tools of the servers connected, as the model gets them; the schema is the server's, whole (`json`). */
   specs(): ToolSpec[] {
     return [...this.table()].map(([name, { server, tool }]) => ({
@@ -360,7 +472,7 @@ export class McpHub {
 
   /** The server and the tool behind a name the model used. */
   target(name: string): { server: string; tool: string } | undefined {
-    const t = this.table().get(name);
+    const t = this.lookup(name);
     return t && { server: t.server, tool: t.tool.name };
   }
 
@@ -390,32 +502,154 @@ export class McpHub {
    * server is a failed call. A server over HTTP that forgot the session gets a new one, and the call goes once more.
    */
   async call(name: string, input: Record<string, unknown>, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<{ ok: boolean; output: string; summary: string }> {
-    const t = this.table().get(name);
+    const t = this.lookup(name);
     if (!t) return { ok: false, output: `There is no MCP tool called ${name}.`, summary: "unknown tool" };
-    const e = this.entries.get(t.server)!;
-    if (!e.client) return { ok: false, output: `The MCP server ${t.server} is not connected${e.why ? `: ${e.why}` : ""}.`, summary: `${t.server} is not connected` };
     const progress = onOutput && ((message: string) => onOutput(message + "\n"));
-    let r: McpCallResult;
-    try {
-      r = await e.client.call(t.tool.name, input, signal, progress);
-    } catch (err) {
-      if (err instanceof McpSessionGone) {
-        await this.reconnect(t.server);
-        if (!e.client) return { ok: false, output: `The MCP server ${t.server} went away: ${e.why ?? "it did not connect again"}.`, summary: `${t.server} went away` };
-        r = await e.client.call(t.tool.name, input, signal, progress);
-      } else if (err instanceof McpAuthError) {
-        e.state = "needs-login";
-        e.challenge = err.challenge;
-        e.why = `${err.message}: sign in with /mcp, or kli mcp login ${e.name}`;
-        this.changed();
-        return { ok: false, output: `The MCP server ${t.server} asks for a sign-in: the person signs in with /mcp (or kli mcp login ${t.server}).`, summary: "needs a sign-in" };
-      } else throw err;
-    }
+    const got = await this.guarded(this.entries.get(t.server)!, (c) => c.call(t.tool.name, input, signal, progress));
+    if ("failed" in got) return got.failed;
+    const r: McpCallResult = got.value;
     const text = resultText(r);
     const output = cutMiddle(text, MAX_OUTPUT);
     if (r.isError) return { ok: false, output: output || "The tool failed and said nothing.", summary: `error: ${(text.split("\n").find((l) => l.trim()) ?? "no message").trim().slice(0, 80)}` };
     const n = text ? text.split("\n").length : 0;
     return { ok: true, output: output || "(no output)", summary: n ? lines(n) : "no output" };
+  }
+
+  /**
+   * Asks a server something: one over HTTP that forgot the session gets a new one, and the question goes once more;
+   * one that asks for a sign-in is marked so. Those, and a server not connected, are a failed result for the model;
+   * anything else (the server's own error, Esc) is thrown.
+   */
+  private async guarded<T>(e: Entry, ask: (c: McpClient) => Promise<T>): Promise<{ value: T } | { failed: { ok: false; output: string; summary: string } }> {
+    if (!e.client) return { failed: { ok: false, output: `The MCP server ${e.name} is not connected${e.why ? `: ${e.why}` : ""}.`, summary: `${e.name} is not connected` } };
+    try {
+      return { value: await ask(e.client) };
+    } catch (err) {
+      if (err instanceof McpSessionGone) {
+        await this.reconnect(e.name);
+        if (!e.client) return { failed: { ok: false, output: `The MCP server ${e.name} went away: ${e.why ?? "it did not connect again"}.`, summary: `${e.name} went away` } };
+        return { value: await ask(e.client) };
+      }
+      if (err instanceof McpAuthError) {
+        this.authFailed(e, err);
+        this.changed();
+        if (err.refused) return { failed: { ok: false, output: `The MCP server ${e.name} refused the person's sign-in: ${e.why}.`, summary: "sign-in refused" } };
+        return { failed: { ok: false, output: `The MCP server ${e.name} asks for a sign-in: the person signs in with /mcp (or kli mcp login ${e.name}).`, summary: "needs a sign-in" } };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * A server that asks for a sign-in waits for one. One that refused the sign-in Kli has, even renewed, failed: a new
+   * sign-in would be refused the same way, and the person learns why (with Google, the two causes it has).
+   */
+  private authFailed(e: Entry, err: McpAuthError): void {
+    if (!err.refused) {
+      e.state = "needs-login";
+      e.challenge = err.challenge;
+      e.why = `${err.message}: sign in with /mcp, or kli mcp login ${e.name}`;
+      return;
+    }
+    const url = this.urlOf(e);
+    e.state = "failed";
+    e.why = refusedWhy(err.message, url, this.store.auth(url)?.token_endpoint);
+  }
+
+  /** Some server connected offers resources: the model gets the tools that list and read them. */
+  get hasResources(): boolean {
+    return [...this.entries.values()].some((e) => e.client?.hasResources);
+  }
+
+  /** ListMcpResourcesTool and ReadMcpResourceTool, while a server connected offers resources. */
+  resourceSpecs(): ToolSpec[] {
+    return this.hasResources ? RESOURCE_SPECS : [];
+  }
+
+  /** Whether there is a server by this name (connected or not). */
+  has(server: string): boolean {
+    return this.entries.has(server);
+  }
+
+  /** The servers connected that offer resources (all, or the one named), each asked for its list again. */
+  async listResources(server?: string, signal?: AbortSignal): Promise<{ ok: boolean; output: string; summary: string }> {
+    const offering = () => [...this.entries.values()].filter((e) => e.client?.hasResources).map((e) => e.name);
+    if (server !== undefined && !this.entries.has(server)) return { ok: false, output: `There is no MCP server called ${server}. The servers with resources are ${offering().join(", ") || "none"}.`, summary: "unknown server" };
+    const asked = [...this.entries.values()].filter((e) => (server === undefined ? e.client?.hasResources : e.name === server));
+    const items: Record<string, unknown>[] = [];
+    const problems: string[] = [];
+    for (const e of asked) {
+      if (e.client && !e.client.hasResources) {
+        problems.push(`${e.name} has no resources.`);
+        continue;
+      }
+      try {
+        const got = await this.guarded(e, async (c) => (await c.listResources(signal), c));
+        if ("failed" in got) {
+          problems.push(got.failed.output);
+          continue;
+        }
+        items.push(...got.value.resources.map((r) => ({ server: e.name, ...r })), ...got.value.templates.map((t) => ({ server: e.name, ...t })));
+      } catch (err) {
+        if ((err as Error).name === "AbortError") throw err;
+        problems.push(`The MCP server ${e.name} could not list its resources: ${(err as Error).message}`);
+      }
+    }
+    this.onChange?.();
+    if (!items.length) {
+      const output = [...problems, ...(problems.length ? [] : ["No resources found. The MCP servers may still have tools."])].join("\n");
+      return { ok: !problems.length, output, summary: problems.length ? (problems[0]!.slice(0, 80)) : "no resources" };
+    }
+    const n = items.filter((i) => "uri" in i).length;
+    const t = items.length - n;
+    const output = cutMiddle([JSON.stringify(items, null, 2), ...problems].join("\n"), MAX_OUTPUT);
+    return { ok: true, output, summary: [n && `${n} resource${n === 1 ? "" : "s"}`, t && `${t} template${t === 1 ? "" : "s"}`].filter(Boolean).join(" and ") };
+  }
+
+  /** Reads a resource of a server, by its address: its text for the model, cut in the middle as a tool's is. */
+  async readResource(server: string, uri: string, signal?: AbortSignal): Promise<{ ok: boolean; output: string; summary: string }> {
+    const e = this.entries.get(server);
+    if (!e) return { ok: false, output: `There is no MCP server called ${server}. The servers with resources are ${[...this.entries.values()].filter((x) => x.client?.hasResources).map((x) => x.name).join(", ") || "none"}.`, summary: "unknown server" };
+    if (e.client && !e.client.hasResources) return { ok: false, output: `The MCP server ${server} has no resources.`, summary: `${server} has no resources` };
+    let got;
+    try {
+      got = await this.guarded(e, (c) => c.read(uri, signal));
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
+      return { ok: false, output: `The MCP server ${server} could not read ${uri}: ${(err as Error).message}`, summary: `error: ${(err as Error).message.slice(0, 80)}` };
+    }
+    if ("failed" in got) return got.failed;
+    if (!got.value.length) return { ok: true, output: "(empty)", summary: "empty" };
+    const text = contentsText(got.value);
+    const n = text ? text.split("\n").length : 0;
+    return { ok: true, output: cutMiddle(text, MAX_OUTPUT) || "(empty)", summary: n ? lines(n) : "empty" };
+  }
+
+  /** The prompts of the servers connected, as the person types them. */
+  prompts(): McpPromptCommand[] {
+    return [...this.entries.values()].flatMap((e) => (e.client?.prompts ?? []).map((prompt) => ({ command: promptCommand(e.name, prompt.name), server: e.name, prompt })));
+  }
+
+  /** The prompt a /command names: mcp__<server>__<prompt>, or <server>:<prompt> (without the slash). */
+  findPrompt(word: string): McpPromptCommand | undefined {
+    const all = this.prompts();
+    return all.find((p) => p.command === word) ?? all.find((p) => `${p.server}:${p.prompt.name}` === word);
+  }
+
+  /** Asks the server for a prompt with its arguments: its messages as the text of one message from the person. */
+  async getPrompt(p: McpPromptCommand, args: Record<string, string>, signal?: AbortSignal): Promise<string> {
+    const e = this.entry(p.server);
+    let got;
+    try {
+      got = await this.guarded(e, (c) => c.prompt(p.prompt.name, args, signal));
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
+      throw new Error(`${p.server} could not give the prompt ${p.prompt.name}: ${(err as Error).message}`);
+    }
+    if ("failed" in got) throw new Error(got.failed.output);
+    const text = promptText(got.value);
+    if (!text) throw new Error(`${p.server} gave the prompt ${p.prompt.name} with nothing in it`);
+    return text;
   }
 
   async close(): Promise<void> {

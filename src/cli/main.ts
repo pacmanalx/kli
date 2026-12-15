@@ -30,6 +30,7 @@ import {
   mainArguments,
   parseRunbook,
   projectCheck,
+  promptArguments,
   solverFence,
   runbookChecks,
   RunbookError,
@@ -103,11 +104,28 @@ async function prompt(core: Core, args: Args): Promise<number> {
 
   // the stack chosen with /stack answers, unless this run names a model or another stack
   const stack = args.stack ?? (args.model ? undefined : core.config.stack);
-  const text = buildPrompt(args.prompt, input);
   const err = useColor(process.stderr);
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());
   const trace = core.trace("cli");
+  // a prompt of an MCP server as the message (/mcp__docs__review a.ts): the servers start first, and the server
+  // gives the text that goes to the model, as in the full screen
+  let hub: McpHub | undefined;
+  let asked = args.prompt;
+  if (asked && /^\/\S/.test(asked.trim())) {
+    hub = await startMcp(core, process.cwd(), trace);
+    const line = asked.trim();
+    const found = hub?.findPrompt(line.split(/\s/)[0]!.slice(1));
+    if (found) {
+      try {
+        asked = await hub!.getPrompt(found, promptArguments(found, line.replace(/^\S+/, "")), controller.signal);
+      } catch (e) {
+        await hub!.close();
+        throw new ArgsError((e as Error).message);
+      }
+    }
+  }
+  const text = buildPrompt(asked, input);
   if (stack) {
     const runner = core.stack(stack, "cli", process.cwd(), trace);
     // a stack named with --stack takes the message; the one chosen with /stack lets its triage read it first
@@ -117,14 +135,18 @@ async function prompt(core: Core, args: Args): Promise<number> {
       return EXIT.interrupted;
     }
     if (r) process.stderr.write(dim(`triage (${r.model}, ${(r.ms / 1000).toFixed(1)}s${r.thought ? ", it thought first" : ""}): ${r.error ? `did not decide, so the stack runs: ${r.error}` : r.route === "one" ? "not the stack's work, the model answers alone" : "the stack's work"}`, err) + "\n");
-    if (r?.route !== "one") return promptStack(core, trace, args, runner, text, controller);
+    if (r?.route !== "one") {
+      // a stack's nodes do not use the MCP servers
+      await hub?.close();
+      return promptStack(core, trace, args, runner, text, controller);
+    }
     await runner.close();
   }
 
   // no one to ask here: what needs permission is refused, unless the mode lets file edits through
   const workspace = new Workspace(process.cwd());
   workspace.mode = args.permissionMode ?? "default";
-  workspace.mcp = await startMcp(core, workspace.root, trace);
+  workspace.mcp = hub ?? (await startMcp(core, workspace.root, trace));
   const session = core.session("cli", workspace, trace);
   if (args.model) session.use(args.model);
   try {
@@ -977,7 +999,8 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
 
   const workspace = new Workspace(process.cwd());
   workspace.mode = args.permissionMode ?? "default";
-  workspace.alone = "kli run has no one to ask (with --permission-mode acceptEdits, file edits go through)";
+  workspace.alone = "kli run has no one to ask";
+  workspace.editsWay = "with --permission-mode acceptEdits, file edits go through";
   const trace = core.trace("run");
   // the tasks (!("…")) get the MCP tools too, with the same permission
   workspace.mcp = await startMcp(core, workspace.root, trace);

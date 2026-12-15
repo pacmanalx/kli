@@ -32,8 +32,10 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   com a mensagem, e os problemas do editor viram uma ferramenta.
 - **Servidores MCP.** O `mcpServers` da configuração e o `.mcp.json` da pasta, como no Claude Code: servidores que o
   Kli roda (stdio) e servidores na rede (HTTP), com o login OAuth no navegador (os servidores do Workspace do Google
-  pedem um cliente OAuth feito por você). Cada ferramenta pergunta antes de rodar, a não ser que o `allow` do
-  servidor a libere. `kli mcp` cadastra, lista e entra; `/mcp` mostra os servidores numa sessão.
+  pedem um cliente OAuth feito por você, marcado para agente de IA). Cada ferramenta pergunta antes de rodar, a não ser que o `allow` do
+  servidor a libere. Os recursos de um servidor são lidos com o `ListMcpResourcesTool` e o `ReadMcpResourceTool`
+  (ler também pergunta), e os prompts dele viram comandos: `/mcp__docs__review a.ts`. `kli mcp` cadastra, lista e
+  entra; `/mcp` mostra os servidores numa sessão.
 - **Reserva, rastro e estatísticas.** Quando algo falha (um modelo, uma stack ou um runbook), a reserva (`fallback`)
   assume: com o `effort` ligado, ela faz o trabalho (responde no lugar do modelo, responde sozinha o prompt da stack,
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
@@ -369,7 +371,8 @@ configuração só diz o nome da variável (`apiKeyEnv`). Configurações pronta
 | [`kli.example.json`](kli.example.json) | um local de cada tipo: esta máquina, máquinas por SSH com túnel e com salto, Vertex AI, Anthropic, uma API compatível com a OpenAI |
 
 Os servidores MCP ficam em `"mcpServers"`, no formato do `.mcp.json` do Claude Code (`command`, `args`, `env`; ou
-`"type": "http"`, `url`, `headers`), com o `allow` (as ferramentas que rodam sem perguntar) e o `oauth` (`clientId`,
+`"type": "http"`, `url`, `headers`), com o `allow` (as ferramentas que rodam sem perguntar; o `ReadMcpResourceTool` lê
+os recursos dele sem perguntar) e o `oauth` (`clientId`,
 `clientSecretEnv`) para um servidor que pede login e não registra clientes. `${VAR}` lê o `~/.kli/.env`.
 
 Numa sessão, `/model` e depois **a** cadastram uma fonte sem editar o arquivo; ao incluir uma máquina, o Kli acha
@@ -388,6 +391,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
 | `/jobs [id]` | os comandos, os CLIs e os runbooks em segundo plano; `/jobs b1` acompanha um ao vivo, com a saída inteira (`/jobs stop b1`, `/jobs stop all`) |
 | `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
+| `/mcp__<servidor>__<prompt> [args]` | um prompt de um servidor MCP vai ao modelo, com os argumentos (o `/help` lista os prompts) |
 | `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | o esperado |
 | Shift+Tab | padrão → aceitar edições → plan mode |
@@ -418,9 +422,9 @@ em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
 
 ## Estado
 
-Kli 1.0. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
-ferramenta MCP são descritos ao modelo, não mandados. Do MCP, por ora as ferramentas; os recursos, os prompts e o
-*sampling* vêm depois.
+Kli 1.4. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
+ferramenta MCP são descritos ao modelo, não mandados. Do MCP: as ferramentas, os recursos e os prompts; a
+*elicitation* e a menção `@servidor:recurso` vêm depois, e o *sampling* fica de fora, como no Claude Code.
 
 O comportamento inteiro, com o porquê de cada decisão, está em [`docs/kli.md`](docs/kli.md). O guia de instalação
 para a sua IA seguir está em [`docs/instalacao.md`](docs/instalacao.md). O programa em si, as mensagens e o código

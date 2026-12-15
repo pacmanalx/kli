@@ -275,19 +275,26 @@ O `kli` aberto no terminal do VS Code conversa com a janela, como o Claude Code.
   binário da branch no `kli.path`, um Edit aceito pelo ✓ e recusado pelo ✗, o Enter do terminal fechando a aba e o
   `kli.ide` desligando a trava.
 
-## 9. MCP (Kli 1.0.0)
+## 9. MCP (Kli 1.0.0 e 1.4.0)
 
-O que o MCP faz e por quê está no `docs/kli.md` ("MCP: as ferramentas de outros servidores"). As decisões são do
-Alexandre (10/12/2026): servidores da configuração (`mcpServers`) e do `.mcp.json` da pasta, com aprovação; um
-`allow` por servidor; stdio, HTTP e OAuth na 1.0; recursos, prompts e *sampling* depois.
+O que o MCP faz e por quê está no `docs/kli.md` ("MCP: as ferramentas, os recursos e os prompts de outros
+servidores"). As decisões são do Alexandre (10/12/2026): servidores da configuração (`mcpServers`) e do `.mcp.json` da
+pasta, com aprovação; um `allow` por servidor; stdio, HTTP e OAuth na 1.0. Em 14/12/2026 (Kli 1.4.0): os recursos
+(ler pergunta), os prompts como comandos e o nome curto; o *sampling* fica de fora; a *elicitation* e a menção `@`
+(com a de arquivos) vêm depois. O OAuth do Google foi conferido no Gmail de verdade no mesmo dia: o cliente precisa da
+opção de agente de IA, e o projeto, do serviço MCP do produto; sem um deles, o Google recusa todo token com um
+`invalid_token` genérico. Um token recusado mesmo depois de renovado deixa o servidor `failed`, com o porquê (no
+Google, as duas causas), e não pede outro login: ele seria recusado igual.
 
 - **Onde mora:** `src/core/mcp/` — `transport.ts` (stdio e Streamable HTTP, o leitor de SSE), `client.ts` (o
-  JSON-RPC: `initialize`, `tools/list` com páginas, `tools/call` com progresso e cancelamento, `ping` e `roots/list`
+  JSON-RPC: `initialize`, as listas de ferramentas, recursos, modelos de endereço e prompts, com páginas e de novo no
+  `list_changed`, `tools/call` com progresso e cancelamento, `resources/read`, `prompts/get`, `ping` e `roots/list`
   respondidos), `oauth.ts` (descoberta, DCR, PKCE, a volta em 127.0.0.1, a renovação), `store.ts` (as aprovações e os
   tokens em `mcp-state.json`, ao lado do `.env`, modo 0600) e `hub.ts` (`McpHub`: os servidores de uma sessão, os
   estados, os nomes `mcp__<servidor>__<ferramenta>`, o resultado em texto). Na tela, `src/cli/mcp-view.ts` (o `/mcp`
   e a aprovação) e `src/cli/mcp-command.ts` (`kli mcp`). Os testes: `test/mcp.test.ts` (servidores falsos em
-  `test/fixtures/fake-mcp.ts` e `fake-mcp-http.ts`, com o OAuth inteiro) e `test/mcp-cli.test.ts`.
+  `test/fixtures/fake-mcp.ts` e `fake-mcp-http.ts`, com o OAuth inteiro; o `FAKE_MCP_RICH` dá recursos e prompts ao
+  falso, e o `FAKE_MCP_TOOLS`, ferramentas com nomes escolhidos) e `test/mcp-cli.test.ts`.
 - **Permissão:** toda ferramenta MCP pergunta (escopo `mcp`, com os argumentos em JSON; o "always" vale para aquela
   ferramenta na sessão). O `allow` do servidor libera sem perguntar, também no `kli -p`; sem ele, o `-p` recusa com a
   dica (`hint`). No plan, as ferramentas MCP não são oferecidas e são recusadas na execução: não há como saber se uma
@@ -304,6 +311,29 @@ Alexandre (10/12/2026): servidores da configuração (`mcpServers`) e do `.mcp.j
   comando. Medida em 10/12/2026 com quatro modelos locais (`docs/kli.md`, "MCP"): 109 de 120 com e sem ela; o lfm3
   ganhou 2, o gpt-oss perdeu 1 chamando o nome curto que as instruções de um servidor citam. Mudou a nota, a descrição
   de uma ferramenta MCP (`hub.specs`) ou a frase do sistema? Meça de novo com modelos pequenos.
+- **Os recursos** (Kli 1.4.0): com algum servidor conectado que os oferece (a capacidade `resources`), o modelo ganha
+  o `ListMcpResourcesTool` e o `ReadMcpResourceTool` (os nomes do Claude Code, em `hub.ts`: `LIST_RESOURCES`,
+  `READ_RESOURCE`, `resourceSpecs`), depois das ferramentas do Kli e antes das dos servidores. Listar é livre e pede a
+  lista de novo ao servidor; **ler pergunta** (escopo `mcp` com `tool: READ_RESOURCE`, o "always" vale para os
+  recursos daquele servidor), e o `allow` do servidor libera com `"ReadMcpResourceTool"` ou `"*"`, sem liberar as
+  ferramentas. Fora do plan, como as ferramentas MCP. Um servidor que não existe ou faltando `server`/`uri`: o erro
+  vem sem pergunta. Ler sem perguntar seria afrouxar: só com o Alexandre. Medida em 14/12/2026 com quatro modelos
+  locais (`docs/kli.md`, "Os recursos"):
+  - quem lista acerta a leitura (21 de 21);
+  - os qwen vão à busca do servidor e tiram o esquema do endereço (`kli/runbooks`);
+  - não ajudaram, e ficaram de fora: uma linha no fim da lista dizendo como ler, e o endereço inteiro na resposta da
+    leitura que falhou.
+
+  Mudou a descrição das duas, a lista ou o erro? Meça de novo com modelos pequenos.
+- **Os prompts** (Kli 1.4.0): `/mcp__<servidor>__<prompt>` ou `/<servidor>:<prompt>` na tela cheia e no `kli -p`
+  (`findPrompt`, `promptArguments`, `getPrompt`); o nome passa pelo `safe` (o que não é letra, número, `_` ou `-` vira
+  `_`). As mensagens viram uma mensagem da pessoa (`promptText`); a tela mostra o comando (`send(text, shown)`). O
+  prompt não pergunta: quem o digitou foi a pessoa. O `/help` lista os prompts no bloco `MCP prompts`.
+- **O nome curto** (Kli 1.4.0): `hub.lookup` aceita o nome da ferramenta no servidor quando só um servidor a tem;
+  com mais de um, `sameShort` dá os nomes inteiros para a resposta. O `Workspace.own` garante que uma ferramenta do
+  Kli (Read, Bash, Diagnostics, as dos recursos) nunca é tomada por uma de servidor com o mesmo nome.
+- **A recusa sem terminal** só sugere o `--permission-mode acceptEdits` quando é uma edição (escopo `edits`): para um
+  comando ou uma ferramenta MCP ele não serve, e um modelo repetia a dica errada.
 - **Muitas ferramentas pesam:** um servidor de planilha com 62 ferramentas soma ~13 mil tokens por pedido, mais que a
   janela de 4 mil de um modelo do Ollama, que corta o começo sem dizer. Uma lista de ferramentas por servidor e a busca
   de ferramentas do Claude Code são propostas, não decisões.

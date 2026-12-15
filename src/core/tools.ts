@@ -6,7 +6,7 @@ import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
-import type { McpHub } from "./mcp/hub.ts";
+import { LIST_RESOURCES, READ_RESOURCE, type McpHub } from "./mcp/hub.ts";
 import type { CliJobLike, ToolSpec } from "./providers/provider.ts";
 import type { ToolCall } from "./types.ts";
 
@@ -180,6 +180,11 @@ export class Workspace {
   editor?: WorkspaceEditor;
   /** Why no one is asked, said when something is refused for that (default: there is no terminal). */
   alone?: string;
+  /**
+   * How file edits go through where no one is asked, said only when an edit is refused: it lets no command and no
+   * MCP tool through, and a model told so repeated it to the person (default, with no `alone`: the accept edits mode).
+   */
+  editsWay?: string;
   /** The box the commands run in (a node that writes: core/fence.ts). */
   fence?: { wrap(argv: string[]): string[] };
   private readonly read = new Set<string>();
@@ -228,8 +233,19 @@ export class Workspace {
   specs(): ToolSpec[] {
     const all = this.editor ? [...TOOL_SPECS, DIAGNOSTICS_SPEC] : TOOL_SPECS;
     if (this.mode === "plan") return all.filter((t) => READ_ONLY.has(t.name));
-    const mcp = this.mcp?.specs() ?? [];
+    // the resources of the servers, as Claude Code lists and reads them, then each server's tools
+    const mcp = [...(this.mcp?.resourceSpecs() ?? []), ...(this.mcp?.specs() ?? [])];
     return mcp.length ? [...all, ...mcp] : all;
+  }
+
+  /** A name of Kli's own tools: a server's tool with the same short name never takes its place. */
+  private own(name: string): boolean {
+    return TOOL_SPECS.some((t) => t.name === name) || name === DIAGNOSTICS_SPEC.name || name === LIST_RESOURCES || name === READ_RESOURCE;
+  }
+
+  /** The MCP tool behind a name the model used (its whole name, or its own when only one server has it). */
+  private mcpTarget(name: string): { server: string; tool: string } | undefined {
+    return this.own(name) ? undefined : this.mcp?.target(name);
   }
 
   /** "file_path" as an absolute path, and whether it is inside the working folder. */
@@ -243,8 +259,12 @@ export class Workspace {
 
   /** A short form of a call, for the screen: Read(src/x.ts), Bash(npm test). */
   label(call: ToolCall): string {
-    if (this.mcp?.target(call.name)) return this.mcp.label(call.name, call.input);
+    if (this.mcpTarget(call.name)) return this.mcp!.label(call.name, call.input);
     const i = call.input;
+    if ((call.name === LIST_RESOURCES || call.name === READ_RESOURCE) && this.mcp) {
+      const where = [i.server, i.uri].filter((v) => typeof v === "string" && v).join(": ");
+      return `${call.name}(${where.length > 80 ? where.slice(0, 79) + "…" : where})`;
+    }
     const arg = i.file_path ?? i.pattern ?? i.command ?? i.bash_id ?? "";
     const shown = typeof i.file_path === "string" ? this.where(i.file_path).shown : String(arg);
     return `${call.name}(${shown.length > 80 ? shown.slice(0, 79) + "…" : shown})`;
@@ -254,8 +274,10 @@ export class Workspace {
     const s = request.scope;
     if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
     if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
-    if (!this.ask)
-      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively, or with --permission-mode acceptEdits for file edits)"}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
+    if (!this.ask) {
+      const way = s.kind !== "edits" ? undefined : (this.editsWay ?? (this.alone === undefined ? "with --permission-mode acceptEdits, file edits go through" : undefined));
+      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively)"}${way ? `; ${way}` : ""}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
+    }
     // one question at a time, in the order they came (the tasks in the items of a runbook's parallel foreach ask at
     // once); an "always" to the one before may already cover this one
     const before = this.asking;
@@ -318,10 +340,11 @@ export class Workspace {
     // a tool the mode does not offer is refused even if the model asks for it
     if (this.mode === "plan" && !READ_ONLY.has(call.name) && TOOL_SPECS.some((t) => t.name === call.name))
       return { ok: false, output: `${call.name} is not available in plan mode: only ${[...READ_ONLY].join(", ")} (Bash only for commands that read). Describe what you would do instead.`, summary: "plan mode: read only" };
-    const mcp = this.mcp?.target(call.name);
-    if (mcp) {
+    const mcp = this.mcpTarget(call.name);
+    const resources = (call.name === LIST_RESOURCES || call.name === READ_RESOURCE) && !!this.mcp?.hasResources;
+    if (mcp || resources) {
       if (this.mode === "plan") return { ok: false, output: `MCP tools are not available in plan mode: only ${[...READ_ONLY].join(", ")}. Describe what you would do instead.`, summary: "plan mode: read only" };
-      return this.mcpCall(call, mcp, signal, onOutput);
+      return mcp ? this.mcpCall(call, mcp, signal, onOutput) : this.resourceCall(call, signal);
     }
     try {
       switch (call.name) {
@@ -343,8 +366,12 @@ export class Workspace {
           return await this.killBash(i);
         case "Diagnostics":
           return await this.diagnostics(i);
-        default:
+        default: {
+          // the short name of tools of more than one MCP server: which one is not for Kli to guess
+          const same = this.mcp?.sameShort(call.name) ?? [];
+          if (same.length > 1) return { ok: false, output: `${call.name} is a tool of more than one MCP server: call it by its whole name, ${same.join(" or ")}.`, summary: "unknown tool" };
           return { ok: false, output: `There is no tool called ${call.name}. The tools are ${this.specs().map((t) => t.name).join(", ")}.`, summary: "unknown tool" };
+        }
       }
     } catch (e) {
       return { ok: false, output: `Error: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
@@ -734,6 +761,35 @@ export class Workspace {
     } catch (e) {
       if ((e as Error).name === "AbortError") return { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
       return { ok: false, output: `The MCP server ${t.server} failed: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
+    }
+  }
+
+  /**
+   * The resources of the MCP servers: listing them is free, as the list of their tools is; reading one asks first,
+   * as a server's tool does ("don't ask again" is for that server's resources, in this session), unless the config's
+   * "allow" of the server has "ReadMcpResourceTool" (or "*").
+   */
+  private async resourceCall(call: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
+    const server = typeof call.input.server === "string" && call.input.server ? call.input.server : undefined;
+    try {
+      if (call.name === LIST_RESOURCES) return await this.mcp!.listResources(server, signal);
+      const uri = call.input.uri;
+      if (!server || typeof uri !== "string" || !uri) return { ok: false, output: `${READ_RESOURCE} needs the server's name (server) and the resource's uri (uri).`, summary: "invalid arguments" };
+      // a server that is not there is said at once, without a question
+      if (!this.mcp!.has(server)) return await this.mcp!.readResource(server, uri, signal);
+      if (!this.mcp!.allows(server, READ_RESOURCE)) {
+        const no = await this.allowed({
+          tool: "MCP",
+          title: `Read ${uri} from ${server}`,
+          hint: `To let it read without asking, put "${READ_RESOURCE}" in the "allow" of the MCP server "${server}" in the config.`,
+          scope: { kind: "mcp", server, tool: READ_RESOURCE },
+        });
+        if (no) return no;
+      }
+      return await this.mcp!.readResource(server, uri, signal);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
+      return { ok: false, output: `The MCP server ${server} failed: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
     }
   }
 

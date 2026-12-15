@@ -293,7 +293,24 @@ function resolveProvider(config: Config, location: string, provider?: string): T
 }
 
 export { entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, mcpServerProblems, putLocation, putMcpServer, putProvider, putSource, putStack, removeLocation, removeMcpServer, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
-export { expand, McpHub, projectServers, resultText, STARTUP_MS, type HubOptions, type McpServerStatus, type McpState } from "./mcp/hub.ts";
+export {
+  contentsText,
+  expand,
+  LIST_RESOURCES,
+  McpHub,
+  projectServers,
+  promptArguments,
+  promptCommand,
+  promptText,
+  promptUsage,
+  READ_RESOURCE,
+  resultText,
+  STARTUP_MS,
+  type HubOptions,
+  type McpPromptCommand,
+  type McpServerStatus,
+  type McpState,
+} from "./mcp/hub.ts";
 export { McpStore } from "./mcp/store.ts";
 export { PROTOCOL as MCP_PROTOCOL } from "./mcp/client.ts";
 export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";

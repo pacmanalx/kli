@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mcpServerProblems, putMcpServer, removeMcpServer, validateConfig } from "../src/core/config.ts";
-import { McpHub, resultText } from "../src/core/mcp/hub.ts";
+import { McpHub, promptArguments, promptText, promptUsage, refusedWhy, resultText } from "../src/core/mcp/hub.ts";
 import { challengeParam, isGoogle } from "../src/core/mcp/oauth.ts";
 import { McpStore } from "../src/core/mcp/store.ts";
 import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
@@ -201,6 +201,9 @@ test("with no one to ask (kli -p), an MCP tool is refused and the answer says ho
   const r = await ws.run(call("mcp__fake__echo", { text: "a" }));
   expect(r).toMatchObject({ ok: false, denied: true });
   expect(r.output).toContain('put "echo" in the "allow" of the MCP server "fake" in the config');
+  // the accept edits mode lets edits through, not an MCP tool: it is not offered here
+  expect(r.output).toContain("there is no terminal to ask (run kli interactively).");
+  expect((await ws.run(call("Write", { file_path: "a.txt", content: "x" }))).output).toContain("there is no terminal to ask (run kli interactively); with --permission-mode acceptEdits, file edits go through.");
   expect(await ws.run(call("mcp__all__echo", { text: "a" }))).toMatchObject({ ok: true });
 });
 
@@ -385,6 +388,24 @@ test("OAuth with Google: the sign-in asks for the refresh token (offline, consen
   expect(isGoogle("https://example.com/token")).toBe(false);
 });
 
+test("OAuth: a sign-in the server refuses, even renewed, is not asked for again: the server failed, with why; with Google, its two causes", async () => {
+  const http = startFakeHttp({ auth: true });
+  https.push(http);
+  const { hub } = await hubOf({ web: { type: "http", url: http.url } });
+  expect((await hub.login("web", browser)).state).toBe("connected");
+  // from now on every token is refused: the call renews once, is refused again, and the model is not sent to a sign-in
+  http.refuseTokens();
+  const why = "it refused the sign-in, even renewed (invalid_token): signing in again would not help";
+  expect(await hub.call("mcp__web__lookup", { word: "x" })).toEqual({ ok: false, output: `The MCP server web refused the person's sign-in: ${why}.`, summary: "sign-in refused" });
+  expect(http.seen.filter((s) => s === "token refresh_token")).toHaveLength(1);
+  expect(status(hub, "web")).toMatchObject({ state: "failed", why });
+  // a new sign-in is refused the same way: the server failed, with why, instead of asking for one more
+  expect(await hub.login("web", browser)).toMatchObject({ state: "failed", why });
+  expect(refusedWhy("it refused the sign-in, even renewed (invalid_token)", "https://gmailmcp.googleapis.com/mcp/v1", "https://oauth2.googleapis.com/token")).toBe(
+    'it refused the sign-in, even renewed (invalid_token): Google does so when the OAuth client is not marked "Use this client for an AI-powered agent", or when its project has not turned on gmailmcp.googleapis.com',
+  );
+});
+
 test("the parameters of a WWW-Authenticate header", () => {
   const h = 'Bearer resource_metadata="https://x.example/.well-known/oauth-protected-resource/mcp", scope="read write", error=invalid_token';
   expect(challengeParam(h, "resource_metadata")).toBe("https://x.example/.well-known/oauth-protected-resource/mcp");
@@ -410,4 +431,121 @@ test("the config: stdio and http servers as Claude Code writes them, Kli's own f
   expect(added.mcpServers).toEqual({ rag: { command: "uvx" } });
   expect(removeMcpServer(added, "rag").mcpServers).toBeUndefined();
   expect(() => removeMcpServer(added, "nope")).toThrow('there is no MCP server "nope" in the config (there is rag)');
+});
+
+const rich = (env: Record<string, string> = {}) => fake({ FAKE_MCP_RICH: "1", ...env });
+
+test("resources: every page of a server's list and its templates; the two tools only while a server has resources, and not in plan mode", async () => {
+  const { ws, hub } = await workspace({ fake: rich(), plain: fake() });
+  const s = status(hub, "fake");
+  expect(s.resources.map((r) => r.uri)).toEqual(["file:///notes.md", "multi://both", "blob://logo.png"]);
+  expect(s.templates).toEqual([{ uriTemplate: "db://rows/{id}", name: "row", description: "A row by its id" }]);
+  expect(s.prompts.map((p) => p.name)).toEqual(["review", "hello", "daily summary", "broken"]);
+  expect(status(hub, "plain")).toMatchObject({ resources: [], templates: [], prompts: [] });
+  const names = ws.specs().map((t) => t.name);
+  expect(names).toContain("ListMcpResourcesTool");
+  expect(names).toContain("ReadMcpResourceTool");
+  // after Kli's own tools, before the servers'
+  expect(names.indexOf("ReadMcpResourceTool")).toBeLessThan(names.indexOf("mcp__fake__echo"));
+  ws.mode = "plan";
+  expect(ws.specs().some((t) => t.name.includes("McpResource"))).toBe(false);
+  expect(await ws.run(call("ListMcpResourcesTool", {}))).toMatchObject({ ok: false, summary: "plan mode: read only" });
+  // a server without resources: no such tools
+  const none = await workspace({ plain: fake() });
+  expect(none.ws.specs().some((t) => t.name.includes("McpResource"))).toBe(false);
+  expect((await none.ws.run(call("ListMcpResourcesTool", {}))).output).toStartWith("There is no tool called ListMcpResourcesTool.");
+});
+
+test("ListMcpResourcesTool: free, each resource with its server, asked again of the server; one server, an unknown one, one without resources", async () => {
+  const { ws, hub, asked } = await workspace({ fake: rich(), plain: fake() }, ["yes"]);
+  expect(ws.label(call("ListMcpResourcesTool", {}))).toBe("ListMcpResourcesTool()");
+  expect(ws.label(call("ListMcpResourcesTool", { server: "fake" }))).toBe("ListMcpResourcesTool(fake)");
+  const r = await ws.run(call("ListMcpResourcesTool", {}));
+  expect(r).toMatchObject({ ok: true, summary: "3 resources and 1 template" });
+  const items = JSON.parse(r.output);
+  expect(items[0]).toEqual({ server: "fake", uri: "file:///notes.md", name: "notes.md", description: "The notes", mimeType: "text/markdown" });
+  expect(items.at(-1)).toMatchObject({ server: "fake", uriTemplate: "db://rows/{id}" });
+  expect(asked).toHaveLength(0);
+  // a new resource (list_changed) is in the list from then on
+  expect(await ws.run(call("mcp__fake__touch", {}))).toMatchObject({ ok: true });
+  expect(await until(() => status(hub, "fake").resources.some((r) => r.uri === "file:///new.md"))).toBe(true);
+  expect(JSON.parse((await ws.run(call("ListMcpResourcesTool", { server: "fake" }))).output).map((i: { uri?: string }) => i.uri)).toContain("file:///new.md");
+  expect(await ws.run(call("ListMcpResourcesTool", { server: "nope" }))).toMatchObject({ ok: false, output: "There is no MCP server called nope. The servers with resources are fake." });
+  expect(await ws.run(call("ListMcpResourcesTool", { server: "plain" }))).toMatchObject({ ok: false, output: "plain has no resources." });
+});
+
+test("ReadMcpResourceTool asks first; 'always' is for that server's resources; the text as it is, several pieces apart, a blob said and not sent", async () => {
+  const { ws, asked } = await workspace({ fake: rich() }, ["always"]);
+  expect(ws.label(call("ReadMcpResourceTool", { server: "fake", uri: "file:///notes.md" }))).toBe("ReadMcpResourceTool(fake: file:///notes.md)");
+  expect(await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "file:///notes.md" }))).toEqual({ ok: true, output: "# Notes\nbuy milk", summary: "2 lines" });
+  expect(asked).toEqual([expect.objectContaining({ tool: "MCP", title: "Read file:///notes.md from fake", scope: { kind: "mcp", server: "fake", tool: "ReadMcpResourceTool" } })]);
+  // the same server again: no question
+  expect((await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "multi://both" }))).output).toBe(
+    '<resource uri="multi://both/a">\nfirst\n</resource>\n<resource uri="multi://both/b" mimeType="application/pdf">\n[binary content (application/pdf) left out: Kli works with text only]\n</resource>',
+  );
+  expect((await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "blob://logo.png" }))).output).toBe("[binary content (image/png) left out: Kli works with text only]");
+  expect((await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "db://rows/42" }))).output).toBe("row 42");
+  const missing = await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "file:///nope" }));
+  expect(missing).toMatchObject({ ok: false, output: "The MCP server fake could not read file:///nope: Resource not found: file:///nope" });
+  expect(asked).toHaveLength(1);
+  // what is missing or wrong is said without a question
+  expect(await ws.run(call("ReadMcpResourceTool", { server: "fake" }))).toMatchObject({ ok: false, summary: "invalid arguments" });
+  expect((await ws.run(call("ReadMcpResourceTool", { server: "nope", uri: "x://y" }))).output).toBe("There is no MCP server called nope. The servers with resources are fake.");
+  expect(asked).toHaveLength(1);
+});
+
+test("reading a resource with no one to ask (kli -p) is refused with how to allow it; ReadMcpResourceTool or '*' in 'allow' lets it read", async () => {
+  const { ws } = await workspace({ fake: rich(), reads: { ...rich(), allow: ["ReadMcpResourceTool"] }, all: { ...rich(), allow: ["*"] } });
+  ws.ask = undefined;
+  const r = await ws.run(call("ReadMcpResourceTool", { server: "fake", uri: "file:///notes.md" }));
+  expect(r).toMatchObject({ ok: false, denied: true });
+  expect(r.output).toContain('put "ReadMcpResourceTool" in the "allow" of the MCP server "fake" in the config');
+  expect(await ws.run(call("ReadMcpResourceTool", { server: "reads", uri: "file:///notes.md" }))).toMatchObject({ ok: true });
+  expect(await ws.run(call("ReadMcpResourceTool", { server: "all", uri: "file:///notes.md" }))).toMatchObject({ ok: true });
+  // allowing the reads does not allow the tools
+  expect(await ws.run(call("mcp__reads__echo", { text: "a" }))).toMatchObject({ ok: false, denied: true });
+});
+
+test("prompts: typed as /mcp__<server>__<prompt> or /<server>:<prompt>; the arguments in order, in quotes, the last takes the rest; the messages as one text", async () => {
+  const { hub } = await hubOf({ fake: rich(), "my.docs": rich() });
+  expect(hub.prompts().map((p) => p.command)).toEqual([
+    "mcp__fake__review",
+    "mcp__fake__hello",
+    "mcp__fake__daily_summary",
+    "mcp__fake__broken",
+    "mcp__my_docs__review",
+    "mcp__my_docs__hello",
+    "mcp__my_docs__daily_summary",
+    "mcp__my_docs__broken",
+  ]);
+  const review = hub.findPrompt("mcp__fake__review")!;
+  expect(hub.findPrompt("fake:review")).toEqual(review);
+  expect(hub.findPrompt("my.docs:daily summary")?.command).toBe("mcp__my_docs__daily_summary");
+  expect(hub.findPrompt("mcp__fake__nope")).toBeUndefined();
+  expect(promptUsage(review)).toBe("/mcp__fake__review <file> [focus]");
+  expect(promptArguments(review, " src/a.ts")).toEqual({ file: "src/a.ts" });
+  expect(promptArguments(review, ' "my file.ts" the names and the tests')).toEqual({ file: "my file.ts", focus: "the names and the tests" });
+  expect(promptArguments(review, " a 'one thing'")).toEqual({ file: "a", focus: "one thing" });
+  expect(() => promptArguments(review, "  ")).toThrow("/mcp__fake__review needs file: /mcp__fake__review <file> [focus]");
+  expect(() => promptArguments(hub.findPrompt("fake:hello")!, " x")).toThrow("/mcp__fake__hello takes no arguments");
+  expect(await hub.getPrompt(review, { file: "a.ts", focus: "names" })).toBe("Review a.ts, looking at names.\n\nRule: be brief.\n\n[image (image/png) left out: Kli works with text only]");
+  expect(await hub.getPrompt(hub.findPrompt("fake:hello")!, {})).toBe("Say hello.");
+  expect(hub.getPrompt(hub.findPrompt("fake:broken")!, {})).rejects.toThrow("fake could not give the prompt broken: no prompt broken");
+  expect(promptText({ messages: [] })).toBe("");
+});
+
+test("a tool called by its own name, when only one server has it; by more than one, the answer says the whole names; Kli's own tools are never taken", async () => {
+  const one = (who: string, tools: string) => fake({ FAKE_MCP_TOOLS: tools, FAKE_MCP_WHO: who });
+  const { ws, hub, asked } = await workspace({ chat: one("chat", "list_spaces,search,Read"), rag: one("rag", "search") }, ["yes", "yes"]);
+  expect(hub.target("list_spaces")).toEqual({ server: "chat", tool: "list_spaces" });
+  expect(ws.label(call("list_spaces", {}))).toBe("chat - list_spaces (MCP)()");
+  expect(await ws.run(call("list_spaces", {}))).toMatchObject({ ok: true, output: "list_spaces of chat" });
+  expect(asked[0]).toMatchObject({ title: "Use chat - list_spaces", scope: { kind: "mcp", server: "chat", tool: "list_spaces" } });
+  const both = await ws.run(call("search", {}));
+  expect(both).toMatchObject({ ok: false, output: "search is a tool of more than one MCP server: call it by its whole name, mcp__chat__search or mcp__rag__search." });
+  expect(await ws.run(call("mcp__rag__search", {}))).toMatchObject({ ok: true, output: "search of rag" });
+  // Read is Kli's: the server's Read only by its whole name
+  expect(ws.label(call("Read", { file_path: "x.txt" }))).toBe("Read(x.txt)");
+  expect((await ws.run(call("Read", { file_path: "x.txt" }))).output).not.toContain("of chat");
+  expect(hub.target("mcp__chat__Read")).toEqual({ server: "chat", tool: "Read" });
 });
