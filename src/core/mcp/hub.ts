@@ -6,7 +6,7 @@ import { cutMiddle } from "../jobs.ts";
 import type { ToolSpec } from "../providers/provider.ts";
 import { secret } from "../secrets.ts";
 import type { TraceSink } from "../trace.ts";
-import type { McpServerConfig } from "../types.ts";
+import { ConfigError, type McpServerConfig } from "../types.ts";
 import { McpClient, type McpCallResult, type McpContent, type McpPrompt, type McpPromptResult, type McpResource, type McpResourceContents, type McpResourceTemplate, type McpTool } from "./client.ts";
 import { accessToken, isGoogle, login, type LoginHooks, type OAuthOptions } from "./oauth.ts";
 import { McpStore } from "./store.ts";
@@ -209,6 +209,9 @@ export interface HubOptions {
   trace?: TraceSink;
 }
 
+/** What to do about the ${VAR}s of a server that nothing fills in. */
+const needs = (missing: string[]) => `needs ${[...new Set(missing)].join(", ")}: put ${new Set(missing).size > 1 ? "them" : "it"} in ~/.kli/.env (or the environment)`;
+
 export class McpHub {
   readonly store: McpStore;
   /** Something changed (a server connected, failed, its tools changed): the screen draws again. */
@@ -316,7 +319,7 @@ export class McpHub {
       const env = { ...process.env, ...Object.fromEntries(Object.entries(c.env ?? {}).map(([k, v]) => [k, expand(String(v), missing)])) };
       t = new StdioTransport(argv, this.options.root, env);
     }
-    if (missing.length) throw new Error(`needs ${[...new Set(missing)].join(", ")}: put ${missing.length > 1 ? "them" : "it"} in ~/.kli/.env (or the environment)`);
+    if (missing.length) throw new Error(needs(missing));
     return t;
   }
 
@@ -406,9 +409,12 @@ export class McpHub {
   /** Signs in to a server that asks for it (the browser opens), then connects to it. */
   async login(name: string, hooks: LoginHooks): Promise<McpServerStatus> {
     const e = this.entry(name);
-    if (!this.isHttp(e.config)) throw new Error(`${name} runs on this machine (stdio): it signs in by itself`);
-    if (this.hasAuthHeader(e.config)) throw new Error(`${name} sends its key in "headers": no sign-in to do`);
-    await login(this.urlOf(e), this.oauthOf(e), this.store, hooks, e.challenge);
+    if (!this.isHttp(e.config)) throw new ConfigError(`${name} runs on this machine (stdio): it signs in by itself`);
+    if (this.hasAuthHeader(e.config)) throw new ConfigError(`${name} sends its key in "headers": no sign-in to do`);
+    const missing: string[] = [];
+    const url = expand(e.config.url ?? "", missing);
+    if (missing.length) throw new ConfigError(`${name} ${needs(missing)}`);
+    await login(url, this.oauthOf(e), this.store, hooks, e.challenge);
     return this.reconnect(name);
   }
 
@@ -427,7 +433,7 @@ export class McpHub {
 
   private entry(name: string): Entry {
     const e = this.entries.get(name);
-    if (!e) throw new Error(`there is no MCP server "${name}"${this.entries.size ? ` (there is ${[...this.entries.keys()].join(", ")})` : ""}`);
+    if (!e) throw new ConfigError(`there is no MCP server "${name}"${this.entries.size ? ` (there is ${[...this.entries.keys()].join(", ")})` : ""}`);
     return e;
   }
 

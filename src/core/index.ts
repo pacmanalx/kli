@@ -1,6 +1,7 @@
+import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { KLI_DIR, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage } from "./config.ts";
+import { KLI_DIR, loadConfig, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage } from "./config.ts";
 import { serverSlots } from "./discover.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
@@ -38,12 +39,53 @@ export class Core {
     return this.current;
   }
 
-  /** Saves an edited config to its file and starts using it; open sessions keep their history. */
-  apply(config: Config): void {
+  /**
+   * Changes the config, in its file, and starts using it; open sessions keep their history. `edit` gets the config as
+   * the file has it now, not as it was when this kli opened: another kli (or the person, in an editor) may have
+   * written to it since, and only what `edit` changes is ours to write. It may run twice, so it only makes a copy.
+   */
+  change(edit: (config: Config) => Config): void {
     if (!this.configPath) throw new ConfigError("this config was not loaded from a file, so it cannot be saved");
-    saveConfig(this.configPath, config);
+    let file: Config;
+    try {
+      file = this.onFile();
+    } catch (e) {
+      throw new ConfigError(`nothing was saved, because the config file changed and does not load now: ${(e as Error).message}`);
+    }
+    const here = this.runningHere(file);
+    const running = here === file ? undefined : edit(here);
+    const saved = edit(file);
+    saveConfig(this.configPath, saved);
+    this.use(running ? { ...running, model: running.model ?? saved.model } : saved);
+  }
+
+  /** Takes what the file has now, before a screen shows it to be edited; a file that does not load changes nothing. */
+  refresh(): void {
+    if (!this.configPath) return;
+    try {
+      const next = this.runningHere(this.onFile());
+      if (!Bun.deepEquals(next, this.current)) this.use(next);
+    } catch {}
+  }
+
+  private use(config: Config): void {
     this.current = config;
     this.router.reconfigure(config);
+  }
+
+  /** The config as its file has it now; a file that is gone is written again from this one. */
+  private onFile(): Config {
+    return this.configPath && existsSync(this.configPath) ? loadConfig(this.configPath) : this.current;
+  }
+
+  /** The file's config with the model that answers here: the /model of another kli is for the next sessions, not this one. */
+  private runningHere(file: Config): Config {
+    if (file.model === this.current.model) return file;
+    try {
+      return { ...file, model: resolveRef(file, this.defaultModel()).ref };
+    } catch {
+      return file; // the file no longer has it
+    }
   }
 
   /** The connection of a model, as the providers take it (`config` for one not saved yet: the editor's Test). */
@@ -143,26 +185,24 @@ export class Core {
 
   /** Makes `ref` the default model, in the config file: the next sessions start on it (kli "..." too). */
   setDefaultModel(ref: string): string {
-    const next = setModel(this.config, ref);
-    this.apply(next);
-    return next.model!;
+    this.change((c) => setModel(c, ref));
+    return this.config.model!;
   }
 
   /** Makes `name` the stack that answers, in the config file; none = the model answers again. */
   setStack(name?: string): void {
-    this.apply(setStack(this.config, name));
+    this.change((c) => setStack(c, name));
   }
 
   /** Makes `ref` the triage model, in the config file; none = the stacks take every message. */
   setTriage(ref?: string): string | undefined {
-    const next = setTriage(this.config, ref);
-    this.apply(next);
-    return next.triage?.model;
+    this.change((c) => setTriage(c, ref));
+    return this.config.triage?.model;
   }
 
   /** Points the source of entropy `name` at `url`, an rfentropy's API, in the config file; no url = taken out. */
   setEntropy(name: string, url?: string): void {
-    this.apply(setEntropy(this.config, name, url));
+    this.change((c) => setEntropy(c, name, url));
   }
 
   /** The config's fallback: its models and whether it covers (does the work that failed) or explains; undefined = none. */
@@ -175,7 +215,7 @@ export class Core {
    * does the work that failed, false = it explains what failed and where). What is not given stays.
    */
   setFallback(change: { models?: string[]; effort?: boolean }): Fallback | undefined {
-    this.apply(setFallback(this.config, change));
+    this.change((c) => setFallback(c, change));
     return this.fallback;
   }
 
@@ -200,22 +240,22 @@ export class Core {
 
   /** Saves a stack in the config file (renamed from `previous`). */
   saveStack(name: string, stack: StackConfig, previous?: string): void {
-    this.apply(putStack(this.config, name, stack, previous));
+    this.change((c) => putStack(c, name, stack, previous));
   }
 
   /** Takes a stack out of the config file; when it was the one answering, the model answers again. */
   deleteStack(name: string): void {
-    this.apply(removeStack(this.config, name));
+    this.change((c) => removeStack(c, name));
   }
 
   /** Writes a data source into the config file (renaming `previous`: the grounding nodes follow). */
   saveSource(name: string, source: SourceConfig, previous?: string): void {
-    this.apply(putSource(this.config, name, source, previous));
+    this.change((c) => putSource(c, name, source, previous));
   }
 
   /** Takes a data source out of the config file; refused while a grounding node searches it. */
   deleteSource(name: string): void {
-    this.apply(removeSource(this.config, name));
+    this.change((c) => removeSource(c, name));
   }
 
   /** A search in a data source as it would be in a grounding node: what it finds for `query`, and how long it took. */
@@ -311,6 +351,7 @@ export {
   type McpServerStatus,
   type McpState,
 } from "./mcp/hub.ts";
+export { OAuthError } from "./mcp/oauth.ts";
 export { McpStore } from "./mcp/store.ts";
 export { PROTOCOL as MCP_PROTOCOL } from "./mcp/client.ts";
 export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";

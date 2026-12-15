@@ -267,6 +267,14 @@ provedores:
   configuração (o anterior fica em `.bak`) e a sessão segue com ele. **d** pede confirmação; o `model` e o `fallback`
   deixam de apontar para o que saiu.
 
+**Vários `kli` abertos, uma configuração só** (Kli 1.4.1). Toda mudança (o `/model`, o `/fallback`, o `/stack`, o
+`/stackbuilder`, o `kli mcp add`…) lê o arquivo na hora, troca só o que você mudou e grava. Até a 1.4.0, um `kli`
+aberto gravava a configuração inteira como a tinha lido ao abrir, e apagava o que outro tinha gravado depois: um
+servidor posto com `kli mcp add` sumia no primeiro `/model` da sessão antiga. O que outro gravou passa a valer aqui
+quando esta sessão grava, ou quando você abre o `/model` ou a página do `/stackbuilder`. O modelo que responde nesta
+sessão fica: o `/model` de outro `kli` é o padrão das próximas. Se o arquivo não carrega naquele momento (alguém o
+edita à mão), nada é gravado, e a tela diz por quê.
+
 **Chaves.** As APIs que pedem chave aparecem trancadas (`locked: needs ANTHROPIC_API_KEY`), e Enter abre o editor
 no campo **Key**. A chave vai para `~/.kli/.env` (ou `$KLI_ENV`), com permissão só do dono; a configuração guarda só o
 nome da variável. Na tela ela aparece como `••••1234`, nunca no rastro. Uma variável de ambiente já definida vale
@@ -648,7 +656,8 @@ prompts · 4 resources`); `kli mcp get <nome>` mostra as instruções, as ferram
 recursos com os modelos de endereço; `kli mcp add <nome> -- <comando…>` ou `kli mcp add --transport http <nome>
 <url>` grava na configuração (com as opções do `claude mcp add`: `--env`, `--header`, e as do Kli: `--allow`,
 `--client-id`, `--client-secret-env`, `--scope`, `--callback-port`), e `kli mcp remove` tira; `kli mcp login` e
-`logout` entram e saem de um servidor com OAuth; `kli mcp approve` aprova um do `.mcp.json`. Na tela cheia, o
+`logout` entram e saem de um servidor com OAuth (o que dá errado sai numa linha: `there is no MCP server "nope" (there
+is gmail, rag)`); `kli mcp approve` aprova um do `.mcp.json`. Na tela cheia, o
 **`/mcp`** lista os servidores, e o Enter faz o que cada um precisa: entrar (o que pede login), aprovar (o do
 `.mcp.json`) ou conectar de novo; as letras fazem o resto (`r` conecta de novo, `l` entra, `o` sai, `y` aprova, `n`
 recusa). O `/status` ganhou a linha `mcp`.

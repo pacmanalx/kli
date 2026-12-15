@@ -119,3 +119,38 @@ test("kli mcp add and remove change the config file (with the one before kept as
     console.log = log;
   }
 });
+
+/** The real kli, with a config and keys of its own. */
+async function kli(home: string, ...words: string[]): Promise<{ code: number; err: string }> {
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts"), ...words], {
+    cwd: home,
+    env: { ...process.env, KLI_CONFIG: join(home, "config.json"), KLI_ENV: join(home, ".env"), NO_COLOR: "1", NOT_THERE: undefined },
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const err = await new Response(proc.stderr).text();
+  return { code: await proc.exited, err };
+}
+
+test("kli mcp login and logout say what is wrong in a line, not as an unexpected error with the code's stack", async () => {
+  const home = mkdtempSync(join(base, "login-"));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ locations: {}, sessions: { dir: join(home, "sessions") }, mcpServers: { rag: { command: "uvx", args: ["rag-mcp"] }, key: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } }, var: { type: "http", url: "${NOT_THERE}" } } }));
+  const there = "(there is rag, key, var)";
+  expect(await kli(home, "mcp", "login", "nope")).toEqual({ code: 2, err: `kli: there is no MCP server "nope" ${there}\n` });
+  expect(await kli(home, "mcp", "logout", "nope")).toEqual({ code: 2, err: `kli: there is no MCP server "nope" ${there}\n` });
+  expect(await kli(home, "mcp", "login", "rag")).toEqual({ code: 2, err: "kli: rag runs on this machine (stdio): it signs in by itself\n" });
+  expect(await kli(home, "mcp", "login", "key")).toEqual({ code: 2, err: 'kli: key sends its key in "headers": no sign-in to do\n' });
+  expect(await kli(home, "mcp", "login", "var")).toEqual({ code: 2, err: "kli: var needs NOT_THERE: put it in ~/.kli/.env (or the environment)\n" });
+});
+
+test("kli mcp login: a sign-in that does not go through says why, and exits 1", async () => {
+  const home = mkdtempSync(join(base, "oauth-"));
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("no", { status: 404 }) });
+  try {
+    const at = `127.0.0.1:${server.port}`;
+    writeFileSync(join(home, "config.json"), JSON.stringify({ locations: {}, sessions: { dir: join(home, "sessions") }, mcpServers: { web: { type: "http", url: `http://${at}/mcp` } } }));
+    expect(await kli(home, "mcp", "login", "web")).toEqual({ code: 1, err: `kli: cannot find where ${at} signs in (no OAuth metadata at http://${at})\n` });
+  } finally {
+    server.stop(true);
+  }
+});

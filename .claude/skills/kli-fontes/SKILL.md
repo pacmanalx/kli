@@ -14,6 +14,12 @@ description: As regras das fontes de inferência do Kli, em três níveis (local
 - **Onde o nome vale:** em `/model <nome>`, em `kli -m <nome>`, no `model` e no `fallback` da configuração.
 - **Escolher no `/model`** torna o modelo o padrão: ele vai para o `model` da configuração, e o arquivo anterior fica
   em `.bak`. Para usar outro modelo uma vez só: `kli -m`.
+- **Gravar a configuração é sempre pelo `Core.change`** (`src/core/index.ts`, Kli 1.4.1), com uma função que recebe a
+  configuração e devolve a cópia mudada (`putProvider`, `setModel`…). Ele lê o arquivo de novo antes de aplicar, porque
+  outro `kli` pode ter gravado depois que este abriu; nunca grave uma cópia montada antes de uma espera ou de um
+  formulário. A função pode rodar duas vezes: só copia. O modelo que responde na sessão não muda pelo `/model` de outro
+  `kli`. Um arquivo que não carrega recusa a mudança. Uma tela que edita o que está na configuração chama o
+  `Core.refresh` ao abrir. O `saveConfig` direto é só do `kli init`.
 - **Configuração antiga** (perfis, `providers`, `destinations`) é recusada com uma mensagem. Os perfis saíram em
   30/10/2026 e não voltam.
 
