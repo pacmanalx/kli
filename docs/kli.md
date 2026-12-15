@@ -400,9 +400,23 @@ grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli
   "Yes" que chegue junto com a parada não roda nem grava. Acontece quando um item de um `parallel foreach` falha e
   para os outros com a pergunta de um deles na tela: até a 1.6.1, ela ficava ali, e o "Yes" rodava o comando ou gravava
   o arquivo de um item já parado. Na conversa, o Esc numa pergunta é o "No", como antes.
-- **No meio:** o comando e o `Grep` param na hora. O `Glob` é largado: a varredura do Bun não aceita parada e acaba
-  sozinha, em segundo plano. Ela só lê nomes de arquivos, nunca o conteúdo, e passou 183 mil caminhos em 0,1 s
-  (15/12/2026). Até a 1.6.1, o Esc esperava por ela.
+- **No meio:** o comando, o `Grep` e o `Glob` param na hora. O `Glob` não espera nem por uma pasta que não responde (um
+  disco de rede que caiu). Até a 1.6.1, o Esc esperava a busca acabar; na 1.6.2, ela era largada e seguia sozinha.
+
+**Uma pasta sem permissão de leitura não derruba a busca** (Kli 1.6.3). O `Glob` e o `Grep`, e o `glob()` e o `grep()`
+de um runbook, pulam o que esta pessoa não pode ler e seguem:
+
+- **O modelo fica sabendo:** a lista acaba em `… not searched, no permission to read: dados/cofre`, para ele não tomar o
+  que achou por tudo o que há. Na tela, o resumo diz quantas foram (`Found 3 files · 1 not readable`).
+- **Pedida a própria pasta fechada** (o `path` da busca), é erro, como antes.
+- **Por quê, no `Grep`:** o `rg` pula a pasta fechada e mostra o que achou, mas sai com o código 2, o de uma busca que
+  falhou, e o Kli jogava o resultado fora. Agora, se os únicos erros são de permissão, o resultado vale.
+- **Por quê, no `Glob`:** a varredura do `Bun.Glob` para na primeira pasta fechada, com um erro e sem nada do que já tinha achado,
+  e não tem opção para pular. Um `**/*.ts` falhava inteiro por causa de uma pasta de outro usuário (o volume de um
+  container, por exemplo) ou de uma que o macOS não deixa o terminal ler. O Kli passou a andar pelas pastas ele mesmo
+  (`src/core/glob.ts`), com as regras de antes: os nomes ocultos só quando o padrão tem o ponto, os links listados e não
+  seguidos. O `node_modules` e o `.git` nem são abertos. Em 80 mil arquivos, 0,13 s contra 0,08 s do Bun; num projeto
+  com `node_modules`, 3 ms contra 8 ms (15/12/2026).
 
 - **Segundo plano:** para o que não termina (servidor de desenvolvimento, watcher, deploy longo), o modelo usa
   `run_in_background` e recebe um id (`b1`); lê o que é novo com **BashOutput** e para com **KillBash**. **Ctrl+B**
@@ -2817,7 +2831,9 @@ O que já está feito está descrito nas seções acima. O que falta, em ordem:
    desenho").
 3. **Escada de modelos:** degrau barato primeiro, sobe quando a chamada vem inválida; taxa de subida medida no rastro.
 4. **MCP:** as ferramentas (Kli 1.0.0), os recursos e os prompts (1.4.0), a menção com `@` (1.5.0) e a *elicitation*
-   (1.6.0) estão feitos. Falta uma forma de oferecer só parte das ferramentas de um servidor. O *sampling* fica de fora.
+   (1.6.0) estão feitos. Oferecer só parte das ferramentas de um servidor foi medido e não entrou (15/12/2026, 72
+   ferramentas, dois modelos locais em que elas cabem na janela): com todas, 22 de 24 pedidos certos; com uma lista de
+   15, 19; com uma busca de ferramentas, 15. O *sampling* fica de fora.
 5. **A aderência ao longo do tempo** no `kli stats` (o verificador das stacks já mede cada rodada).
 6. **Multimodal** e **espaço do usuário** (Workspace).
 7. **Os runbooks, fatia a fatia:** a incerteza está feita, dos sorteios à fonte física de entropia (Kli 0.13.0 a

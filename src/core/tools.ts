@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { diffCount, lineDiff, type DiffLine } from "./diff.ts";
 import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
+import { isDenied, walkGlob } from "./glob.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
 import { LIST_RESOURCES, READ_RESOURCE, type McpHub } from "./mcp/hub.ts";
@@ -183,6 +184,11 @@ async function unlessStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise
     signal.removeEventListener("abort", leave);
   }
 }
+
+/** What a search had no permission to look in, for the model: what was found may not be all there is. */
+const skipped = (paths: string[]) => (paths.length ? `\n… not searched, no permission to read: ${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ` and ${paths.length - 5} more` : ""}` : "");
+/** The same in the line for people. */
+const skippedCount = (n: number) => (n ? ` · ${n} not readable` : "");
 
 /** The working folder and what has been allowed in it during the session. */
 export class Workspace {
@@ -527,24 +533,25 @@ export class Workspace {
     const { abs, shown, inside } = this.where(i.path ?? ".");
     const stop = await this.outside("Glob", shown, inside, signal);
     if (stop) return stop;
+    const denied = new Set<string>();
+    const deny = (path: string) => void denied.add(this.where(resolve(abs, path)).shown);
     // folders too (src/), so listing a folder with * shows what is in it
     const walk = async () => {
       const all: { path: string; mtime: number; folder: boolean }[] = [];
-      for await (const path of new Bun.Glob(String(i.pattern ?? "**/*")).scan({ cwd: abs, onlyFiles: false })) {
-        if (signal?.aborted) break;
-        if (/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) continue;
+      for await (const { path } of walkGlob(String(i.pattern ?? "**/*"), abs, deny, signal)) {
         let st;
         try {
           st = statSync(resolve(abs, path));
-        } catch {
-          continue; // a broken link
+        } catch (e) {
+          if (isDenied(e)) deny(dirname(path));
+          continue; // or a broken link
         }
         all.push({ path, mtime: st.mtimeMs, folder: st.isDirectory() });
         if (all.length >= 5000) break;
       }
       return all;
     };
-    // Bun cannot stop its walk: the call leaves it, and it ends by itself (it reads names, never what is in a file)
+    // the walk ends at the stop, but not while a folder does not answer (a network disk that is gone): the call leaves it
     const found = await unlessStopped(walk(), signal);
     if (!found || signal?.aborted) return STOPPED;
     found.sort((a, b) => b.mtime - a.mtime);
@@ -553,7 +560,7 @@ export class Workspace {
     const folders = found.filter((f) => f.folder).length;
     const files = found.length - folders;
     const count = [`${files} file${files === 1 ? "" : "s"}`, ...(folders ? [`${folders} folder${folders === 1 ? "" : "s"}`] : [])].join(" and ");
-    return { ok: true, output: shownPaths.length ? shownPaths.join("\n") + more : "Nothing found", summary: `Found ${count}` };
+    return { ok: true, output: (shownPaths.length ? shownPaths.join("\n") + more : "Nothing found") + skipped([...denied]), summary: `Found ${count}${skippedCount(denied.size)}` };
   }
 
   private async grep(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
@@ -572,9 +579,14 @@ export class Workspace {
     const code = await proc.exited;
     signal?.removeEventListener("abort", kill);
     if (signal?.aborted) return STOPPED;
-    if (code > 1) return { ok: false, output: `rg failed: ${(await new Response(proc.stderr).text()).trim().slice(0, 300)}`, summary: "search failed" };
+    // rg goes on past what it may not read, and still ends as if the search had failed
+    const err = await new Response(proc.stderr).text();
+    const problems = err.split("\n").filter(Boolean);
+    const denied = problems.flatMap((l) => /^rg: (.+): .+ \(os error (?:1|13)\)$/.exec(l)?.[1] ?? []);
+    if (code > 1 && (!denied.length || denied.length < problems.length || denied.includes(abs))) return { ok: false, output: `rg failed: ${err.trim().slice(0, 300)}`, summary: "search failed" };
     const rows = out.split("\n").filter(Boolean).map((l) => l.replace(abs + "/", "").replace(abs, shown));
-    return { ok: true, output: rows.length ? cut(rows.slice(0, 500).join("\n")) + (rows.length > 500 ? `\n… ${rows.length - 500} more` : "") : "No matches", summary: `${rows.length} ${mode === "content" ? "line" : "file"}${rows.length === 1 ? "" : "s"}` };
+    const found = rows.length ? cut(rows.slice(0, 500).join("\n")) + (rows.length > 500 ? `\n… ${rows.length - 500} more` : "") : "No matches";
+    return { ok: true, output: found + skipped(denied.map((p) => this.where(p).shown)), summary: `${rows.length} ${mode === "content" ? "line" : "file"}${rows.length === 1 ? "" : "s"}${skippedCount(denied.length)}` };
   }
 
   /**
@@ -685,25 +697,23 @@ export class Workspace {
     if (signal?.aborted) return { result: STOPPED };
     if (isAbsolute(pattern) || pattern.split("/").includes(".."))
       return { result: { ok: false, output: `glob() looks inside the folder: ${pattern} is outside it`, summary: "outside the folder" } };
+    let denied = 0;
     const walk = async () => {
       const all: string[] = [];
-      for await (const path of new Bun.Glob(pattern).scan({ cwd: this.root, onlyFiles: true })) {
-        if (signal?.aborted) break;
-        if (!/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) all.push(path);
-      }
+      for await (const { path, file } of walkGlob(pattern, this.root, () => denied++, signal)) if (file) all.push(path);
       return all;
     };
     const paths = await unlessStopped(walk(), signal);
     if (!paths || signal?.aborted) return { result: STOPPED };
     paths.sort();
-    return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}` } };
+    return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}${skippedCount(denied)}` } };
   }
 
   /** The lines that have `text` (as written, not a pattern: a runbook searches for a value, often a model's), as "path:line:text"; at most `max`. */
   async search(text: string, where = ".", max = 100, signal?: AbortSignal): Promise<{ lines?: string[]; result: ToolResult }> {
     const result = await this.grep({ pattern: text, path: where, output_mode: "content", literal: true }, signal);
     if (!result.ok) return { result };
-    const rows = result.output === "No matches" ? [] : result.output.split("\n").filter((l) => !l.startsWith("… "));
+    const rows = result.output.split("\n").filter((l) => l !== "No matches" && !l.startsWith("… "));
     return { lines: rows.slice(0, max), result };
   }
 

@@ -23,8 +23,8 @@ O nome, os parâmetros e o resumo seguem o Claude Code:
 | Ferramenta | Regra |
 |---|---|
 | **Read** | linhas numeradas (`cat -n`), `offset`/`limit`, 2000 linhas por vez; diz quanto falta |
-| **Glob** | arquivos e pastas (pastas com `/` no fim), sem `node_modules` nem `.git`; resumo `Found 2 files and 1 folder` |
-| **Grep** | usa o `rg` |
+| **Glob** | arquivos e pastas (pastas com `/` no fim), sem `node_modules` nem `.git`; resumo `Found 2 files and 1 folder`. Anda pelas pastas com o `walkGlob` (`src/core/glob.ts`), nunca com o `scan` do `Bun.Glob`, que acaba com erro e sem nada na primeira pasta sem permissão de leitura: essa é pulada e dita ao modelo (`skipped`). O `test/tools.test.ts` compara as regras com as do Bun |
+| **Grep** | usa o `rg`. O código 2 dele não é sempre falha: se os únicos erros são de permissão (`os error 13` ou `1`), o que ele achou vale, e o que ficou de fora é dito como no Glob |
 | **Write** | um arquivo que já existe só é gravado depois de lido na sessão |
 | **Edit** | o `old_string` aparece uma vez só, ou é preciso `replace_all`; também exige leitura antes. Nunca aplica um trecho aproximado: se só os espaços diferem e há um lugar só assim, o erro traz as linhas exatas (`sameButSpaces`) |
 | **Bash** | `bash -c` na pasta; limite de 120 s, até 600 s se o modelo pedir; saída ao vivo |
@@ -83,8 +83,8 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   depois, então `addEventListener("abort")` sozinho deixa rodar até o fim o que começa com a parada já pedida.
   - Confira `signal?.aborted` depois do último `await` e antes de começar (o `spawn`, a gravação). Quem pergunta passa
     o `signal` ao `allowed`, que tira a pergunta da tela e responde `STOPPED`, mesmo com um Yes.
-  - O que não aceita parada (a varredura do `Bun.Glob`) vai pelo `unlessStopped`: a chamada volta, e o trabalho acaba
-    sozinho. Só serve para o que não muda nada.
+  - O que pode não responder (a leitura de uma pasta num disco de rede que caiu, no `Glob`) vai pelo `unlessStopped`: a
+    chamada volta, e o trabalho acaba sozinho. Só serve para o que não muda nada.
   - Ferramenta ou função nova que espera, pergunta ou roda algo recebe o `signal` e entra no `STOPPABLE` do
     `test/tools.test.ts`.
 - **Saída:**
