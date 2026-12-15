@@ -394,6 +394,16 @@ barras de progresso no último estado; stdout e stderr vêm juntos, na ordem em 
 saída longa chega com o começo e o fim. O limite é de 2 minutos, até 10 se o modelo pedir. Cada comando roda num
 grupo de processos próprio: parar (Esc, tempo esgotado, KillBash, saída do Kli) para também o que ele abriu.
 
+**A parada vale para toda ferramenta** (Kli 1.6.2), antes de ela começar e no meio dela:
+
+- **Antes:** o que ainda não começou não começa, nem pergunta nada. Uma pergunta que estava na tela sai dela, e um
+  "Yes" que chegue junto com a parada não roda nem grava. Acontece quando um item de um `parallel foreach` falha e
+  para os outros com a pergunta de um deles na tela: até a 1.6.1, ela ficava ali, e o "Yes" rodava o comando ou gravava
+  o arquivo de um item já parado. Na conversa, o Esc numa pergunta é o "No", como antes.
+- **No meio:** o comando e o `Grep` param na hora. O `Glob` é largado: a varredura do Bun não aceita parada e acaba
+  sozinha, em segundo plano. Ela só lê nomes de arquivos, nunca o conteúdo, e passou 183 mil caminhos em 0,1 s
+  (15/12/2026). Até a 1.6.1, o Esc esperava por ela.
+
 - **Segundo plano:** para o que não termina (servidor de desenvolvimento, watcher, deploy longo), o modelo usa
   `run_in_background` e recebe um id (`b1`); lê o que é novo com **BashOutput** e para com **KillBash**. **Ctrl+B**
   manda para lá o comando que está rodando, e o modelo segue. `/jobs` lista o que roda, com as últimas linhas (uma
@@ -2216,7 +2226,9 @@ Na tela cheia, `/runbook frutas --replay [sessão]`; no VS Code, o botão Replay
   (frutas:L6) here, and this one runs a command`.
 - **Uma rodada que parou num passo** (um modelo sem resposta no formato e sem `??`, uma tarefa que falhou, uma função
   recusada, um solver que falhou) tem esse passo feito de novo, de verdade: `the run it replays stopped here: …`. Uma
-  interrompida pelo Esc acaba onde o rastro acaba: `the trace ends here: the run it replays stopped before`.
+  interrompida pelo Esc acaba onde o rastro acaba: `the trace ends here: the run it replays stopped before`. O
+  `bash()` ou o `check()` que o Esc cortou no meio também é feito de novo, inteiro (Kli 1.6.2): até a 1.6.1, ele ia
+  para o rastro como feito, e a retomada seguia com o código `null`. O que ele já tinha mudado na pasta continua lá.
 - **A rodada segue a semente da outra:** a semente mestra (e o `given`, se veio do `--seed`) sai do rastro, e os
   sorteios saem iguais. Cada pergunta devolvida com temperatura acima de 0 avança as sementes do lugar dela, e as
   perguntas feitas depois do fim do replay levam as sementes que teriam levado. Por isso `--seed`, `--dry` e

@@ -431,7 +431,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
     `--prereg` são recusados com o `--replay`; os argumentos e o `-m` (o `model` do começo) vêm do rastro quando
     não se dá nenhum.
   - **O último passo de uma rodada que acabou em erro,** quando foi ele que falhou (`failure`), é feito de novo; uma
-    rodada interrompida acaba onde o rastro acaba. Um `superpose` cujos mundos mudam a pasta acaba o replay (o rastro
+    rodada interrompida acaba onde o rastro acaba, e o `bash()` ou o `check()` que o Esc cortou no meio (`ok: false` no
+    rastro, Kli 1.6.2) também é feito de novo. Um `superpose` cujos mundos mudam a pasta acaba o replay (o rastro
     não guarda as cópias). Os runbooks filhos usam o mesmo `Replay` (`child`).
   - **O que foi devolvido não é inferência:** fica fora dos totais, da reserva e das medidas por linha (`decided`
     pula o `measure`; contadas, as respostas da linha dobravam).

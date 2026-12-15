@@ -166,6 +166,7 @@ export async function readMentions(text: string, workspace: Workspace, signal?: 
     const { shown } = workspace.where(m.path);
     if (m.folder) {
       const r = await workspace.run({ id: "mention", name: "Glob", input: { pattern: "*", path: m.path } }, signal);
+      signal?.throwIfAborted();
       if (!r.ok) return stop(m, whyNot(m, r, workspace));
       items.push({ what: m.text, ok: true, summary: r.summary });
       parts.push(`<folder path="${shown}">\n${r.output}\n</folder>`);
@@ -173,6 +174,7 @@ export async function readMentions(text: string, workspace: Workspace, signal?: 
     }
     const range = m.lines && { offset: m.lines.from, limit: m.lines.to - m.lines.from + 1 };
     const r = await workspace.run({ id: "mention", name: "Read", input: { file_path: m.path, max_chars: MENTION_MAX, ...range } }, signal);
+    signal?.throwIfAborted();
     if (r.refused || r.denied) return stop(m, whyNot(m, r, workspace));
     items.push({ what: m.text, ok: r.ok, summary: r.ok ? r.summary : `not read: ${r.summary}` });
     parts.push(`<file path="${shown}"${m.lines ? ` lines="${m.lines.from}-${m.lines.to}"` : ""}>\n${r.output}\n</file>`);

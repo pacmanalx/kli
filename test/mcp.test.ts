@@ -111,6 +111,22 @@ test("Esc stops a call and tells the server (notifications/cancelled)", async ()
   expect(await until(() => readFileSync(log, "utf8").includes(`cancelled ${id}`))).toBe(true);
 });
 
+test("a stop with the question of an MCP tool on screen: a yes after it calls nothing", async () => {
+  const log = join(base, "stopped.log");
+  const { hub, root } = await hubOf({ fake: fake({ FAKE_MCP_LOG: log }) });
+  const ws = new Workspace(root);
+  ws.mcp = hub;
+  const stop = new AbortController();
+  let taken = false;
+  ws.ask = async (_, signal) => {
+    signal?.addEventListener("abort", () => (taken = true));
+    stop.abort();
+    return "yes";
+  };
+  expect(await ws.run({ id: "1", name: "mcp__fake__slow", input: {} }, stop.signal)).toMatchObject({ ok: false, summary: "stopped" });
+  expect({ taken, called: existsSync(log) && readFileSync(log, "utf8").includes("slow ") }).toEqual({ taken: true, called: false });
+});
+
 test("a new list of tools (list_changed) is read again and offered from then on", async () => {
   const { hub } = await hubOf({ fake: fake() });
   let changes = 0;

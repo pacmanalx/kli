@@ -1118,7 +1118,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /**
    * A question in the place of the prompt, with the clock of the tool at work stopped until the answer. `signal`: the
-   * question is no longer needed (answered elsewhere, taken back), and `gone` is then its answer.
+   * question is no longer needed (answered elsewhere, taken back, its turn stopped), and `gone` is then its answer.
    */
   function question<T>(what: string, overlayOf: (end: (answer: T) => void) => Overlay, gone: T, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) return Promise.resolve(gone);
@@ -1130,6 +1130,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const end = (answer: T) => {
         if (over) return;
         over = true;
+        signal?.removeEventListener("abort", leave);
         overlays = overlays.filter((o) => o !== overlay);
         if (asked?.kind === "tool") asked.started = Date.now();
         asked = undefined;
@@ -1137,15 +1138,17 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         schedule();
         resolve(answer);
       };
+      const leave = () => end(gone);
       const overlay = overlayOf(end);
-      signal?.addEventListener("abort", () => end(gone), { once: true });
+      signal?.addEventListener("abort", leave, { once: true });
       overlays.push(overlay);
       schedule();
     });
   }
 
   // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
-  // an edit opens in the linked editor too, and an answer there takes the question off the screen (`signal`)
+  // an edit opens in the linked editor too, and an answer there takes the question off the screen, as a stop of what
+  // asked does (`signal`: an item of a runbook's parallel foreach, when another one fails)
   workspace.ask = (request, signal) => question<Answer>(request.title, (end) => permissionOverlay(request, end, request.file && link ? link.name : undefined), "no", signal);
 
   // what an MCP server asks in the middle of a call comes here too, in the same line as the permissions

@@ -49,6 +49,7 @@ export function solverFence(): Fence | { none: string } {
  * everything it started.
  */
 export async function runSolver(command: string, input: string, fence: Fence | undefined, signal?: AbortSignal): Promise<SolverRun> {
+  signal?.throwIfAborted();
   const started = performance.now();
   const cwd = mkdtempSync(join(tmpdir(), "kli-solve-"));
   const argv = ["bash", "-c", command];

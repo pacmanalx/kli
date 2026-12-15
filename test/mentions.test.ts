@@ -160,6 +160,19 @@ test("a resource of an MCP server: asked once a server ('always'), free with 'al
   expect((await readMentions("@docs:file:///notes.md", alone))!.text).toContain("buy milk");
 });
 
+test("Esc while a file or a folder that was mentioned waits for the person: the message stops, read nothing", async () => {
+  const other = folder({ "key.txt": "secret" });
+  const { ws } = workspace(folder());
+  for (const mention of [`@${other}/key.txt`, `@${other}/`]) {
+    const esc = new AbortController();
+    ws.ask = async () => {
+      esc.abort();
+      return "yes";
+    };
+    expect(await readMentions(mention, ws, esc.signal).then((m) => m?.text ?? "read", (e: Error) => e.name)).toBe("AbortError");
+  }
+});
+
 test("a server that is not up, or has no resources, says so; Esc stops a wait", async () => {
   const root = folder();
   const { ws } = workspace(root, "yes");

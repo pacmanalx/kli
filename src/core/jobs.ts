@@ -90,6 +90,11 @@ export class Job {
     return this.ended === undefined;
   }
 
+  /** Stopped before it ended by itself. */
+  get cut(): boolean {
+    return this.stopped;
+  }
+
   /**
    * Everything it printed (what is still kept), for people and models: no colors, progress bars at their last state.
    * Kept until more comes: /jobs b1 asks for it at each frame.

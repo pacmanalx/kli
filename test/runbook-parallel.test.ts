@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dryRun, runbookLine } from "../src/cli/runbook-view.ts";
@@ -44,7 +44,7 @@ const check = (source: string) => {
 };
 const problems = (source: string) => check(source).errors.map((e) => e.message);
 
-async function run(source: string, answer: Answerer, o: { replay?: Tape; sessions?: string; seed?: string; root?: string; args?: Record<string, string> } = {}) {
+async function run(source: string, answer: Answerer, o: { replay?: Tape; sessions?: string; seed?: string; root?: string; args?: Record<string, string>; ask?: Workspace["ask"] } = {}) {
   const root = o.root ?? realpathSync(mkdtempSync(join(dir, "folder-")));
   const sessions = o.sessions ?? `${root}.sessions`;
   const config: Config = { ...base, sessions: { dir: sessions } };
@@ -78,6 +78,7 @@ async function run(source: string, answer: Answerer, o: { replay?: Tape; session
   const workspace = new Workspace(root);
   workspace.mode = "acceptEdits";
   workspace.alone = "no one is asked in this test";
+  workspace.ask = o.ask;
   const trace = new Trace(sessions, { user: "test", surface: "run" }, true);
   const events: RunbookEvent[] = [];
   const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), ...(o.replay && { replay: o.replay }), ...(o.seed && { seed: o.seed }) });
@@ -223,6 +224,29 @@ text main() {
   const end = r.events.find((e) => e.type === "parallel" && e.phase === "end");
   expect(end).toMatchObject({ error: expect.stringContaining("cannot connect") });
   expect(r.r.ms).toBeLessThan(200);
+});
+
+test("an item that fails takes the question of another off the screen, and what it asked does not run", async () => {
+  const source = `text main() {
+    parallel foreach (int n in [1, 2, 3]) {
+        if (n == 1) bool b = ?("O número $n é par?");
+        else x = bash("touch feito$n");
+    }
+    return "ok";
+}`;
+  const asked: string[] = [];
+  let left = 0;
+  const r = await run(source, () => ({ text: "down", ms: 30 }), {
+    ask: (request, signal) =>
+      new Promise((answer) => {
+        asked.push(request.command!);
+        // as the screen does: the question goes with the stop
+        signal?.addEventListener("abort", () => (left++, answer("yes")), { once: true });
+      }),
+  });
+  expect(r.r.error?.message).toContain("cannot connect");
+  // the one still waiting for its turn is never asked
+  expect({ asked, left, files: readdirSync(r.root) }).toEqual({ asked: ["touch feito2"], left: 1, files: [] });
 });
 
 test("a replay follows each item's steps: what the items did comes back, and an item that differs runs from there while the others are given back", async () => {

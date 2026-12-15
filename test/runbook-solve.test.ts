@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dryRun, runbookLine } from "../src/cli/runbook-view.ts";
 import { validateConfig } from "../src/core/config.ts";
+import { runIn } from "../src/core/copies.ts";
 import { Fence } from "../src/core/fence.ts";
 import type { Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
@@ -11,7 +12,7 @@ import { below, numbers, REQUEST_SEEDS } from "../src/core/runbook/chance.ts";
 import { checkRunbook } from "../src/core/runbook/check.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
 import { mainArguments, RunbookRunner, solverOf, type RunbookEvent } from "../src/core/runbook/run.ts";
-import { readSolution, solverFence } from "../src/core/runbook/solve.ts";
+import { readSolution, runSolver, solverFence } from "../src/core/runbook/solve.ts";
 import { Workspace, type PermissionMode } from "../src/core/tools.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { shellQuote } from "../src/core/tunnels.ts";
@@ -207,6 +208,13 @@ test("slice 6, part 3: Esc stops a solver that is still working", async () => {
   const { r } = await run(solving("wait"), { signal: stop.signal });
   expect(r.interrupted).toBe(true);
   expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test("a stop that came before: neither a solver nor the project's check starts", async () => {
+  const left = join(dir, "comecou");
+  await expect(runSolver(`touch ${shellQuote(left)}`, "{}", undefined, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  expect(await runIn(dir, `touch ${shellQuote(left)}`, AbortSignal.abort())).toMatchObject({ ok: false, code: null, output: "" });
+  expect(existsSync(left)).toBe(false);
 });
 
 test("slice 6, part 3: --dry says which solver runs and its command, and whether in a fence", () => {
