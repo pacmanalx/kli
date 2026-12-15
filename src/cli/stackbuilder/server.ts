@@ -153,7 +153,8 @@ export function startBuilder(core: Core, options: BuilderOptions = {}): Builder 
     idleTimeout: 60,
     routes: {
       "/": page,
-      "/api/state": { GET: api(() => json(state())) },
+      // the page opens on what the file has now: another kli may have saved since
+      "/api/state": { GET: api(() => (core.refresh(), json(state()))) },
       "/api/check": {
         POST: api(async (req) => {
           try {

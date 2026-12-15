@@ -166,6 +166,22 @@ test("the state brings the stacks, the one answering and the models to offer", a
   expect(s.problems).toEqual({ compara: [], outra: [] });
 });
 
+test("the page opens on what the file has now, and saving a stack keeps what another kli wrote", async () => {
+  const before = readFileSync(path, "utf8");
+  const other = new Core(loadConfig(path), path, factory);
+  other.saveStack("theirs", { nodes: { x: { model: "mac/o/a" } } });
+  const s = (await (await call("/api/state")).json()) as { stacks: Record<string, unknown> };
+  expect(Object.keys(s.stacks)).toContain("theirs");
+  other.setEntropy("lab", "http://gpubox:8787");
+  expect((await call("/api/stacks/ours", { method: "PUT", body: JSON.stringify({ stack: { nodes: { x: { model: "mac/o/a" } } } }) })).status).toBe(200);
+  const file = loadConfig(path);
+  expect(Object.keys(file.stacks!)).toEqual(expect.arrayContaining(["theirs", "ours"]));
+  expect(file.entropy).toEqual({ lab: { url: "http://gpubox:8787" } });
+  // the tests after this one start from the config as it was
+  writeFileSync(path, before);
+  core.refresh();
+});
+
 test("checking a stack gives its shape problems, then the models the config does not have", async () => {
   const check = async (stack: StackConfig, name = "nova") => ((await (await call("/api/check", { method: "POST", body: JSON.stringify({ name, stack }) })).json()) as { problems: string[] }).problems;
   expect(await check(two)).toEqual([]);

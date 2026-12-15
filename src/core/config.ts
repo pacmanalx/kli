@@ -398,11 +398,15 @@ export function removeMcpServer(config: Config, name: string): Config {
   return validateConfig(next);
 }
 
-/** Writes the config back, keeping the previous version next to it (<path>.bak). */
+/**
+ * Writes the config back, keeping the previous version next to it (<path>.bak). To change one that is open, use
+ * Core.change: it reads the file again first, so what another kli wrote stays.
+ */
 export function saveConfig(path: string, config: Config): void {
   validateConfig(config, path);
   if (existsSync(path)) copyFileSync(path, `${path}.bak`);
-  const tmp = `${path}.tmp`;
+  // its own name: two klis saving at once do not write over each other's half
+  const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n");
   renameSync(tmp, path);
 }

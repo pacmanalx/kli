@@ -81,6 +81,7 @@ function providerDetail(p: MachineProvider): string {
 /** Level 1: the locations. */
 export function openBrowser(host: BrowserHost, focus?: string, message?: Picker["message"]): void {
   const { core } = host;
+  core.refresh(); // what another kli saved since shows, and is what the forms edit
   const names = Object.keys(core.config.locations);
   const current = host.current();
   const picker: Picker = {
@@ -110,15 +111,20 @@ export function openBrowser(host: BrowserHost, focus?: string, message?: Picker[
       const name = names[picker.index];
       if (r === "cancel") return host.pop();
       picker.message = undefined;
+      if (r !== "choose" && r.action === "a") return openLocationEditor(host);
+      if (!name) return;
+      // a save on a screen over this one read the file again, and another kli may have taken it out
+      if (!core.config.locations[name]) {
+        picker.message = { kind: "error", text: `${name} is no longer in the config` };
+        return;
+      }
       if (r === "choose") {
-        if (!name) return;
         // a locked API opens on its key
         if (!core.status(name).ready) return openLocationEditor(host, name, true);
         return openLocation(host, name);
       }
-      if (r.action === "a") openLocationEditor(host);
-      else if (name && r.action === "e") openLocationEditor(host, name);
-      else if (name && r.action === "d") confirmDelete(host, name);
+      if (r.action === "e") openLocationEditor(host, name);
+      else if (r.action === "d") confirmDelete(host, name);
     }),
   );
 }
@@ -185,9 +191,12 @@ async function find(host: BrowserHost, name: string, picker: Picker): Promise<vo
       picker.message = { kind: "ok", text: `nothing new on ${name}` };
       return host.update();
     }
-    let next = core.config;
-    for (const [key, p] of fresh) next = putProvider(next, name, key, p);
-    core.apply(next);
+    // one another kli saved while this looked is already there
+    const has = (c: Config, key: string) => {
+      const at = c.locations[name];
+      return !!at && isMachine(at) && key in at.providers;
+    };
+    core.change((c) => fresh.reduce((next, [key, p]) => (has(next, key) ? next : putProvider(next, name, key, p)), c));
     host.pop();
     openLocation(host, name, { kind: "ok", text: `found ${fresh.map(([key, p]) => (p.type === "server" ? `${key} :${p.port}` : key)).join(", ")}` });
   } catch (e) {
@@ -394,22 +403,27 @@ async function saveLocation(host: BrowserHost, draft: Draft<LocationConfig>, clo
   const { form } = draft;
   try {
     const { name, location, key } = readLocation(draft);
-    let next = putLocation(core.config, name, location, draft.original);
+    // the form does not show a machine's providers: they stay as the file has them
+    const edit = (c: Config) => {
+      const was = draft.original ? c.locations[draft.original] : undefined;
+      return putLocation(c, name, isMachine(location) && was && isMachine(was) ? { ...location, providers: was.providers } : location, draft.original);
+    };
+    edit(core.config); // what is wrong with it shows before the machine is looked at
+    let providers: Record<string, MachineProvider> = {};
     let found = "";
     // a new machine starts with what it has
     if (!draft.original && isMachine(location)) {
       form.message = { kind: "busy", text: `looking at ${name}…` };
       host.update();
       try {
-        const providers = await discover(location);
-        for (const [k, p] of Object.entries(providers)) next = putProvider(next, name, k, p);
+        providers = await discover(location);
         found = Object.keys(providers).length ? `found ${Object.keys(providers).join(", ")}` : "found nothing it knows: a adds a provider";
       } catch (e) {
         found = `saved, but ${(e as Error).message}`;
       }
     }
     if (key) saveSecret(key.env, key.value);
-    core.apply(next);
+    core.change((c) => Object.entries(providers).reduce((next, [k, p]) => putProvider(next, name, k, p), edit(c)));
     closed();
     if (draft.original && draft.original !== name) host.moved(draft.original, name);
     host.pop(); // the form
@@ -449,7 +463,7 @@ function openProviderEditor(host: BrowserHost, location: string, name?: string):
       if (a.button === "Save") {
         try {
           const { name: n, provider } = readMachineProvider(draft);
-          core.apply(putProvider(core.config, location, n, provider, draft.original));
+          core.change((c) => putProvider(c, location, n, provider, draft.original));
           open = false;
           if (draft.original && draft.original !== n) host.moved(`${location}/${draft.original}`, `${location}/${n}`);
           host.pop();
@@ -493,8 +507,12 @@ function confirmDelete(host: BrowserHost, location: string, provider?: string): 
       if (r === "cancel" || (r === "choose" && picker.index === 0)) return host.pop();
       if (r !== "choose") return;
       try {
-        const { config, changed } = provider ? removeProvider(core.config, location, provider) : removeLocation(core.config, location);
-        core.apply(config);
+        let changed: string[] = [];
+        core.change((c) => {
+          const done = provider ? removeProvider(c, location, provider) : removeLocation(c, location);
+          changed = done.changed;
+          return done.config;
+        });
         host.moved(what);
         host.pop(); // the question
         host.pop(); // the list

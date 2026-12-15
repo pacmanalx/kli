@@ -1,7 +1,7 @@
-import { McpHub, putMcpServer, removeMcpServer, type Core, type McpServerConfig } from "../core/index.ts";
+import { McpHub, OAuthError, putMcpServer, removeMcpServer, type Core, type McpServerConfig } from "../core/index.ts";
 import { ArgsError } from "./args.ts";
 import { serverDetail, serverRows } from "./mcp-view.ts";
-import { dim, green, useColor } from "./output.ts";
+import { dim, green, red, useColor } from "./output.ts";
 import { openInBrowser } from "./stackbuilder/server.ts";
 
 const USAGE = "kli mcp [list] | get <name> | add <name> <command…|url> | remove <name> | login <name> | logout <name> | approve <name>";
@@ -94,7 +94,7 @@ export async function mcpCommand(core: Core, words: string[], version: string): 
     case "add": {
       const { name, server } = parseAdd(rest);
       const had = !!core.config.mcpServers?.[name];
-      core.apply(putMcpServer(core.config, name, server));
+      core.change((c) => putMcpServer(c, name, server));
       console.log(`${green("✓", color)} ${had ? "replaced" : "added"} the MCP server ${name} in ${core.configPath}`);
       const literal = Object.values(server.headers ?? {}).some((v) => !v.includes("${")) || Object.values(server.env ?? {}).some((v) => /key|token|secret/i.test(v) && !v.includes("${"));
       if (literal) console.log(dim("  a key in --header or --env goes into the config as written; keep it in ~/.kli/.env and write ${NAME} instead", color));
@@ -103,7 +103,7 @@ export async function mcpCommand(core: Core, words: string[], version: string): 
     }
     case "remove": {
       const name = one("remove");
-      core.apply(removeMcpServer(core.config, name));
+      core.change((c) => removeMcpServer(c, name));
       console.log(`${green("✓", color)} removed the MCP server ${name} from ${core.configPath}`);
       return 0;
     }
@@ -122,6 +122,11 @@ export async function mcpCommand(core: Core, words: string[], version: string): 
         });
         console.log(serverRows([s], color).join("\n"));
         return s.state === "connected" ? 0 : 1;
+      } catch (e) {
+        // what the sign-in ran into (the browser said no, Ctrl+C) is the answer, not a bug to show the stack of
+        if (!(e instanceof OAuthError)) throw e;
+        process.stderr.write(red(`kli: ${e.message}`, useColor(process.stderr)) + "\n");
+        return controller.signal.aborted ? 130 : 1;
       } finally {
         await h.close();
       }
