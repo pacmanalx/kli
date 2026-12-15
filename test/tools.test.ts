@@ -1,8 +1,10 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffCount, lineDiff } from "../src/core/diff.ts";
+import { walkGlob } from "../src/core/glob.ts";
 import { sameButSpaces, Workspace, type Answer, type PermissionRequest } from "../src/core/tools.ts";
 
 const base = mkdtempSync(join(tmpdir(), "kli-tools-"));
@@ -191,6 +193,86 @@ test("Glob and Grep look inside the folder; Glob shows the folders too", async (
   expect(grep.output).toBe("src/a.ts:1:export const vendas = 1;");
 });
 
+/** A folder with files in it that this user may not list; `work` runs with it closed, and it opens again after. */
+async function closed(dir: string, work: () => Promise<void>) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "dentro.ts"), "export const vendas = 2;\n");
+  chmodSync(dir, 0o000);
+  try {
+    await work();
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+}
+// nothing is closed to root (a container)
+const asRoot = process.getuid?.() === 0;
+
+test.skipIf(asRoot)("Glob goes past a folder it may not read, and says which one", async () => {
+  const { root, ws } = workspace();
+  for (const f of ["a/1.ts", "z/fundo/2.ts", "raiz.ts"]) {
+    mkdirSync(join(root, f, ".."), { recursive: true });
+    writeFileSync(join(root, f), "");
+  }
+  await closed(join(root, "m/fechada"), async () => {
+    const r = await ws.run(call("Glob", { pattern: "**/*.ts" }));
+    expect(r).toMatchObject({ ok: true, summary: "Found 3 files · 1 not readable" });
+    const rows = r.output.split("\n");
+    expect(rows.pop()).toBe("… not searched, no permission to read: m/fechada");
+    expect(rows.sort()).toEqual(["a/1.ts", "raiz.ts", "z/fundo/2.ts"]);
+    // a search that does not go into it has nothing to say, and one only in it says why it is empty
+    expect((await ws.run(call("Glob", { pattern: "m/*" }))).output).toBe("m/fechada/");
+    expect((await ws.run(call("Glob", { pattern: "m/fechada/*.ts" }))).output).toBe("Nothing found\n… not searched, no permission to read: m/fechada");
+    // asked for the folder itself, it fails
+    expect(await ws.run(call("Glob", { pattern: "*", path: "m/fechada" }))).toMatchObject({ ok: false, summary: expect.stringContaining("permission denied") });
+    // a runbook's glob()
+    expect(await ws.files("**/*.ts")).toMatchObject({ paths: ["a/1.ts", "raiz.ts", "z/fundo/2.ts"], result: { ok: true, summary: "Found 3 files · 1 not readable" } });
+  });
+});
+
+test.skipIf(asRoot)("Grep keeps what it found when it may not read a folder or a file, and says which", async () => {
+  const { root, ws } = workspace();
+  writeFileSync(join(root, "a.ts"), "export const vendas = 1;\n");
+  writeFileSync(join(root, "segredo.txt"), "vendas\n", { mode: 0o000 });
+  await closed(join(root, "m/fechada"), async () => {
+    const r = await ws.run(call("Grep", { pattern: "vendas", output_mode: "content" }));
+    expect(r).toMatchObject({ ok: true, summary: "1 line · 2 not readable" });
+    const [found, note] = r.output.split("\n");
+    expect(found).toBe("a.ts:1:export const vendas = 1;");
+    expect(note!.replace("… not searched, no permission to read: ", "").split(", ").sort()).toEqual(["m/fechada", "segredo.txt"]);
+    expect((await ws.run(call("Grep", { pattern: "nada-disso" }))).output).toStartWith("No matches\n… not searched, no permission to read: ");
+    // a runbook's grep() gives only the lines
+    expect((await ws.search("vendas")).lines).toEqual(["a.ts:1:export const vendas = 1;"]);
+    expect((await ws.search("nada-disso")).lines).toEqual([]);
+    // what is asked for and closed, and a pattern that is wrong, still fail
+    for (const input of [{ pattern: "vendas", path: "m/fechada" }, { pattern: "vendas", path: "segredo.txt" }, { pattern: "(" }]) expect(await ws.run(call("Grep", input))).toMatchObject({ ok: false, summary: "search failed" });
+  });
+});
+
+test("Glob's walk gives what Bun's own gives, but for node_modules and .git", async () => {
+  const root = join(base, "regras");
+  for (const f of ["top.ts", ".dot.ts", "[x].ts", "src/a.ts", "src/c.js", "src/.env", "src/deep/d.ts", "src/deep/er/e.ts", ".hid/h.ts", ".hid/in/i.ts", "a b/s.ts", "real/r.ts"]) {
+    mkdirSync(join(root, f, ".."), { recursive: true });
+    writeFileSync(join(root, f), "");
+  }
+  symlinkSync("real", join(root, "lnk"));
+  symlinkSync("real/r.ts", join(root, "lf.ts"));
+  symlinkSync("nada", join(root, "broken.ts"));
+  symlinkSync("..", join(root, "real/up")); // a link in a circle
+  const patterns = ["**", "**/*", "*", "src", "src/", "src/*", "src/**", "src/**/*.ts", "lnk", "lnk/*", "lnk/**/*.ts", "l*/*", "**/lnk/*", "lf.ts", "broken.ts", "**/r.ts", ".hid/*", ".hid/**", "**/.hid/**", "**/.*", ".*/**", "**/.env", "./src/*.ts", "src/../top.ts", "../regras/*.ts", "src//a.ts", "{src,real}/*.ts", "**/{a,d}.ts", "[st]*.ts", "[!s]*.ts", "!src/**", "\\[x\\].ts", "a b/*", "s?c/*.ts", "**/**/*.ts", "src/**/er/**", "**/deep/**/e.ts", "*/**/*.ts", "top.ts/*", "nada/*", "[a", "{a,b", "", join(root, "**/r.ts")];
+  for (const pattern of patterns) {
+    const bun = { all: await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: root, onlyFiles: false })), files: await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: root })) };
+    const kli = await Array.fromAsync(walkGlob(pattern, root, (path) => expect(path).toBe("readable")));
+    expect({ pattern, all: kli.map((f) => f.path).sort(), files: kli.filter((f) => f.file).map((f) => f.path).sort() }).toEqual({ pattern, all: bun.all.sort(), files: bun.files.sort() });
+  }
+  // ** with a slash at the end: the folders, at any depth (Bun gives only the first ones)
+  expect((await Array.fromAsync(walkGlob("src/**/", root, () => {}))).map((f) => f.path)).toEqual(["src/deep", "src/deep/er"]);
+  for (const f of ["node_modules/p/n.ts", "src/node_modules/q/n.ts", ".git/x.ts"]) {
+    mkdirSync(join(root, f, ".."), { recursive: true });
+    writeFileSync(join(root, f), "");
+  }
+  for (const pattern of ["**/n.ts", "node_modules/*/*.ts", "node_modules", ".git/*", "**/.git/*"]) expect(await Array.fromAsync(walkGlob(pattern, root, () => {}))).toEqual([]);
+});
+
 /** What each tool is asked with the turn stopped, and what it would leave or find. */
 const STOPPABLE = [
   call("Bash", { command: "touch feito" }),
@@ -263,18 +345,26 @@ test("a stop with the tool at work: a command and a search end, and a search of 
   // a pipe no one writes to: rg waits on it
   Bun.spawnSync(["mkfifo", join(root, "cano")]);
   expect(await stopped(call("Grep", { pattern: "x", path: "cano" }))).toEqual({ tool: "Grep", ok: false, summary: "stopped", soon: true });
-  // Bun's walk cannot be stopped: one that never ends stands for a whole disk
-  const scan = spyOn(Bun.Glob.prototype, "scan").mockImplementation(async function* () {
-    await new Promise(() => {});
-  } as never);
+  // a folder that never answers stands for a network disk that is gone
+  const list = spyOn(fsp, "readdir").mockImplementation((() => new Promise(() => {})) as never);
   try {
     expect(await stopped(call("Glob", { pattern: "**/*" }))).toEqual({ tool: "Glob", ok: false, summary: "stopped", soon: true });
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 50);
     expect((await ws.files("**/*", stop.signal)).result.summary).toBe("stopped");
+    expect(list).toHaveBeenCalledTimes(2);
   } finally {
-    scan.mockRestore();
+    list.mockRestore();
   }
+  // and a walk at work opens no other folder
+  mkdirSync(join(root, "a/b/c"), { recursive: true });
+  const stop = new AbortController();
+  const seen: string[] = [];
+  for await (const { path } of walkGlob("**/*", root, () => {}, stop.signal)) {
+    seen.push(path);
+    if (path === "a/b") stop.abort();
+  }
+  expect(seen.sort()).toEqual(["a", "a/b", "cano"]);
 }, 10_000);
 
 test("a program's reads, writes and commands stop the same way", async () => {
