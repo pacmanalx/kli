@@ -198,6 +198,29 @@ test("after Esc, a replay gives back what the run did and runs the rest; a step 
   expect(fixed.r.replayed).toMatchObject({ steps: 1, ended: { line: 3, why: 'the run it replays stopped here: not in the format asked: "muitos"' } });
 });
 
+test("a command and a check() that Esc cut are not done: the replay runs them again, whole", async () => {
+  const cut = async (files: Record<string, string>, call: string, left: string) => {
+    const at = place(files);
+    const source = `text main() {\n    append("antes.txt", "1");\n    r = ${call};\n    return "\${r.code}";\n}`;
+    const esc = new AbortController();
+    // Esc once the command is at work: its first file is there
+    const watch = setInterval(() => existsSync(join(at.root, "comecou")) && esc.abort(), 10);
+    const stopped = await run(at, source, () => "", { mode: "acceptEdits", signal: esc.signal });
+    clearInterval(watch);
+    expect(stopped.r).toMatchObject({ ok: false, interrupted: true });
+    expect(existsSync(join(at.root, left))).toBe(false);
+    writeFileSync(join(at.root, "rapido"), "");
+    const resumed = await run(at, source, () => "", { mode: "acceptEdits", replay: tapeOf(at) });
+    expect(resumed.r).toMatchObject({ ok: true, value: "0", replayed: { steps: 1, ended: { line: 3, why: expect.stringMatching(/^the run it replays stopped here: stopped · \d lines$/) } } });
+    expect(existsSync(join(at.root, left))).toBe(true);
+    // what was done before it is not done twice
+    expect(readFileSync(join(at.root, "antes.txt"), "utf8")).toBe("1");
+  };
+  const work = "touch comecou; test -e rapido || sleep 20; touch acabou";
+  await cut({}, `bash("${work}")`, "acabou");
+  await cut({ "package.json": JSON.stringify({ scripts: { test: "bash t.sh" } }), "t.sh": work }, "check()", "acabou");
+}, 20_000);
+
 test("a ?? value the run used comes back as it was, and the draws and the seeds are the run's", async () => {
   const at = place();
   const source = `text main() {

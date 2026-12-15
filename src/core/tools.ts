@@ -168,12 +168,28 @@ export function sameButSpaces(file: string, old: string): { from: number; to: nu
   return { from: found + 1, to: found + want.length, text: have.slice(found, found + want.length).join("\n") };
 }
 
+/** What a call gives when the person stops the turn, before it starts or in the middle of it. */
+const STOPPED: ToolResult = { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
+
+/** What `work` gives, or undefined as soon as the person stops: for work that cannot be stopped, and ends by itself. */
+async function unlessStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+  if (!signal) return work;
+  let leave!: () => void;
+  const stopped = new Promise<undefined>((resolve) => (leave = () => resolve(undefined)));
+  signal.addEventListener("abort", leave, { once: true });
+  try {
+    return await Promise.race([work, stopped]);
+  } finally {
+    signal.removeEventListener("abort", leave);
+  }
+}
+
 /** The working folder and what has been allowed in it during the session. */
 export class Workspace {
   mode: PermissionMode = "default";
   /**
    * Asks the person; without it (no terminal), whatever needs permission is refused. `signal`: the question was
-   * answered elsewhere (in the linked editor), and leaves the screen.
+   * answered elsewhere (in the linked editor) or the turn was stopped, and it leaves the screen.
    */
   ask?: (request: PermissionRequest, signal?: AbortSignal) => Promise<Answer>;
   /** The editor Kli is linked to: an edit opens there too, the problems it shows are a tool. */
@@ -270,7 +286,12 @@ export class Workspace {
     return `${call.name}(${shown.length > 80 ? shown.slice(0, 79) + "…" : shown})`;
   }
 
-  private async allowed(request: PermissionRequest): Promise<ToolResult | undefined> {
+  /**
+   * Undefined when it may go ahead, else what the call gives. `signal` is the turn's stop: it takes the question off
+   * the screen, and a yes that comes with it, or after it, lets nothing run.
+   */
+  private async allowed(request: PermissionRequest, signal?: AbortSignal): Promise<ToolResult | undefined> {
+    if (signal?.aborted) return STOPPED;
     const s = request.scope;
     if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
     if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
@@ -279,11 +300,13 @@ export class Workspace {
       return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively)"}${way ? `; ${way}` : ""}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
     }
     return this.inTurn(async () => {
+      if (signal?.aborted) return STOPPED;
       // an "always" to the question before may already cover this one
       if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
       if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
       if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
-      const answer = await this.answer(request);
+      const answer = await this.answer(request, signal);
+      if (signal?.aborted) return STOPPED;
       if (answer === "no") return { ok: false, refused: true, output: "The person refused this action. Stop and wait for their instructions.", summary: "refused" };
       if (answer === "always") {
         if (s.kind === "edits") this.edits = true;
@@ -314,16 +337,17 @@ export class Workspace {
    * and Reject; whichever comes first, and the other place lets the question go. A diff closed without a choice, or
    * an editor that goes away, leaves the screen to answer.
    */
-  private async answer(request: PermissionRequest): Promise<Answer> {
+  private async answer(request: PermissionRequest, signal?: AbortSignal): Promise<Answer> {
     const ask = this.ask!;
     const editor = this.editor;
-    if (!editor || !request.file) return ask(request);
+    if (!editor || !request.file) return ask(request, signal);
     const answered = new AbortController();
+    const over = signal ? AbortSignal.any([signal, answered.signal]) : answered.signal;
     const never = new Promise<never>(() => {});
     try {
       return await Promise.race([
-        ask(request, answered.signal),
-        editor.review(request.file, request.title, answered.signal).then(
+        ask(request, over),
+        editor.review(request.file, request.title, over).then(
           (a) => a ?? never,
           () => never,
         ),
@@ -337,13 +361,14 @@ export class Workspace {
    * Asks, as an edit in the folder is asked, to bring what was changed elsewhere (a superpose's world, in its copy)
    * into the folder: undefined when it may, else why not. Plan mode changes nothing.
    */
-  async permitEdits(title: string, diff?: DiffLine[]): Promise<ToolResult | undefined> {
+  async permitEdits(title: string, diff?: DiffLine[], signal?: AbortSignal): Promise<ToolResult | undefined> {
     if (this.mode === "plan") return { ok: false, denied: true, output: `Not allowed: ${title} changes the folder, and plan mode only reads.`, summary: "plan mode: read only" };
-    return this.allowed({ tool: "Apply", title, ...(diff && { diff }), scope: { kind: "edits" } });
+    return this.allowed({ tool: "Apply", title, ...(diff && { diff }), scope: { kind: "edits" } }, signal);
   }
 
-  /** `onOutput` gets a command's output as it comes. */
+  /** `signal` stops it: a call that did not start yet never does. `onOutput` gets a command's output as it comes. */
   async run(call: ToolCall, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
+    if (signal?.aborted) return STOPPED;
     const i = call.input;
     if ("_invalid" in i) return { ok: false, output: `The arguments were not valid JSON: ${String(i._invalid).slice(0, 200)}`, summary: "invalid arguments" };
     // a tool the mode does not offer is refused even if the model asks for it
@@ -358,13 +383,13 @@ export class Workspace {
     try {
       switch (call.name) {
         case "Read":
-          return await this.readFile(i);
+          return await this.readFile(i, signal);
         case "Write":
-          return await this.writeFile(i);
+          return await this.writeFile(i, signal);
         case "Edit":
-          return await this.editFile(i);
+          return await this.editFile(i, signal);
         case "Glob":
-          return await this.glob(i);
+          return await this.glob(i, signal);
         case "Grep":
           return await this.grep(i, signal);
         case "Bash":
@@ -374,7 +399,7 @@ export class Workspace {
         case "KillBash":
           return await this.killBash(i);
         case "Diagnostics":
-          return await this.diagnostics(i);
+          return await this.diagnostics(i, signal);
         default: {
           // the short name of tools of more than one MCP server: which one is not for Kli to guess
           const same = this.mcp?.sameShort(call.name) ?? [];
@@ -387,14 +412,14 @@ export class Workspace {
     }
   }
 
-  private async outside(tool: string, shown: string, inside: boolean): Promise<ToolResult | undefined> {
-    if (inside) return;
-    return this.allowed({ tool, title: `${tool} ${shown}, outside the working folder`, scope: { kind: "outside" } });
+  private async outside(tool: string, shown: string, inside: boolean, signal?: AbortSignal): Promise<ToolResult | undefined> {
+    if (inside) return signal?.aborted ? STOPPED : undefined;
+    return this.allowed({ tool, title: `${tool} ${shown}, outside the working folder`, scope: { kind: "outside" } }, signal);
   }
 
-  private async readFile(i: Record<string, unknown>): Promise<ToolResult> {
+  private async readFile(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { abs, shown, inside } = this.where(i.file_path);
-    const stop = await this.outside("Read", shown, inside);
+    const stop = await this.outside("Read", shown, inside, signal);
     if (stop) return stop;
     if (!existsSync(abs)) return { ok: false, output: `File not found: ${shown}`, summary: "not found" };
     if (statSync(abs).isDirectory()) return { ok: false, output: `${shown} is a folder: use Glob to list it`, summary: "is a folder" };
@@ -423,7 +448,7 @@ export class Workspace {
     return { ok: true, output: body + more + notes, summary: `Read ${lines(part.length)}${all.length > part.length ? ` of ${all.length}` : ""}${found.length ? ` · instructions in ${found.map((f) => f.shown).join(", ")}` : ""}` };
   }
 
-  private async writeFile(i: Record<string, unknown>): Promise<ToolResult> {
+  private async writeFile(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { abs, shown, inside } = this.where(i.file_path);
     const content = String(i.content ?? "");
     const exists = existsSync(abs);
@@ -431,7 +456,7 @@ export class Workspace {
     if (exists && !this.read.has(abs)) return { ok: false, output: `${shown} already exists and was not read in this session: Read it first, then Write or Edit it.`, summary: "read it first" };
     const before = exists ? readFileSync(abs, "utf8") : "";
     const diff = lineDiff(before, content);
-    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, file: { path: abs, before, after: content }, scope: inside ? { kind: "edits" } : { kind: "outside" } });
+    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, file: { path: abs, before, after: content }, scope: inside ? { kind: "edits" } : { kind: "outside" } }, signal);
     if (stop) return { ...stop, diff };
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
@@ -441,7 +466,7 @@ export class Workspace {
     return { ok: true, output: `${exists ? "Updated" : "Created"} ${shown} (${lines(n)})`, summary: exists ? `Updated ${shown}: +${added} −${removed}` : `Wrote ${lines(n)} to ${shown}`, diff };
   }
 
-  private async editFile(i: Record<string, unknown>): Promise<ToolResult> {
+  private async editFile(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { abs, shown, inside } = this.where(i.file_path);
     if (!existsSync(abs)) return { ok: false, output: `File not found: ${shown} (use Write to create it)`, summary: "not found" };
     if (!this.read.has(abs)) return { ok: false, output: `Read ${shown} before editing it.`, summary: "read it first" };
@@ -466,7 +491,7 @@ export class Workspace {
     if (count > 1 && !i.replace_all) return { ok: false, output: `old_string appears ${count} times in ${shown}: give more surrounding text to make it unique, or set replace_all.`, summary: `found ${count} times` };
     const after = i.replace_all ? before.split(old).join(next) : before.replace(old, () => next);
     const diff = lineDiff(before, after);
-    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, file: { path: abs, before, after }, scope: inside ? { kind: "edits" } : { kind: "outside" } });
+    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, file: { path: abs, before, after }, scope: inside ? { kind: "edits" } : { kind: "outside" } }, signal);
     if (stop) return { ...stop, diff };
     writeFileSync(abs, after);
     const { added, removed } = diffCount(diff);
@@ -474,11 +499,11 @@ export class Workspace {
   }
 
   /** The problems the linked editor shows, by file: one asked for (outside the folder, it asks as Read does), or all of the folder. */
-  private async diagnostics(i: Record<string, unknown>): Promise<ToolResult> {
+  private async diagnostics(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     if (!this.editor) return { ok: false, output: "No editor is linked to Kli now, so there are no editor problems to read: run the project's checks with Bash instead.", summary: "no editor linked" };
     const one = i.file_path !== undefined && i.file_path !== "" ? this.where(i.file_path) : undefined;
     if (one) {
-      const stop = await this.outside("Diagnostics", one.shown, one.inside);
+      const stop = await this.outside("Diagnostics", one.shown, one.inside, signal);
       if (stop) return stop;
     }
     const files = (await this.editor.diagnostics(one?.abs))
@@ -498,23 +523,30 @@ export class Workspace {
     return { ok: true, output: cut(shown.join("\n")), summary: `${many(count, "problem")}${errors ? ` (${many(errors, "error")})` : ""} in ${many(files.length, "file")}` };
   }
 
-  private async glob(i: Record<string, unknown>): Promise<ToolResult> {
+  private async glob(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { abs, shown, inside } = this.where(i.path ?? ".");
-    const stop = await this.outside("Glob", shown, inside);
+    const stop = await this.outside("Glob", shown, inside, signal);
     if (stop) return stop;
     // folders too (src/), so listing a folder with * shows what is in it
-    const found: { path: string; mtime: number; folder: boolean }[] = [];
-    for await (const path of new Bun.Glob(String(i.pattern ?? "**/*")).scan({ cwd: abs, onlyFiles: false })) {
-      if (/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) continue;
-      let st;
-      try {
-        st = statSync(resolve(abs, path));
-      } catch {
-        continue; // a broken link
+    const walk = async () => {
+      const all: { path: string; mtime: number; folder: boolean }[] = [];
+      for await (const path of new Bun.Glob(String(i.pattern ?? "**/*")).scan({ cwd: abs, onlyFiles: false })) {
+        if (signal?.aborted) break;
+        if (/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) continue;
+        let st;
+        try {
+          st = statSync(resolve(abs, path));
+        } catch {
+          continue; // a broken link
+        }
+        all.push({ path, mtime: st.mtimeMs, folder: st.isDirectory() });
+        if (all.length >= 5000) break;
       }
-      found.push({ path, mtime: st.mtimeMs, folder: st.isDirectory() });
-      if (found.length >= 5000) break;
-    }
+      return all;
+    };
+    // Bun cannot stop its walk: the call leaves it, and it ends by itself (it reads names, never what is in a file)
+    const found = await unlessStopped(walk(), signal);
+    if (!found || signal?.aborted) return STOPPED;
     found.sort((a, b) => b.mtime - a.mtime);
     const shownPaths = found.slice(0, 200).map((f) => this.where(resolve(abs, f.path)).shown + (f.folder ? "/" : ""));
     const more = found.length > 200 ? `\n… ${found.length - 200} more` : "";
@@ -526,7 +558,7 @@ export class Workspace {
 
   private async grep(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { abs, shown, inside } = this.where(i.path ?? ".");
-    const stop = await this.outside("Grep", shown, inside);
+    const stop = await this.outside("Grep", shown, inside, signal);
     if (stop) return stop;
     const mode = String(i.output_mode ?? "files_with_matches");
     const rg = Bun.which("rg");
@@ -539,6 +571,7 @@ export class Workspace {
     const out = await new Response(proc.stdout).text();
     const code = await proc.exited;
     signal?.removeEventListener("abort", kill);
+    if (signal?.aborted) return STOPPED;
     if (code > 1) return { ok: false, output: `rg failed: ${(await new Response(proc.stderr).text()).trim().slice(0, 300)}`, summary: "search failed" };
     const rows = out.split("\n").filter(Boolean).map((l) => l.replace(abs + "/", "").replace(abs, shown));
     return { ok: true, output: rows.length ? cut(rows.slice(0, 500).join("\n")) + (rows.length > 500 ? `\n… ${rows.length - 500} more` : "") : "No matches", summary: `${rows.length} ${mode === "content" ? "line" : "file"}${rows.length === 1 ? "" : "s"}` };
@@ -548,13 +581,14 @@ export class Workspace {
    * A command runs without asking when every part of it is covered by a rule allowed earlier in the session;
    * otherwise it asks, offering rules for the parts that were not covered (none when one of them can't have one).
    */
-  private async commandAllowed(command: string): Promise<ToolResult | undefined> {
+  private async commandAllowed(command: string, signal?: AbortSignal): Promise<ToolResult | undefined> {
+    if (signal?.aborted) return STOPPED;
     const title = `Run ${command.length > 60 ? command.slice(0, 59) + "…" : command}`;
     const parsed = parseCommand(command);
     // plan mode runs only what reads
     if (this.mode === "plan" && ("opaque" in parsed || !parsed.parts.every((p) => readsOnly(p, this.root))))
       return { ok: false, output: "Plan mode only runs commands that read inside the folder (ls, cat, git status, git log…). Describe what you would run instead.", summary: "plan mode: read only" };
-    if ("opaque" in parsed) return this.allowed({ tool: "Bash", title, command, scope: { kind: "once", why: `it has ${parsed.opaque}` } });
+    if ("opaque" in parsed) return this.allowed({ tool: "Bash", title, command, scope: { kind: "once", why: `it has ${parsed.opaque}` } }, signal);
     const rules: CommandRule[] = [];
     let why = "";
     for (const part of parsed.parts) {
@@ -571,13 +605,13 @@ export class Workspace {
       else if (!rules.some((r) => sameRule(r, rule))) rules.push(rule);
     }
     if (!why && !rules.length) return;
-    return this.allowed({ tool: "Bash", title, command, scope: why ? { kind: "once", why } : { kind: "command", rules } });
+    return this.allowed({ tool: "Bash", title, command, scope: why ? { kind: "once", why } : { kind: "command", rules } }, signal);
   }
 
   private async bash(i: Record<string, unknown>, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
     const command = String(i.command ?? "").trim();
     if (!command) return { ok: false, output: "The command is empty", summary: "empty command" };
-    const stop = await this.commandAllowed(command);
+    const stop = await this.commandAllowed(command, signal);
     if (stop) return stop;
     const job = new Job(command, this.root, this.fence);
     if (i.run_in_background) {
@@ -624,9 +658,9 @@ export class Workspace {
   // waits until it ends (the tool stops it at 120 s).
 
   /** The file's text; outside the folder, it asks. */
-  async readText(path: string): Promise<{ text?: string; result: ToolResult }> {
+  async readText(path: string, signal?: AbortSignal): Promise<{ text?: string; result: ToolResult }> {
     const { abs, shown, inside } = this.where(path);
-    const stop = await this.outside("Read", shown, inside);
+    const stop = await this.outside("Read", shown, inside, signal);
     if (stop) return { result: stop };
     if (!existsSync(abs)) return { result: { ok: false, output: `File not found: ${shown}`, summary: "not found" } };
     if (statSync(abs).isDirectory()) return { result: { ok: false, output: `${shown} is a folder`, summary: "is a folder" } };
@@ -638,21 +672,29 @@ export class Workspace {
   }
 
   /** Writes (or adds to the end of) a file, asking as the Write tool does. */
-  async writeText(path: string, content: string, append = false): Promise<ToolResult> {
+  async writeText(path: string, content: string, append = false, signal?: AbortSignal): Promise<ToolResult> {
     const { abs } = this.where(path);
     const exists = existsSync(abs) && !statSync(abs).isDirectory();
     if (exists) this.read.add(abs);
     const before = append && exists ? readFileSync(abs, "utf8") : "";
-    return this.writeFile({ file_path: path, content: before + content });
+    return this.writeFile({ file_path: path, content: before + content }, signal);
   }
 
   /** The files that match `pattern` inside the folder, in name order. */
-  async files(pattern: string): Promise<{ paths?: string[]; result: ToolResult }> {
+  async files(pattern: string, signal?: AbortSignal): Promise<{ paths?: string[]; result: ToolResult }> {
+    if (signal?.aborted) return { result: STOPPED };
     if (isAbsolute(pattern) || pattern.split("/").includes(".."))
       return { result: { ok: false, output: `glob() looks inside the folder: ${pattern} is outside it`, summary: "outside the folder" } };
-    const paths: string[] = [];
-    for await (const path of new Bun.Glob(pattern).scan({ cwd: this.root, onlyFiles: true }))
-      if (!/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) paths.push(path);
+    const walk = async () => {
+      const all: string[] = [];
+      for await (const path of new Bun.Glob(pattern).scan({ cwd: this.root, onlyFiles: true })) {
+        if (signal?.aborted) break;
+        if (!/(^|\/)(node_modules|\.git)(\/|$)/.test(path)) all.push(path);
+      }
+      return all;
+    };
+    const paths = await unlessStopped(walk(), signal);
+    if (!paths || signal?.aborted) return { result: STOPPED };
     paths.sort();
     return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}` } };
   }
@@ -665,9 +707,12 @@ export class Workspace {
     return { lines: rows.slice(0, max), result };
   }
 
-  /** Runs a command as the Bash tool does, asking the same way, and waits for it to end, however long it takes. */
+  /**
+   * Runs a command as the Bash tool does, asking the same way, and waits for it to end, however long it takes. One the
+   * stop cut in the middle did not do its work (`ok` is false): a replay runs it again.
+   */
   async command(command: string, signal?: AbortSignal): Promise<{ code: number | null; out: string; result: ToolResult }> {
-    const stop = await this.commandAllowed(command);
+    const stop = await this.commandAllowed(command, signal);
     if (stop) return { code: null, out: "", result: stop };
     const job = new Job(command, this.root, this.fence);
     const abort = () => void job.stop();
@@ -676,7 +721,8 @@ export class Workspace {
     signal?.removeEventListener("abort", abort);
     const out = job.output();
     const n = out.trimEnd() ? out.trimEnd().split("\n").length : 0;
-    return { code: job.code ?? null, out, result: { ok: true, output: "", summary: `${job.code === null ? "stopped" : `exit ${job.code}`} · ${lines(n)}` } };
+    const summary = `${job.code === null ? "stopped" : `exit ${job.code}`} · ${lines(n)}`;
+    return { code: job.code ?? null, out, result: job.cut && signal?.aborted ? { ...STOPPED, summary } : { ok: true, output: "", summary } };
   }
 
   /** Gives a job its id and keeps it, to be followed with BashOutput; says when it ends. */
@@ -761,19 +807,20 @@ export class Workspace {
   private async mcpCall(call: ToolCall, t: { server: string; tool: string }, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
     if (!this.mcp!.allows(t.server, t.tool)) {
       const input = JSON.stringify(call.input, null, 2);
-      const no = await this.allowed({
+      const request: PermissionRequest = {
         tool: "MCP",
         title: `Use ${t.server} - ${t.tool}`,
         ...(input !== "{}" && { input }),
         hint: `To let it run without asking, put "${t.tool}" in the "allow" of the MCP server "${t.server}" in the config.`,
         scope: { kind: "mcp", server: t.server, tool: t.tool },
-      });
+      };
+      const no = await this.allowed(request, signal);
       if (no) return no;
     }
     try {
       return await this.mcp!.call(call.name, call.input, signal, onOutput);
     } catch (e) {
-      if ((e as Error).name === "AbortError") return { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
+      if ((e as Error).name === "AbortError") return STOPPED;
       return { ok: false, output: `The MCP server ${t.server} failed: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
     }
   }
@@ -792,17 +839,18 @@ export class Workspace {
       // a server that is not there is said at once, without a question
       if (!this.mcp!.has(server)) return await this.mcp!.readResource(server, uri, signal);
       if (!this.mcp!.allows(server, READ_RESOURCE)) {
-        const no = await this.allowed({
+        const request: PermissionRequest = {
           tool: "MCP",
           title: `Read ${uri} from ${server}`,
           hint: `To let it read without asking, put "${READ_RESOURCE}" in the "allow" of the MCP server "${server}" in the config.`,
           scope: { kind: "mcp", server, tool: READ_RESOURCE },
-        });
+        };
+        const no = await this.allowed(request, signal);
         if (no) return no;
       }
       return await this.mcp!.readResource(server, uri, signal);
     } catch (e) {
-      if ((e as Error).name === "AbortError") return { ok: false, output: "Stopped: the person stopped this turn.", summary: "stopped" };
+      if ((e as Error).name === "AbortError") return STOPPED;
       return { ok: false, output: `The MCP server ${server} failed: ${(e as Error).message}`, summary: (e as Error).message.slice(0, 80) };
     }
   }

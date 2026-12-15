@@ -79,6 +79,14 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 
 - **Processo:** cada comando roda num grupo de processos próprio. Parar (Esc, tempo esgotado, KillBash, saída do Kli)
   manda TERM ao grupo e KILL em 2 s.
+- **A parada** (o `signal` do `Workspace.run`, Kli 1.6.2): um `AbortSignal` já dado não avisa quem passa a escutar
+  depois, então `addEventListener("abort")` sozinho deixa rodar até o fim o que começa com a parada já pedida.
+  - Confira `signal?.aborted` depois do último `await` e antes de começar (o `spawn`, a gravação). Quem pergunta passa
+    o `signal` ao `allowed`, que tira a pergunta da tela e responde `STOPPED`, mesmo com um Yes.
+  - O que não aceita parada (a varredura do `Bun.Glob`) vai pelo `unlessStopped`: a chamada volta, e o trabalho acaba
+    sozinho. Só serve para o que não muda nada.
+  - Ferramenta ou função nova que espera, pergunta ou roda algo recebe o `signal` e entra no `STOPPABLE` do
+    `test/tools.test.ts`.
 - **Saída:**
   - stdout e stderr chegam juntos e em ordem;
   - sem cores, e a barra de progresso fica no último estado (`plainText`);

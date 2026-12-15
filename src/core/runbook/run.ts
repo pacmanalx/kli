@@ -1287,7 +1287,7 @@ export class RunbookRunner {
     const files = c.files.map((f) => f.path);
     const title = `Apply the world ${w.label} of line ${at.line}: ${files.length} file${files.length === 1 ? "" : "s"} (+${c.added} −${c.removed})`;
     const started = performance.now();
-    const stop = await this.ws.permitEdits(title, patchDiff(c.patch));
+    const stop = await this.ws.permitEdits(title, patchDiff(c.patch), this.signal);
     if (stop) return this.fail(`collapse chose ${w.label}, and what it changed did not come to the folder: ${stop.output} Its diff is in ${c.patchFile}`, at);
     try {
       await w.copy!.apply(c);
@@ -2311,7 +2311,7 @@ export class RunbookRunner {
     switch (e.callee) {
       case "read": {
         const path = text(0, "path");
-        const r = await this.ws.readText(path);
+        const r = await this.ws.readText(path, this.signal);
         this.tool("Read", `Read(${path})`, r.result, ms(), at);
         return r.text!;
       }
@@ -2323,13 +2323,13 @@ export class RunbookRunner {
         // what was written goes into what it is called with by its SHA-256: a replay gives back only the same
         const key = `${label}\n${createHash("sha256").update(content).digest("hex")}`;
         if (await this.effect("Write", label, key, at)) return null;
-        const r = await this.ws.writeText(path, content, e.callee === "append");
+        const r = await this.ws.writeText(path, content, e.callee === "append", this.signal);
         this.tool("Write", label, r, ms(), at, { key });
         return null;
       }
       case "glob": {
         const pattern = text(0, "pattern");
-        const r = await this.ws.files(pattern);
+        const r = await this.ws.files(pattern, this.signal);
         this.tool("Glob", `Glob(${pattern})`, r.result, ms(), at);
         return r.paths!;
       }
@@ -2399,7 +2399,7 @@ export class RunbookRunner {
         // with a pattern, the runbooks it matches; without, the ones there are to run by name
         if (args[0] === undefined) return listRunbooks(this.home).map((r) => relative(this.ws.root, r.path).startsWith("..") ? r.path : relative(this.ws.root, r.path));
         const pattern = text(0, "pattern");
-        const r = await this.ws.files(pattern);
+        const r = await this.ws.files(pattern, this.signal);
         this.tool("Glob", `Glob(${pattern})`, r.result, ms(), at);
         return r.paths!.filter(isRunbookFile);
       }
@@ -2561,7 +2561,7 @@ export class RunbookRunner {
     let c = this.children.get(`run:${path}`);
     if (!c) {
       if (!isRunbookFile(path)) return this.fail(`run() takes a runbook, a file that ends in .runbook or .rb: ${path}`, at);
-      const r = await this.ws.readText(path);
+      const r = await this.ws.readText(path, this.signal);
       this.tool("Read", `Read(${path})`, r.result, 0, at);
       const file = resolve(this.ws.root, path);
       let checked: Checked;
@@ -2602,7 +2602,8 @@ export class RunbookRunner {
     const r = await runIn(found.root, found.command, this.signal, found.fence instanceof Fence ? found.fence : undefined);
     const n = r.output ? r.output.split("\n").length : 0;
     const summary = `${r.code === null ? "stopped" : `exit ${r.code}`} · ${n} line${n === 1 ? "" : "s"}`;
-    this.tool("Check", label, { ok: true, output: "", summary }, r.ms, at, { key: found.command, code: r.code, out: r.output });
+    // one the stop cut in the middle is not done: a replay runs it again
+    this.tool("Check", label, { ok: r.ok || !this.signal?.aborted, output: "Stopped: the person stopped this turn.", summary }, r.ms, at, { key: found.command, code: r.code, out: r.output });
     return { code: r.code, out: r.output };
   }
 

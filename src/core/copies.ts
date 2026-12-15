@@ -414,6 +414,7 @@ const mtime = (file: string) => {
 
 /** Runs one of the project's commands where a node worked (in its fence, if it has one), stopped by `signal` or after `timeoutMs`. */
 export async function runIn(root: string, command: string, signal?: AbortSignal, fence?: { wrap(argv: string[]): string[] }, timeoutMs = 600_000): Promise<CommandResult> {
+  if (signal?.aborted) return { command, ok: false, code: null, ms: 0, output: "" };
   const started = performance.now();
   const job = new Job(command, root, fence);
   const stop = () => void job.stop();

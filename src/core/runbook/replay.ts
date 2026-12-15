@@ -22,7 +22,7 @@ export interface Step {
    * back only for the same.
    */
   key: string;
-  /** The run stopped here, on this step (a model that gave no answer, a task that failed, a refused command): why. */
+  /** The run stopped here, on this step (a model that gave no answer, a task that failed, a refused command, one the Esc cut): why. */
   failed?: string;
   /** The item of a parallel foreach it was taken in (its place, as the trace tags it): each item follows its own steps. */
   item?: string;
@@ -95,10 +95,11 @@ export function readTape(dir: string, o: { session?: string; file?: string }): T
         break;
     }
   }
-  // the run stopped on its last step: the replay does that one again
+  // the run stopped on its last step (an error there, or the Esc that cut a command in the middle): the replay does
+  // that one again
   const end = run.end === undefined ? undefined : (events[run.end] as Extract<StoredEvent, { type: "runbook" }>);
   const last = steps.at(-1);
-  if (last && end?.error) {
+  if (last && (end?.error || end?.interrupted)) {
     const why = failure(last.event);
     if (why) last.failed = why;
     // in a parallel foreach, the step that stopped the run is the one that failed, wherever it is (the others stopped)

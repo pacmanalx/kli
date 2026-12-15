@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,6 +189,101 @@ test("Glob and Grep look inside the folder; Glob shows the folders too", async (
   expect(asked).toEqual([]);
   const grep = await ws.run(call("Grep", { pattern: "vendas", output_mode: "content" }));
   expect(grep.output).toBe("src/a.ts:1:export const vendas = 1;");
+});
+
+/** What each tool is asked with the turn stopped, and what it would leave or find. */
+const STOPPABLE = [
+  call("Bash", { command: "touch feito" }),
+  call("Write", { file_path: "feito", content: "x" }),
+  call("Edit", { file_path: "a.txt", old_string: "um", new_string: "dois" }),
+  call("Glob", { pattern: "**/*" }),
+  call("Grep", { pattern: "um" }),
+  call("Read", { file_path: "a.txt" }),
+];
+
+test("a stop that came before a tool starts: it does not start, and nothing is asked", async () => {
+  for (const c of STOPPABLE) {
+    const { root, ws, asked } = workspace(["yes"]);
+    writeFileSync(join(root, "a.txt"), "um\n");
+    await ws.run(call("Read", { file_path: "a.txt" }));
+    expect({ tool: c.name, ...(await ws.run(c, AbortSignal.abort())) }).toMatchObject({ tool: c.name, ok: false, summary: "stopped" });
+    expect({ tool: c.name, asked: asked.length, left: existsSync(join(root, "feito")), text: readFileSync(join(root, "a.txt"), "utf8") }).toEqual({ tool: c.name, asked: 0, left: false, text: "um\n" });
+  }
+});
+
+test("a stop with the question on screen takes it away, and a yes that comes after it runs nothing", async () => {
+  const outside = join(base, "fora-da-pasta");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "a.txt"), "um\n");
+  const asks = [...STOPPABLE.slice(0, 3), call("Glob", { pattern: "*", path: outside }), call("Grep", { pattern: "um", path: outside }), call("Read", { file_path: join(outside, "a.txt") })];
+  for (const c of asks) {
+    const { root, ws } = workspace();
+    writeFileSync(join(root, "a.txt"), "um\n");
+    await ws.run(call("Read", { file_path: "a.txt" }));
+    const stop = new AbortController();
+    let taken = false;
+    ws.ask = async (_, signal) => {
+      signal?.addEventListener("abort", () => (taken = true));
+      stop.abort();
+      return "yes";
+    };
+    expect({ tool: c.name, ...(await ws.run(c, stop.signal)) }).toMatchObject({ tool: c.name, ok: false, summary: "stopped" });
+    expect({ tool: c.name, taken, left: existsSync(join(root, "feito")), text: readFileSync(join(root, "a.txt"), "utf8") }).toEqual({ tool: c.name, taken: true, left: false, text: "um\n" });
+  }
+});
+
+test("a question still waiting for its turn when the stop comes is not asked", async () => {
+  const { root, ws } = workspace();
+  const stop = new AbortController();
+  const asked: string[] = [];
+  ws.ask = async (r) => {
+    asked.push(r.command!);
+    await Bun.sleep(5);
+    stop.abort();
+    return "yes";
+  };
+  const all = await Promise.all(["touch a", "touch b"].map((command) => ws.run(call("Bash", { command }), stop.signal)));
+  expect(all.map((r) => r.summary)).toEqual(["stopped", "stopped"]);
+  expect({ asked, a: existsSync(join(root, "a")), b: existsSync(join(root, "b")) }).toEqual({ asked: ["touch a"], a: false, b: false });
+  // the next turn asks as before
+  ws.ask = async () => "yes";
+  expect((await ws.run(call("Bash", { command: "touch b" }), new AbortController().signal)).ok).toBe(true);
+});
+
+test("a stop with the tool at work: a command and a search end, and a search of names is left at once", async () => {
+  const { root, ws } = workspace(["yes"]);
+  const stopped = async (c: ReturnType<typeof call>) => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 100);
+    const started = performance.now();
+    const r = await ws.run(c, stop.signal);
+    return { tool: c.name, ok: r.ok, summary: r.summary, soon: performance.now() - started < 1900 };
+  };
+  expect(await stopped(call("Bash", { command: "sleep 20" }))).toEqual({ tool: "Bash", ok: false, summary: "stopped · 0 lines", soon: true });
+  // a pipe no one writes to: rg waits on it
+  Bun.spawnSync(["mkfifo", join(root, "cano")]);
+  expect(await stopped(call("Grep", { pattern: "x", path: "cano" }))).toEqual({ tool: "Grep", ok: false, summary: "stopped", soon: true });
+  // Bun's walk cannot be stopped: one that never ends stands for a whole disk
+  const scan = spyOn(Bun.Glob.prototype, "scan").mockImplementation(async function* () {
+    await new Promise(() => {});
+  } as never);
+  try {
+    expect(await stopped(call("Glob", { pattern: "**/*" }))).toEqual({ tool: "Glob", ok: false, summary: "stopped", soon: true });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    expect((await ws.files("**/*", stop.signal)).result.summary).toBe("stopped");
+  } finally {
+    scan.mockRestore();
+  }
+}, 10_000);
+
+test("a program's reads, writes and commands stop the same way", async () => {
+  const { root, ws, asked } = workspace(["yes", "yes", "yes"]);
+  writeFileSync(join(root, "a.txt"), "um\n");
+  const stop = AbortSignal.abort();
+  const all = [(await ws.readText("a.txt", stop)).result, await ws.writeText("feito", "x", false, stop), (await ws.files("*", stop)).result, (await ws.search("um", ".", 10, stop)).result, (await ws.command("touch feito", stop)).result, (await ws.permitEdits("Apply the world", undefined, stop))!];
+  expect(all.map((r) => [r.ok, r.summary])).toEqual(all.map(() => [false, "stopped"]));
+  expect({ asked: asked.length, left: existsSync(join(root, "feito")) }).toEqual({ asked: 0, left: false });
 });
 
 test("the diff keeps only the changes and their context", () => {
