@@ -287,6 +287,10 @@ provedores:
   minutos com onze arquivos mudados). Um `timeoutMs` que tenha ficado numa configuração é ignorado; pode apagar.
   Continuam com limite só as coisas que não são a resposta de um modelo: a descoberta, as listas de modelos, o
   `kli check` e os comandos que o modelo pede (o Bash, como no Claude Code, e a checagem do projeto num nó).
+  Até a 1.6.0, um servidor ou uma API que ficasse 5 minutos sem mandar nada caía mesmo assim, antes de começar ou no
+  meio da resposta: era o limite do `fetch` do Bun, que a 1.6.1 desliga (medido em 15/12/2026, com o modelo calado
+  por 7 minutos). Uma máquina que some (dormiu, perdeu a rede) não prende a conversa: a conexão cai em cerca de 1
+  minuto (72 s, medido no Linux), com `lost the connection to …`, e a reserva entra se o texto ainda não começou.
 - **CLIs que o Kli conhece** (Claude Code, Antigravity, OpenCode, Kimi Code) trabalham como agentes, na pasta onde o
   `kli` roda, com as ferramentas e as permissões deles: quem instalou o CLI e o escolheu deu a permissão. Cada passo
   aparece na conversa como os do Kli (detalhes em Ferramentas). Qualquer outro CLI entra com os argumentos que a

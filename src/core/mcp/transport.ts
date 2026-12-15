@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun";
+import { NO_LIMIT } from "../providers/http.ts";
 import { challengeParam } from "./oauth.ts";
 
 /**
@@ -191,12 +192,6 @@ export class StdioTransport implements Transport {
     await gone(1000);
   }
 }
-
-/**
- * Bun gives up on a request five minutes after its last byte: a call has no limit in Kli, and one that waits for the
- * person's answer says nothing meanwhile (measured with Bun 1.4.4, 15/12/2026).
- */
-const NO_LIMIT = { timeout: false } as const;
 
 /** What an HTTP server's sign-in gives: the token to send, and a way to get a new one when it is refused. */
 export interface HttpAuth {

@@ -161,6 +161,11 @@ Por baixo, há quatro protocolos:
   nem `timeoutMs`, num servidor, numa API ou num CLI. Só o `signal` do Esc para. Tempo-limite só no que não é a
   resposta de um modelo: descoberta (`discover.ts`), listas de modelos (`getJson`, `models.ts`) e o `kli check`.
   O campo `timeoutMs` saiu dos tipos; numa configuração antiga ele fica e é ignorado.
+  - **O `fetch` do Bun tem o limite dele** (5 minutos sem receber um byte; caiu aos 360 s, Bun 1.4.4), e só o
+    `timeout: false` o desliga. Todo `fetch` que espera a resposta de um modelo ou de uma chamada MCP leva o
+    `NO_LIMIT` (`providers/http.ts`, Kli 1.6.1). O `test/quiet.test.ts` confere os três protocolos e o MCP em 10 s,
+    com o limite encurtado pelo `BUN_CONFIG_HTTP_IDLE_TIMEOUT`: um protocolo novo entra nele.
+  - **Uma máquina que some** é percebida pelo keepalive do TCP, que o Bun liga sozinho (72 s, medido no Linux).
 - **Uma chamada só pode cortar a resposta** (`ChatRequest.maxTokens`, 03/11/2026): `max_tokens` no OpenAI e na
   Anthropic, `maxOutputTokens` no Gemini, acima do `maxTokens` do local. Serve à triagem, que lê uma palavra. Um CLI
   não tem esse corte.
