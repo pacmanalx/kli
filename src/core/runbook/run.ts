@@ -1215,6 +1215,7 @@ export class RunbookRunner {
           ws.mode = home.mode === "plan" ? "plan" : "acceptEdits";
           ws.ask = home.ask;
           ws.alone = home.alone;
+          ws.editsWay = home.editsWay;
           this.ws = ws;
         }
         const started = performance.now();
@@ -1470,6 +1471,9 @@ export class RunbookRunner {
         ws.mode = this.ws.mode;
         ws.ask = this.ws.ask;
         ws.alone = this.ws.alone;
+        ws.editsWay = this.ws.editsWay;
+        // the MCP servers stay: a folder inside is still the person's
+        ws.mcp = this.ws.mcp;
         this.ws = ws;
         return;
       }

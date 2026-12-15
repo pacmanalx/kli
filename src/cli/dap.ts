@@ -355,7 +355,8 @@ export class DapServer {
     const controller = new AbortController();
     const workspace = new Workspace(p.cwd);
     workspace.mode = p.mode;
-    workspace.alone = "kli dap has no one to ask: the launch's permissionMode (kli.runbook.permissionMode) lets file edits through";
+    workspace.alone = "kli dap has no one to ask";
+    workspace.editsWay = "the launch's permissionMode (kli.runbook.permissionMode) lets file edits through";
     const debug = p.noDebug
       ? undefined
       : new Debugger({ fileKey, onStop: (s) => this.stopped(s), onThread: (t, phase) => this.event("thread", { reason: phase === "start" ? "started" : "exited", threadId: this.threadId(t) }), stopOnEntry: p.stopOnEntry && !target, ...(target && { target }) });

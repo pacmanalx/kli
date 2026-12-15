@@ -15,6 +15,8 @@ import { seedOf } from "../src/core/runbook/chance.ts";
 import { parseRunbook } from "../src/core/runbook/parser.ts";
 import { entropySource, listRunbooks, mainArguments, markerStack, projectCheck, RunbookRunner, type RunbookEvent } from "../src/core/runbook/run.ts";
 import { Workspace, type Answer, type PermissionMode } from "../src/core/tools.ts";
+import { McpHub } from "../src/core/mcp/hub.ts";
+import { McpStore } from "../src/core/mcp/store.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { nistPulse, pulseSeed, type Pulse } from "../src/core/entropy.ts";
 import { AT_2200, fakeBeacon, PULSES } from "./fixtures/fake-beacon.ts";
@@ -52,6 +54,8 @@ interface Options {
   /** kli run --prereg: the pulse the seed came from, and the pre-registration. */
   pulse?: Pulse;
   prereg?: { file: string; sha256: string };
+  /** The MCP servers of the folder's workspace. */
+  mcp?: McpHub;
 }
 
 async function run(source: string, answer: Answerer, o: Options = {}) {
@@ -87,6 +91,7 @@ async function run(source: string, answer: Answerer, o: Options = {}) {
   workspace.mode = o.mode ?? "default";
   workspace.alone = "no one is asked in this test";
   if (o.ask) workspace.ask = o.ask;
+  if (o.mcp) workspace.mcp = o.mcp;
   const trace = new Trace(join(dir, "sessions"), { user: "test", surface: "run" });
   const events: RunbookEvent[] = [];
   const runner = new RunbookRunner(checked, { router, trace, workspace, config, onEvent: (e) => events.push(e), signal: o.signal, check: { resolve, options }, ...(o.seed && { seed: o.seed }), ...(o.pulse && { pulse: o.pulse }), ...(o.prereg && { prereg: o.prereg }) });
@@ -531,6 +536,30 @@ test("a task works in the folder with the tools, with the runbook's permission; 
   const denied = await run(source.replace("return read(arquivo);", "return r;"), worker);
   expect(denied.r).toMatchObject({ ok: true, value: "Não pude gravar." });
   expect(existsSync(join(denied.folder, "notas.txt"))).toBe(false);
+});
+
+test("a task uses an MCP server's tools and resources, as the person allowed them, also after env.root changes the folder", async () => {
+  const root = mkdtempSync(join(dir, "mcp-"));
+  const hub = new McpHub({ root, version: "1", servers: { notes: { command: "bun", args: [join(import.meta.dir, "fixtures", "fake-mcp.ts")], env: { FAKE_MCP_RICH: "1" }, allow: ["echo", "ReadMcpResourceTool"] } }, project: {}, store: new McpStore(join(root, "state.json")) });
+  hub.start();
+  await hub.ready();
+  try {
+    // the task asks the server's echo, then reads a resource, then answers with what it got
+    const worker: Answerer = (_, last, request) => {
+      const tools = request.messages.filter((m) => m.role === "tool").length;
+      if (tools === 0) return { text: "", toolCalls: [{ id: "c1", name: "echo", input: { text: "oi" } }] };
+      if (tools === 1) return { text: "", toolCalls: [{ id: "c2", name: "ReadMcpResourceTool", input: { server: "notes", uri: "file:///notes.md" } }] };
+      return last.replace(/\n/g, " ");
+    };
+    const { r, events } = await run(`text main() { env.root = "sub"; text t = !("use o servidor notes"); return t; }`, worker, { mcp: hub, files: { "sub/leia.txt": "x" } });
+    expect(r).toMatchObject({ ok: true, value: "# Notes buy milk" });
+    expect(events.filter((e) => e.type === "tool").map((e) => (e.type === "tool" ? [e.label, e.ok] : []))).toEqual([
+      ['notes - echo (MCP)(text: "oi")', true],
+      ["ReadMcpResourceTool(notes: file:///notes.md)", true],
+    ]);
+  } finally {
+    await hub.close();
+  }
 });
 
 test("a stack is a model too: one answer, read as a model's; a stack with several answers, or a task given to one, is refused", async () => {

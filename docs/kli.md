@@ -490,12 +490,14 @@ Claude Code (`qdrant-rag - search_rag (MCP)(stackbuilder)`). Se mesmo assim o `a
 parar numa recusa (o campo `denied_actions`), o Kli dá a resposta como falha (`stopped at a refused permission`), e
 não como resposta pronta.
 
-### MCP: as ferramentas de outros servidores (Kli 1.0.0)
+### MCP: as ferramentas, os recursos e os prompts de outros servidores (Kli 1.0.0 e 1.4.0)
 
 O Kli conecta a servidores **MCP** (Model Context Protocol) e oferece as ferramentas deles ao modelo, como o Claude
 Code: um RAG, o Google Chat, uma planilha, um banco. O protocolo é o de 2025-11-25, e o Kli aceita o servidor que
-responde com uma versão anterior, até a de 2024-11-05. Na 1.0 entram só as **ferramentas**; os recursos, os prompts,
-o *sampling* e a *elicitation* ficam para depois (decisão do Alexandre, 10/12/2026). O código mora em
+responde com uma versão anterior, até a de 2024-11-05. Na 1.0 entraram só as **ferramentas** (decisão do Alexandre,
+10/12/2026); na 1.4.0, os **recursos** e os **prompts**, e o nome curto de uma ferramenta (decisões de 14/12/2026). O
+*sampling* ficou de fora, como no Claude Code, que não o oferece; a *elicitation* e a menção `@servidor:recurso` vêm
+depois. O código mora em
 `src/core/mcp/` (`transport.ts`, `client.ts`, `oauth.ts`, `store.ts` e `hub.ts`), sem dependência: o JSON-RPC, o
 SSE e o OAuth são escritos à mão, como os provedores.
 
@@ -533,12 +535,27 @@ o segredo na variável que o `oauth.clientSecretEnv` nomeia. O login é PKCE, co
 `http://127.0.0.1:<porta>/callback` (uma porta livre, ou o `oauth.callbackPort` quando o cliente exige uma fixa). O
 navegador abre e o endereço também aparece, para quem está noutra máquina. Os tokens ficam em `~/.kli/mcp-state.json`
 (ao lado do `.env`, só do dono) e se renovam um minuto antes de vencer ou num 401, uma renovação por servidor de cada
-vez: com o *refresh token* que gira, duas renovações juntas faziam a segunda apagar o login. **O Google** (os
-servidores do Workspace: Gmail, Drive, Calendar) não registra clientes: crie um cliente OAuth do tipo "app para
-computador" no projeto do Google Cloud e dê o `clientId` e o segredo; ao Google o Kli pede `access_type=offline` e
-`prompt=consent`, para receber o *refresh token*, e não manda o `resource`. Os conectores do claude.ai são do
-claude.ai e não servem aqui. O login real com o Google ainda não foi conferido: precisa de um cliente criado pela
-pessoa.
+vez: com o *refresh token* que gira, duas renovações juntas faziam a segunda apagar o login. Um servidor que recusa
+até o token que acabou de ser renovado não pede outro login, que seria recusado do mesmo jeito: fica `failed`, com o
+porquê.
+
+**O Google** (os servidores do Workspace: Gmail, Drive, Calendar, Chat) não registra clientes. No projeto do Google
+Cloud, ligue a API do produto e o serviço MCP dele (no Gmail, `gmail.googleapis.com` e `gmailmcp.googleapis.com`: o
+serviço tem o nome do endereço do servidor) e crie um cliente OAuth do tipo "app para computador" com a opção **"Use
+this client for an AI-powered agent"** marcada; dê ao Kli o `clientId` e o segredo. Ao Google o Kli pede
+`access_type=offline` e `prompt=consent`, para receber o *refresh token*, e não manda o `resource`. Os conectores do
+claude.ai são do claude.ai e não servem aqui. **Dê os escopos** (`--scope
+https://www.googleapis.com/auth/gmail.readonly`, ou `oauth.scopes`): sem eles, e sem `scope` no 401, o Kli pede todos
+os que o servidor lista, como a especificação manda, e no Gmail isso inclui o acesso total (`https://mail.google.com/`).
+**Sem a opção de agente, ou sem o serviço MCP,** o Google faz o login, entrega o token e depois recusa todos com um
+`invalid_token` genérico, até no `tools/list`, que sem token passa. O Kli então marca o servidor como `failed` e diz as
+duas causas. Marcar a opção num cliente que já existe leva de cinco minutos a algumas horas para valer, diz o Console.
+
+**Conferido no Gmail de verdade** (14/12/2026). Sem login, o `https://gmailmcp.googleapis.com/mcp/v1` responde ao
+`initialize`, lista as 30 ferramentas e só pede o login na chamada; o 401 aponta os metadados daquela ferramenta, com os
+escopos que servem a ela. O `kli mcp login gmail` com o `gmail.readonly` abriu o consentimento de uma conta do
+Workspace, voltou pelo `127.0.0.1` e guardou os tokens. Depois disso, a renovação pelo *refresh token* funcionou e o
+`list_labels` respondeu. Com um cliente sem a opção de agente, o mesmo login terminou em `failed`, com as duas causas.
 
 **Na conversa.** As ferramentas se chamam `mcp__<servidor>__<ferramenta>` (só letras, números, `_` e `-`, até 64
 caracteres) e aparecem como no Claude Code: `● qdrant-rag - search_rag (MCP)(query: "replay", top_k: 1)`, com
@@ -550,7 +567,8 @@ só texto); um link de recurso vira o endereço; o `structuredContent` vira JSON
 **Permissão.** Toda ferramenta MCP pergunta, com os argumentos em JSON na pergunta, e a segunda resposta é **Yes, and
 don't ask again this session for rag - search**. O `"allow"` de um servidor na configuração (os nomes das
 ferramentas, ou `"*"`) as roda sem perguntar, também no `kli -p` e no `kli run`; sem ele, o `kli -p` recusa e diz o
-que pôr no `allow`. O `.mcp.json` de um projeto também pode ter `allow`, mas ele só vale depois da aprovação. No
+que pôr no `allow`. A recusa só fala do `--permission-mode acceptEdits` quando é uma edição: ele não libera uma
+ferramenta MCP nem um comando, e um modelo repetia a dica errada à pessoa (14/12/2026). O `.mcp.json` de um projeto também pode ter `allow`, mas ele só vale depois da aprovação. No
 modo plan, as ferramentas MCP não são oferecidas: o Kli não tem como saber se uma delas só lê.
 
 **Onde valem.** Na conversa (a tela cheia e o `kli -p`) e nas tarefas `!("…")` de um runbook, com a mesma permissão.
@@ -573,12 +591,61 @@ repetições, só a primeira resposta): com a nota, 109 acertos de 120; sem ela,
 porque passou a usar o RAG onde antes procurava na pasta; o qwen2.5:7b ficou em 28; o qwen3:14b foi de 30 para 29; e o
 gpt-oss:20b, de 25 para 24. Nas duas variantes, nenhum modelo chamou uma ferramenta MCP num pedido que não precisava de
 ferramenta nem num pedido sobre a pasta. O gpt-oss perdeu porque as instruções dos servidores citam as ferramentas pelo
-nome curto (`list_spaces`), e ele chamou três vezes um nome que não existe; o Kli responde com a lista dos nomes, e o
-modelo pode corrigir no passo seguinte. A nota fica: ela leva as instruções de cada servidor (o do Google Chat pede
+nome curto (`list_spaces`), e ele chamou três vezes um nome que não existia; desde a 1.4.0, o nome curto vale (abaixo). A nota fica: ela leva as instruções de cada servidor (o do Google Chat pede
 para confirmar o texto e o destino antes de mandar), e custa ~300 tokens com os dois servidores.
 
-**Os comandos.** `kli mcp` (ou `kli mcp list`) conecta a cada servidor e diz como ele está; `kli mcp get <nome>`
-mostra as instruções e as ferramentas; `kli mcp add <nome> -- <comando…>` ou `kli mcp add --transport http <nome>
+**Os recursos** (Kli 1.4.0). Um servidor que oferece recursos deixa ler coisas pelo endereço (um documento, um
+registro, uma página): `file:///notas.md`, `docs://kli/install`, ou um modelo de endereço com lacunas,
+`db://clientes/{id}`. Quando algum servidor conectado tem recursos, o modelo ganha as duas ferramentas do Claude Code,
+com os mesmos nomes: **`ListMcpResourcesTool`** (`server`, opcional) lista os recursos e os modelos de endereço, cada
+um com o servidor, em JSON; **`ReadMcpResourceTool`** (`server` e `uri`) lê um deles. Sem servidor com recursos, as
+duas não aparecem. A lista é pedida de novo ao servidor a cada chamada, e ela é livre, como a lista das ferramentas.
+**Ler pergunta antes** (decisão do Alexandre, 14/12/2026), como uma ferramenta MCP: o que vem de um servidor está fora
+da pasta, como um Read fora dela. A pergunta é `Read docs://kli/install from docs`, e a segunda resposta é **Yes, and
+don't ask again this session for the resources of docs**. No `allow` do servidor, `"ReadMcpResourceTool"` (ou `"*"`)
+lê sem perguntar, também no `kli -p`; ele não libera as ferramentas do servidor. O que vem vai em texto: um pedaço só,
+como está; vários, cada um num `<resource uri="…">`; um binário é dito, não mandado; uma leitura grande é cortada no
+meio em 30 mil caracteres. No modo plan, as duas não são oferecidas, como as ferramentas MCP. Quando o servidor avisa
+que a lista mudou, o Kli a lê de novo.
+
+**Medida** (14/12/2026; os quatro modelos locais da medida da nota, no Ollama, com um servidor de documentos que tem
+uma ferramenta de busca, quatro recursos e um modelo de endereço; sete pedidos e duas repetições, a sessão inteira com
+toda pergunta respondida com sim). Ninguém confundiu um recurso com um arquivo: um só `Read` com um endereço
+`docs://`, em 112 pedidos. Listar, o pedido sobre a pasta e o que não precisa de ferramenta saíram certos (um haicai
+gravado num arquivo pelo qwen2.5:7b foi a exceção). Ler é o que separa os modelos: 29 de 64 leituras certas, com o lfm3
+em 15 de 16 e o gpt-oss:20b em 12. O qwen2.5:7b e o qwen3:14b leram uma vez cada. Os dois vão primeiro à ferramenta de
+busca do servidor e desistem quando ela não acha nada, sem listar. Quando leem, tiram o esquema do endereço
+(`kli/runbooks` no lugar de `docs://kli/runbooks`), até com o endereço inteiro no pedido. Todo pedido em que o modelo
+listou os recursos acabou com a leitura certa (21 de 21). Duas variantes não mudaram isso, e as duas ficaram de fora:
+- uma linha no fim da lista, dizendo como ler um recurso: 37 acertos de 56 com ela, 39 sem ela;
+- na resposta de uma leitura que falhou, o endereço inteiro do recurso que termina igual: com ela, os dois qwen não
+  leram de novo nenhuma vez em 7 (o qwen3 chega a citar o endereço certo na resposta e para ali).
+
+A lista e o erro ficam como no Claude Code.
+
+**Os prompts** (Kli 1.4.0). Um prompt é uma mensagem que o servidor guarda pronta, com argumentos. Na tela cheia ele
+vira um comando: **`/mcp__<servidor>__<prompt> arg1 arg2`**, ou **`/<servidor>:<prompt>`**, a forma que o menu do
+Claude Code mostra. O que não é letra, número, `_` ou `-` no nome vira `_` (o prompt `daily summary` do servidor
+`my.docs` é `/mcp__my_docs__daily_summary`). Os argumentos vão na ordem em que o servidor os lista, uma palavra cada,
+ou várias entre aspas; com mais palavras que argumentos, o último fica com o resto da linha. Faltou um obrigatório, a
+tela diz como se digita (`/mcp__docs__review needs file: /mcp__docs__review <file> [focus]`), sem perguntar ao
+servidor. O servidor devolve as mensagens, e elas vão juntas ao modelo (ou à stack escolhida) como a mensagem da
+pessoa; na tela fica o comando como foi digitado, e o rastro guarda o texto que foi. Uma imagem num prompt é dita,
+não mandada. O `/help` lista os prompts dos servidores conectados num bloco próprio, `MCP prompts`, com os argumentos
+(`<obrigatório>` e `[opcional]`). O `kli -p "/mcp__docs__review a.ts"` faz o mesmo: o servidor dá o texto, e o modelo
+responde. O Kli não tem o menu do `/`, que completa os comandos: por isso o `/help`.
+
+**O nome curto.** As instruções dos servidores citam as ferramentas pelo nome delas (`list_spaces`), e um modelo
+chama assim (o gpt-oss:20b, 3 vezes em 60, na medida da nota). Desde a 1.4.0 (decisão do Alexandre, 14/12/2026), o
+nome curto vale quando uma ferramenta só, entre os servidores conectados, se chama assim: `list_spaces` chama
+`mcp__google-chat__list_spaces`, com a mesma pergunta e o mesmo `allow`. Quando é de mais de um servidor, o Kli não
+escolhe: a resposta diz os nomes inteiros (`search is a tool of more than one MCP server: call it by its whole name,
+mcp__chat__search or mcp__rag__search.`). As ferramentas do próprio Kli nunca são tomadas: o `Read` de um servidor só
+pelo nome inteiro.
+
+**Os comandos.** `kli mcp` (ou `kli mcp list`) conecta a cada servidor e diz como ele está (`connected · 13 tools · 4
+prompts · 4 resources`); `kli mcp get <nome>` mostra as instruções, as ferramentas, os prompts como se digitam e os
+recursos com os modelos de endereço; `kli mcp add <nome> -- <comando…>` ou `kli mcp add --transport http <nome>
 <url>` grava na configuração (com as opções do `claude mcp add`: `--env`, `--header`, e as do Kli: `--allow`,
 `--client-id`, `--client-secret-env`, `--scope`, `--callback-port`), e `kli mcp remove` tira; `kli mcp login` e
 `logout` entram e saem de um servidor com OAuth; `kli mcp approve` aprova um do `.mcp.json`. Na tela cheia, o

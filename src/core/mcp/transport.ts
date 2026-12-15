@@ -1,4 +1,5 @@
 import type { Subprocess } from "bun";
+import { challengeParam } from "./oauth.ts";
 
 /**
  * The two ways to talk to an MCP server, as the specification has them: stdio (Kli starts the command; one JSON-RPC
@@ -17,13 +18,17 @@ export interface Transport {
   protocol?: string;
 }
 
-/** The server asks for a sign-in (401), or a broader one (403 with insufficient_scope). */
+/**
+ * The server asks for a sign-in (401), or a broader one (403 with insufficient_scope); or it refused the sign-in Kli
+ * has, a token renewed that moment included, and signing in again would not change that.
+ */
 export class McpAuthError extends Error {
   override name = "McpAuthError";
   constructor(
     message: string,
     /** The WWW-Authenticate header: where the server's resource metadata is, and the scopes it wants. */
     readonly challenge?: string,
+    readonly refused = false,
   ) {
     super(message);
   }
@@ -225,7 +230,13 @@ export class HttpTransport implements Transport {
     if (res.status === 401 || (res.status === 403 && /insufficient_scope/.test(res.headers.get("www-authenticate") ?? ""))) {
       await res.body?.cancel();
       if (again && this.auth && (await this.auth.renew())) return this.post(m, signal, false);
-      throw new McpAuthError(res.status === 401 ? "it asks for a sign-in" : "it asks for a broader sign-in", res.headers.get("www-authenticate") ?? undefined);
+      const challenge = res.headers.get("www-authenticate") ?? undefined;
+      // the token was renewed a moment ago and is refused all the same: the server does not take this sign-in
+      if (!again && res.status === 401) {
+        const error = challengeParam(challenge, "error");
+        throw new McpAuthError(`it refused the sign-in, even renewed${error ? ` (${error})` : ""}`, challenge, true);
+      }
+      throw new McpAuthError(res.status === 401 ? "it asks for a sign-in" : "it asks for a broader sign-in", challenge);
     }
     if (res.status === 404 && this.session) {
       await res.body?.cancel();

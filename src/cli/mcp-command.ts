@@ -86,7 +86,8 @@ export async function mcpCommand(core: Core, words: string[], version: string): 
       const list = h.list().filter((s) => !name || s.name === name);
       await h.close();
       if (name && !list.length) throw new ArgsError(`there is no MCP server "${name}" (kli mcp lists them)`);
-      if (json) console.log(JSON.stringify(list.map((s) => ({ ...s, tools: s.tools.map((t) => t.name) })), null, 2));
+      // the names of what each has: its tools, its prompts, the addresses of its resources and their templates
+      if (json) console.log(JSON.stringify(list.map((s) => ({ ...s, tools: s.tools.map((t) => t.name), prompts: s.prompts.map((p) => p.name), resources: s.resources.map((r) => r.uri), templates: s.templates.map((t) => t.uriTemplate) })), null, 2));
       else console.log((name ? serverDetail(list[0]!, color) : serverRows(list, color)).join("\n"));
       return 0;
     }

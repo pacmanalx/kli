@@ -31,8 +31,9 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   or reject, the file and the lines you selected go with your message, and the editor's problems are a tool.
 - **MCP servers.** The config's `mcpServers` and the folder's `.mcp.json`, as in Claude Code: servers Kli starts
   (stdio) and servers on the network (HTTP), with the OAuth sign-in in the browser (Google's Workspace servers take
-  an OAuth client you make). Each tool asks before it runs, unless the server's `allow` lists it. `kli mcp` adds,
-  lists and signs in; `/mcp` shows them in a session.
+  an OAuth client you make, marked for an AI agent). Each tool asks before it runs, unless the server's `allow` lists it. A server's
+  resources are read with `ListMcpResourcesTool` and `ReadMcpResourceTool` (reading asks too), and its prompts are
+  commands: `/mcp__docs__review a.ts`. `kli mcp` adds, lists and signs in; `/mcp` shows them in a session.
 - **Fallback, traces and stats.** When something fails (a model, a stack or a runbook), the `fallback` takes it:
   with `effort` on it does the work (answers in the model's place, answers a stack's prompt alone, finishes a runbook
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
@@ -365,7 +366,8 @@ names the variable (`apiKeyEnv`). Ready-made configs:
 | [`kli.example.json`](kli.example.json) | one location of each kind: this machine, machines over SSH with tunnels and a jump host, Vertex AI, Anthropic, an OpenAI-compatible API |
 
 MCP servers go in `"mcpServers"`, in the format of Claude Code's `.mcp.json` (`command`, `args`, `env`; or `"type":
-"http"`, `url`, `headers`), plus `allow` (the tools that run without asking) and `oauth` (`clientId`,
+"http"`, `url`, `headers`), plus `allow` (the tools that run without asking; `ReadMcpResourceTool` reads its
+resources without asking) and `oauth` (`clientId`,
 `clientSecretEnv`) for a server that asks for a sign-in and registers no clients. `${VAR}` reads `~/.kli/.env`.
 
 Inside a session, `/model` then **a** adds a source without editing the file; adding a machine finds its CLIs and
@@ -385,6 +387,7 @@ servers by itself, here or over SSH.
 | `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
+| `/mcp__<server>__<prompt> [args]` | a prompt of an MCP server goes to the model, with its arguments (`/help` lists them) |
 | `/stats`, `/status`, `/new`, `/help`, `/exit` | as you would expect |
 | Shift+Tab | default → accept edits → plan mode |
 | `!command` | you run a command yourself, with the terminal (a password or a login works); the model gets what it showed |
@@ -414,8 +417,9 @@ Kli is also a lab: a behavior that depends on a model is measured before it ship
 
 ## Status
 
-Kli 1.0. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
-is described to the model, not sent. Of MCP, the tools for now; resources, prompts and sampling come later.
+Kli 1.4. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
+is described to the model, not sent. Of MCP: tools, resources and prompts; elicitation and `@server:resource`
+mentions come later, and sampling is left out, as in Claude Code.
 
 The docs that describe every behavior and the reasons behind it are in Portuguese:
 [`docs/kli.md`](docs/kli.md). The program itself, its messages and its code are in English.
