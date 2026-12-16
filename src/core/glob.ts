@@ -5,6 +5,19 @@ export const isDenied = (e: unknown) => ["EACCES", "EPERM"].includes((e as NodeJ
 
 const SKIPPED = new Set(["node_modules", ".git"]);
 
+/** What makes a name of the pattern more than that name. */
+const WILD = /[*?[\]{}\\!]/;
+
+/**
+ * Where a pattern looks: the folder before its first wildcard, or the one path it names. A ".." after a wildcard would
+ * take it elsewhere: the pattern comes with its ".." worked out (posix.normalize), so they are all at its start.
+ */
+export function globPlace(pattern: string): string {
+  const names = pattern.split("/");
+  const wild = names.findIndex((n) => WILD.test(n));
+  return wild < 0 ? pattern : names.slice(0, wild).join("/") || (wild ? "/" : ".");
+}
+
 /** One name of the pattern, between two slashes. */
 interface Part {
   /** It has no wildcard. */
@@ -26,7 +39,7 @@ export async function* walkGlob(pattern: string, cwd: string, onDenied: (path: s
   const parts = pattern.split("/").filter(Boolean).map((text): Part => {
     const hidden = text.startsWith(".");
     if (text === "**") return { deep: true, hidden };
-    return /[*?[\]{}\\!]/.test(text) ? { glob: new Bun.Glob(text), hidden } : { name: text, hidden };
+    return WILD.test(text) ? { glob: new Bun.Glob(text), hidden } : { name: text, hidden };
   });
   const top = await readdir(cwd, { withFileTypes: true });
   if (!parts.length) return;

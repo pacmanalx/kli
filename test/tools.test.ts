@@ -273,6 +273,69 @@ test("Glob's walk gives what Bun's own gives, but for node_modules and .git", as
   for (const pattern of ["**/n.ts", "node_modules/*/*.ts", "node_modules", ".git/*", "**/.git/*"]) expect(await Array.fromAsync(walkGlob(pattern, root, () => {}))).toEqual([]);
 });
 
+test("Glob asks before it leaves the folder by its pattern, and says where it would look", async () => {
+  const { root, ws, asked } = workspace();
+  const outside = `${root}-vizinha`;
+  for (const f of [join(root, "src/a.ts"), join(root, "test/b.ts"), join(outside, "sub/c.ts")]) {
+    mkdirSync(join(f, ".."), { recursive: true });
+    writeFileSync(f, "");
+  }
+  const name = outside.slice(base.length + 1);
+  const home = root.slice(base.length + 1);
+  const title = (path: string) => `Glob ${ws.where(path).shown}, outside the working folder`;
+  const leaves: [Record<string, unknown>, string][] = [
+    [{ pattern: `../${name}/*` }, outside],
+    [{ pattern: `${outside}/**/*.ts` }, outside],
+    [{ pattern: `src/../../${name}/*` }, outside],
+    // a ".." after a wildcard
+    [{ pattern: `*/../../${name}/*` }, outside],
+    [{ pattern: `**/../../${name}/*` }, outside],
+    [{ pattern: `../${name}/sub/c.ts` }, join(outside, "sub/c.ts")],
+    [{ pattern: "../*" }, base],
+    [{ pattern: ".." }, base],
+    [{ pattern: "/*" }, "/"],
+    [{ pattern: "../../*", path: "src" }, base],
+    // the path is outside: the question is about where the pattern takes it
+    [{ pattern: "sub/*", path: outside }, join(outside, "sub")],
+    [{ pattern: "../*", path: outside }, base],
+    [{ pattern: `../${home}/src/*`, path: outside }, outside],
+  ];
+  for (const mode of ["default", "acceptEdits", "plan"] as const) {
+    ws.mode = mode;
+    for (const [input, where] of leaves) {
+      asked.length = 0;
+      const r = await ws.run(call("Glob", input));
+      expect({ mode, input, refused: r.refused, asked: asked.map((a) => [a.title, a.scope.kind]) }).toEqual({ mode, input, refused: true, asked: [[title(where), "outside"]] });
+    }
+  }
+  ws.mode = "default";
+  // what stays inside, or comes back to it, is free
+  asked.length = 0;
+  for (const input of [{ pattern: "src/*" }, { pattern: "./src/*.ts" }, { pattern: `${root}/src/*` }, { pattern: `../${home}/src/*` }, { pattern: "../src/*", path: "test" }, { pattern: "test/../src/*" }, { pattern: "{..,src}/*" }])
+    expect({ input, output: (await ws.run(call("Glob", input))).output }).toEqual({ input, output: "src/a.ts" });
+  expect(asked).toEqual([]);
+  // with a yes it looks there, once: the next one asks again
+  ws.ask = async (r) => (asked.push(r), "yes");
+  for (const n of [1, 2]) {
+    expect((await ws.run(call("Glob", { pattern: `*/../../${name}/**/*.ts` }))).output).toBe(ws.where(join(outside, "sub/c.ts")).shown);
+    expect(asked.length).toBe(n);
+  }
+  // no one to ask (kli -p): refused
+  ws.ask = undefined;
+  expect(await ws.run(call("Glob", { pattern: "../*" }))).toMatchObject({ ok: false, denied: true, summary: "needs permission" });
+});
+
+test("a link's name with .. after it is the folder it is in, not the one it leads to", async () => {
+  const { root, ws, asked } = workspace();
+  const far = join(base, "longe");
+  mkdirSync(join(far, "alvo"), { recursive: true });
+  writeFileSync(join(far, "segredo.txt"), "");
+  writeFileSync(join(root, "a.txt"), "");
+  symlinkSync(join(far, "alvo"), join(root, "atalho"));
+  expect((await ws.run(call("Glob", { pattern: "atalho/../*.txt" }))).output).toBe("a.txt");
+  expect(asked).toEqual([]);
+});
+
 /** What each tool is asked with the turn stopped, and what it would leave or find. */
 const STOPPABLE = [
   call("Bash", { command: "touch feito" }),
@@ -297,7 +360,7 @@ test("a stop with the question on screen takes it away, and a yes that comes aft
   const outside = join(base, "fora-da-pasta");
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, "a.txt"), "um\n");
-  const asks = [...STOPPABLE.slice(0, 3), call("Glob", { pattern: "*", path: outside }), call("Grep", { pattern: "um", path: outside }), call("Read", { file_path: join(outside, "a.txt") })];
+  const asks = [...STOPPABLE.slice(0, 3), call("Glob", { pattern: "*", path: outside }), call("Glob", { pattern: `${outside}/*` }), call("Grep", { pattern: "um", path: outside }), call("Read", { file_path: join(outside, "a.txt") })];
   for (const c of asks) {
     const { root, ws } = workspace();
     writeFileSync(join(root, "a.txt"), "um\n");

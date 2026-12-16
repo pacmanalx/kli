@@ -383,7 +383,10 @@ diferença) e vai para o rastro.
   os de uma palavra só (`make`, `npm --version`) ficam liberados só exatamente como foram pedidos. O que pode
   esconder outro comando (`$(…)`, crases, `<(…)`, subshell, here-document, laços) e o que grava fora da pasta com
   `>` perguntam sempre, e a tela diz por quê.
-- Fora da pasta, sempre pergunta.
+- Fora da pasta, sempre pergunta. No `Glob`, vale também para o padrão (Kli 1.6.4): `../outra/*`, `/etc/*` e
+  `*/../../outra/*` perguntam, e a pergunta diz a pasta em que ele iria procurar. Até a 1.6.3, só o `path` era
+  conferido, e um padrão assim listava nomes de arquivos de fora sem perguntar. Um padrão que sai e volta para dentro
+  (`../projeto/src/*`) continua livre. O `glob()` de um runbook só procura dentro da pasta, como antes.
 - Um arquivo que já existe só é gravado ou editado depois de lido na sessão.
 - **Shift+Tab** troca o modo: perguntar antes de editar → **accept edits** (grava sem perguntar; comandos continuam
   perguntando) → **plan** (só lê: as ferramentas de leitura e os comandos que só leem). `kli -p` não tem a quem perguntar: o que precisa de permissão é recusado, a não
