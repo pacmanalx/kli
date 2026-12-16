@@ -97,7 +97,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/jobs [id]", "the commands, CLI agents and runbooks in the background; /jobs b1 follows one live, with its whole output (/jobs stop b1, /jobs stop all)"],
       ["/stats", "outcomes, latency and tokens of this session (kli stats for all of them)"],
       ["/status", "model, fallback, instructions, user, config and session file"],
-      ["/new or /clear", "start a new session"],
+      ["/new or /clear", "start a new session: what you allowed in this one is asked again"],
       ["@path", "puts a file in your message, or the list of a folder: @src/a.ts, @src/, @\"my notes.md\", @src/a.ts#L10-20; a menu completes it as you type (outside this folder, it asks first)"],
       ["@server:address", "puts a resource of an MCP server in your message (@docs:docs://kli/install); the menu lists them, and reading one asks first"],
       ["!command", "run a command yourself, in this terminal (a password, sudo, a login work); the model sees it with your next message"],
@@ -930,7 +930,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (!more.onScreen) entries.push({ kind: "user", text: more.shown ?? text });
     const { mentions } = more;
     try {
-      runner ??= core.stack(name, "tui", workspace.root, trace);
+      runner ??= core.stack(name, "tui", workspace.root, trace, workspace.passes);
     } catch (e) {
       entries.push({ kind: "error", text: `${(e as Error).message} · /stack chooses another, /stack off lets the model answer` });
       return schedule();
@@ -1985,7 +1985,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function warmTriage(): void {
     if (!stackName) return;
     try {
-      runner ??= core.stack(stackName, "tui", workspace.root, trace);
+      runner ??= core.stack(stackName, "tui", workspace.root, trace, workspace.passes);
       runner.warmTriage();
     } catch {} // a stack that does not load says so on the first message
   }
@@ -2035,6 +2035,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       else openTriage();
     } else if (name === "/new" || name === "/clear") {
       const chosen = session.model;
+      workspace.forget();
       trace = core.trace("tui");
       session = core.session("tui", workspace, trace);
       if (chosen) session.model = chosen;

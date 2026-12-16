@@ -13,7 +13,7 @@ import { openSource, sourceProblems, type Excerpt } from "./sources/index.ts";
 import { Session } from "./session.ts";
 import { stackProblems } from "./stack.ts";
 import { StackRunner } from "./stack-run.ts";
-import type { Workspace } from "./tools.ts";
+import type { Passage, Workspace } from "./tools.ts";
 import { Trace, type TraceSink } from "./trace.ts";
 import { ConfigError, type Config, type ProviderConfig, type SourceConfig, type StackConfig } from "./types.ts";
 
@@ -293,14 +293,14 @@ export class Core {
     return new Trace(this.sessionsDir, { user: this.user, surface }, this.config.sessions?.content ?? true);
   }
 
-  /** A stack ready to take prompts; with `root`, its nodes read the files there. */
-  stack(name: string, surface = "cli", root?: string, trace = this.trace(surface)): StackRunner {
+  /** A stack ready to take prompts; with `root`, its nodes read the files there, and where `passes` lets its links lead. */
+  stack(name: string, surface = "cli", root?: string, trace = this.trace(surface), passes?: Passage[]): StackRunner {
     const stack = this.config.stacks?.[name];
     if (!stack) {
       const names = Object.keys(this.config.stacks ?? {});
       throw new ConfigError(`stack "${name}" is not one of the stacks${names.length ? ` (${names.join(", ")})` : " (there are none yet)"}`);
     }
-    return new StackRunner(this.router, trace, name, stack, { instructions: this.config.instructions, root, sources: this.config.sources, triage: () => this.config.triage?.model });
+    return new StackRunner(this.router, trace, name, stack, { instructions: this.config.instructions, root, passes, sources: this.config.sources, triage: () => this.config.triage?.model });
   }
 
   /** A stack that is not saved yet (the builder's Test): its shape must be right; its models are checked as it runs. */
@@ -413,7 +413,7 @@ export {
   type Place,
 } from "./runbook/lang.ts";
 export { findMentions, mayNameResource, MENTION_MAX, readMentions, withMentions, withoutAt, type Mention, type Mentioned } from "./mentions.ts";
-export { DIAGNOSTICS_SPEC, MODES, TOOL_SPECS, Workspace, type Answer, type PermissionMode, type PermissionRequest, type ToolResult, type WorkspaceEditor } from "./tools.ts";
+export { describeLinks, describePasses, DIAGNOSTICS_SPEC, MODES, TOOL_SPECS, Workspace, type Answer, type Passage, type PermissionMode, type PermissionRequest, type ToolResult, type WorkspaceEditor } from "./tools.ts";
 export { EDITOR_PROTOCOL, editorContext, EditorLink, editorsFor, ideDir, readLock, type EditorLock, type EditorSelection, type FileProblems, type Problem, type ProposedFile } from "./editor.ts";
 export type { ToolEvent } from "./session.ts";
 export { lineDiff, type DiffLine } from "./diff.ts";

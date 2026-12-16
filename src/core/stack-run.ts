@@ -9,7 +9,7 @@ import { Session, type ToolEvent } from "./session.ts";
 import { parseCommand } from "./shell.ts";
 import { heardNote, triage, type Exchange, type TriageResult } from "./triage.ts";
 import { aggregatePrompt, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, stackOrder, stackOutputs, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
-import { Workspace } from "./tools.ts";
+import { Workspace, type Passage } from "./tools.ts";
 import type { NodeStatus, TaggedTrace } from "./trace.ts";
 import { ProviderError, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
 
@@ -190,6 +190,8 @@ export class StackRunner {
       instructions?: string;
       /** Where kli runs: the nodes' tools read there. Without it, no node gets tools. */
       root?: string;
+      /** Where the folder's links may lead in this session, as the person let: the nodes, which never ask, read there. */
+      passes?: Passage[];
       /** The config's data sources, for the grounding nodes. */
       sources?: Record<string, SourceConfig>;
       /** The config's triage model, read at each message (the person can change it): with the stack's `purpose`, it says which messages the stack takes. */
@@ -271,6 +273,8 @@ export class StackRunner {
         workspace.fence = copy?.fence;
         workspace.alone = `no one is asked in a stack's step. The commands that run here: ${commands}`;
       }
+      // a node that writes does it in its copy, whatever the person let the conversation write through a link
+      if (this.options.passes) workspace.passes = tools === "write" ? this.options.passes.filter((p) => !p.write) : this.options.passes;
       this.workspaces.push(workspace);
     }
     // small models take "write a text" for "write a file": what the tools can do here is said

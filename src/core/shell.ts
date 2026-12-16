@@ -1,4 +1,7 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { expand, isWild, opens, quoted } from "./expand.ts";
+import { Links, type WayOut } from "./links.ts";
 
 /**
  * Enough of the shell's grammar to know what a command line runs: its parts (split at &&, ||, ;, |, & and line
@@ -14,6 +17,29 @@ export interface CommandPart {
   writes: string[];
   /** Files read by <. */
   reads: string[];
+  /** The same words and files as patterns (core/expand.ts): bash may open one into others before the command runs. */
+  patterns: { words: string[]; writes: string[]; reads: string[] };
+}
+
+const emptyPart = (): CommandPart => ({ words: [], dynamic: [], writes: [], reads: [], patterns: { words: [], writes: [], reads: [] } });
+
+/**
+ * ${NAME}, ${NAME:-text}: what is between its braces is bash's to read, with quotes and a # of its own, and Kli goes
+ * past it only when it is plain. ${NAME@P} runs what the value says.
+ */
+const VARIABLE = /\$\{(?!.*?@[A-Za-z])[\w#!?@*:%,^+=./[\]~-]*\}/y;
+const WORKED_OUT = "a variable worked out as it runs (${…})";
+
+/** The text of a $'…' whose first quote is at `i`, with its \n and \' read; `known` is false when it has a code (\x2e). */
+function ansiText(s: string, i: number): { text: string; end: number; known: boolean } | undefined {
+  const quote = /'((?:[^'\\]|\\[^])*)'/y;
+  quote.lastIndex = i;
+  const m = quote.exec(s);
+  if (!m) return undefined;
+  const named: Record<string, string> = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?" };
+  let known = true;
+  const text = m[1]!.replace(/\\([^])/g, (all, c: string) => named[c] ?? ((known = false), all));
+  return { text, end: i + m[0].length - 1, known };
 }
 
 export type ParsedCommand = { parts: CommandPart[] } | { opaque: string };
@@ -22,8 +48,9 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "for", "while", "u
 
 export function parseCommand(command: string): ParsedCommand {
   const parts: CommandPart[] = [];
-  let part: CommandPart = { words: [], dynamic: [], writes: [], reads: [] };
+  let part = emptyPart();
   let word = "";
+  let pattern = "";
   let inWord = false;
   let dynamic = false;
   /** The next word is where a redirection goes: a file written or read, text (<<<), or after >& a descriptor (or a file). */
@@ -31,22 +58,36 @@ export function parseCommand(command: string): ParsedCommand {
   const endWord = () => {
     if (!inWord) return;
     if (redirect === "write" || (redirect === "dup" && !/^(\d+|-)$/.test(word))) {
-      if (!/^\/dev\/(null|stdout|stderr|tty)$/.test(word)) part.writes.push(word);
+      if (!/^\/dev\/(null|stdout|stderr|tty)$/.test(word)) {
+        part.writes.push(word);
+        part.patterns.writes.push(pattern);
+      }
     } else if (redirect === "read") {
-      if (!/^(\d+|-)$/.test(word)) part.reads.push(word);
+      if (!/^(\d+|-)$/.test(word)) {
+        part.reads.push(word);
+        part.patterns.reads.push(pattern);
+      }
     } else if (!redirect) {
       part.words.push(word);
       part.dynamic.push(dynamic);
+      part.patterns.words.push(pattern);
     }
     redirect = undefined;
     word = "";
+    pattern = "";
     inWord = false;
     dynamic = false;
   };
   const endPart = () => {
     endWord();
     if (part.words.length || part.writes.length) parts.push(part);
-    part = { words: [], dynamic: [], writes: [], reads: [] };
+    part = emptyPart();
+  };
+  /** What was quoted: itself, whatever it is. */
+  const add = (text: string) => {
+    word += text;
+    for (const c of text) pattern += quoted(c);
+    inWord = true;
   };
   const s = command;
   for (let i = 0; i < s.length; i++) {
@@ -57,16 +98,14 @@ export function parseCommand(command: string): ParsedCommand {
         i++;
         continue;
       }
-      word += next ?? "";
-      inWord = true;
+      add(next ?? "");
       i++;
       continue;
     }
     if (c === "'") {
       const end = s.indexOf("'", i + 1);
       if (end < 0) return { opaque: "an unclosed quote" };
-      word += s.slice(i + 1, end);
-      inWord = true;
+      add(s.slice(i + 1, end));
       i = end;
       continue;
     }
@@ -74,12 +113,19 @@ export function parseCommand(command: string): ParsedCommand {
       let j = i + 1;
       for (; j < s.length && s[j] !== '"'; j++) {
         if (s[j] === "\\" && j + 1 < s.length && '"\\$`\n'.includes(s[j + 1]!)) {
-          if (s[j + 1] !== "\n") word += s[j + 1];
+          if (s[j + 1] !== "\n") add(s[j + 1]!);
           j++;
         } else if (s[j] === "`" || (s[j] === "$" && s[j + 1] === "(")) return { opaque: "a command inside another ($(…) or `…`)" };
-        else {
-          if (s[j] === "$" && /[\w{@*#?$!-]/.test(s[j + 1] ?? "")) dynamic = true;
-          word += s[j];
+        else if (s[j] === "$" && /[{[]/.test(s[j + 1] ?? "")) {
+          VARIABLE.lastIndex = j;
+          const variable = VARIABLE.exec(s)?.[0];
+          if (!variable) return { opaque: WORKED_OUT };
+          add(variable);
+          dynamic = true;
+          j += variable.length - 1;
+        } else {
+          if (s[j] === "$" && /[\w@*#?$!-]/.test(s[j + 1] ?? "")) dynamic = true;
+          add(s[j]!);
         }
       }
       if (j >= s.length) return { opaque: "an unclosed quote" };
@@ -127,6 +173,7 @@ export function parseCommand(command: string): ParsedCommand {
       // a file descriptor written just before (2>, 1>>) is part of the redirection, not a word
       if (inWord && /^\d+$/.test(word) && !dynamic) {
         word = "";
+        pattern = "";
         inWord = false;
       } else endWord();
       if (c === "<" && next === "<") {
@@ -149,8 +196,28 @@ export function parseCommand(command: string): ParsedCommand {
       }
       continue;
     }
-    if (c === "$" && /[\w{@*#?$!-]/.test(next ?? "")) dynamic = true;
+    if (c === "$" && next === "'") {
+      const quote = ansiText(s, i + 1);
+      if (!quote) return { opaque: "an unclosed quote" };
+      add(quote.text);
+      dynamic ||= !quote.known;
+      i = quote.end;
+      continue;
+    }
+    // $"…" is a text to be translated: the quotes that come next say it
+    if (c === "$" && next === '"') continue;
+    if (c === "$" && /[\w{[@*#?$!-]/.test(next ?? "")) {
+      VARIABLE.lastIndex = i;
+      const variable = /[{[]/.test(next!) ? VARIABLE.exec(s)?.[0] : c + next;
+      if (!variable) return { opaque: WORKED_OUT };
+      // its ? and its * are not wildcards: echo $?
+      add(variable);
+      dynamic = true;
+      i += variable.length - 1;
+      continue;
+    }
     word += c;
+    pattern += c;
     inWord = true;
   }
   endPart();
@@ -183,7 +250,8 @@ export function ruleFor(part: CommandPart): CommandRule | undefined {
   const { words, dynamic } = part;
   if (!words.length || dynamic[0]) return undefined;
   const exactly = (): CommandRule | undefined => (dynamic.some(Boolean) ? undefined : { words, exact: true });
-  if (ASSIGNMENT.test(words[0]!) || EXACT.has(words[0]!)) return exactly();
+  // {rm,-rf} x is an rm: what its first word opens into is not a command to allow by its start
+  if (ASSIGNMENT.test(words[0]!) || EXACT.has(words[0]!) || opens(part.patterns.words[0]!)) return exactly();
   let n = 1;
   while (n < Math.min(words.length, MAX_PREFIX) && !dynamic[n] && PLAIN.test(words[n]!)) n++;
   // a single word would allow too much: "npm --version" would let "npm publish" through, "python3 -c …" any code
@@ -204,9 +272,28 @@ function outside(path: string, root: string): boolean {
   return rel.startsWith("..") || isAbsolute(rel);
 }
 
-/** Files a part writes outside the working folder: those always ask. */
-export function writesOutside(part: CommandPart, root: string): string[] {
-  return part.writes.filter((w) => outside(w, root));
+/** The words bash makes of one, in the folder `cwd`; undefined when they can't be known. */
+const opened = (pattern: string, cwd: string, root: string) => expand(pattern, cwd, (path) => argOutside(path, false, root));
+
+/** Files a part writes outside the working folder: those always ask. `from`: the folders it may run in (foldersAfter). */
+export function writesOutside(part: CommandPart, root: string, from: string[] = [root]): string[] {
+  return part.writes.filter((w, i) => outside(w, root) || from.some((cwd) => opened(part.patterns.writes[i]!, cwd, root)?.some((f) => outside(f, root)) ?? true));
+}
+
+/** The links a part writes through to a place outside the folder; the files are inside by their names. */
+export function linksWritten(part: CommandPart, root: string, from: string[] = [root]): WayOut[] {
+  const links = new Links(root);
+  return from.flatMap((cwd) => part.patterns.writes.flatMap((w) => (opened(w, cwd, root) ?? []).flatMap((f) => links.wayOut(absolute(f, cwd)) ?? [])));
+}
+
+/** A word as an absolute path, its .. and its links as they are: what comes after a link's name is where it leads. */
+const absolute = (word: string, cwd: string) => (word.startsWith("/") ? word : `${cwd}/${word}`);
+
+/** The folders the next part of the line may run in: a cd goes to another, if it works and is not in a pipe. */
+export function foldersAfter(part: CommandPart, root: string, from: string[]): string[] {
+  if (!/^(cd|pushd)$/.test(part.words[0] ?? "")) return from;
+  const to = from.flatMap((cwd) => part.patterns.words.slice(1).flatMap((p, i) => (part.dynamic[i + 1] ? [] : (opened(p, cwd, root) ?? []))).map((w) => resolve(cwd, w)));
+  return [...new Set([...from, ...to.filter((dir) => !outside(dir, root) && existsSync(dir))])];
 }
 
 /**
@@ -217,14 +304,32 @@ export function writesOutside(part: CommandPart, root: string): string[] {
 const READERS = new Set(
   "ls pwd cat head tail wc stat file tree du df which whereis type echo printf whoami id hostname uname date uptime basename dirname realpath readlink sort uniq cut nl diff cmp comm grep egrep fgrep rg jq md5 md5sum shasum sha1sum sha256sum strings od hexdump ps true false test [ sleep cd column tr find".split(" "),
 );
-/** Options that make one of them write, delete or run another command. */
+/**
+ * Options that make one of them write, delete or run another command, or read the files another file names. One letter
+ * may come with others (sort -no out), and a long name may be cut (--outp=out).
+ */
 const UNSAFE: Record<string, RegExp> = {
   find: /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
-  sort: /^(-o|--output)/,
-  tree: /^-o$/,
-  rg: /^--pre/,
-  file: /^-C$/,
-  date: /^(-s|--set)/,
+  // --compress-program runs a program; --files0-from
+  sort: /^(-[^-]*o|--o|--co|--fil)/,
+  // -R writes a 00Tree.html in each folder
+  tree: /^-[^-]*[oR]/,
+  rg: /^--(pre|hostname-bin)/,
+  // -C writes a compiled magic file; -f, --files-from
+  file: /^(-[^-]*[Cf]|--co|--f)/,
+  wc: /^--f/,
+  du: /^--f/,
+  // -c checks the files of a list
+  ...Object.fromEntries("md5sum shasum sha1sum sha256sum".split(" ").map((sum) => [sum, /^(-[^-]*c|--c)/])),
+  // a program may import a file from anywhere: import "d" as $d {search:"/etc"}; -f has the program in a file
+  jq: /^(-[^-]*f|--from)|(?<!")\b(import|include)\s*["#@]/,
+  // -f prints the lines of a file that are no date; not the s of -Iseconds
+  date: /^(-[uRjn]*[sf]|--[sf])/,
+  hostname: /^(-[^-]*[Fb]|--[fb])/,
+  // the name of a variable may have a command in it: x[$(…)], even in quotes
+  test: /^-v$/,
+  "[": /^-v$/,
+  printf: /^-v/,
 };
 /** They do not read files: what they are given is text, not a path. */
 const NO_PATHS = new Set("echo printf which whereis type basename dirname sleep true false uname whoami id hostname date ps uptime pwd tr".split(" "));
@@ -236,9 +341,15 @@ const GIT_LISTS: Record<string, RegExp> = {
   remote: /^(-v|--verbose)$/,
 };
 
-/** A word given to a command, as a path (the value of --file=path too): is it outside? */
+/** A word given to a command, as a path (the value of --file=path and of -f../path too): is it outside? */
 function argOutside(word: string, dyn: boolean, root: string): boolean {
   if (dyn) return true;
+  if (/^-[^-]/.test(word)) {
+    if (/(^-[A-Za-z]+|\/)\.\.(\/|$)/.test(word)) return true;
+    // -f/etc/hosts, when it is there: the / of cut -d/ and of git log -Ssrc/a is not where a path starts
+    const path = /^-[A-Za-z]+(\/.+)/.exec(word)?.[1];
+    if (path && outside(path, root) && existsSync(path)) return true;
+  }
   const value = word.startsWith("-") ? (word.includes("=") ? word.slice(word.indexOf("=") + 1) : "") : word;
   if (!value || !/^[~\/]|(^|\/)\.\.(\/|$)/.test(value)) return false;
   return outside(value, root);
@@ -260,6 +371,8 @@ function gitReads(args: string[], dyn: boolean[], root: string): boolean {
   const restDyn = dyn.slice(i + 1);
   if (!sub || dyn[i]) return false;
   if (rest.some((a, k) => argOutside(a, restDyn[k]!, root) || /^--(output|ext-diff)/.test(a))) return false;
+  // git grep -O opens what it finds with a program
+  if (sub === "grep" && rest.some((a) => /^(-[^-]*O|--op)/.test(a))) return false;
   if (GIT_READ.has(sub)) return true;
   if (GIT_LISTS[sub]) return rest.every((a) => GIT_LISTS[sub]!.test(a));
   if (sub === "stash") return rest[0] === "list" || rest[0] === "show";
@@ -267,10 +380,101 @@ function gitReads(args: string[], dyn: boolean[], root: string): boolean {
   return false;
 }
 
-/** Whether a part only reads, inside the working folder: then it runs without asking, as in Claude Code. */
-export function readsOnly(part: CommandPart, root: string): boolean {
-  const { words, dynamic } = part;
-  if (!words.length || dynamic[0] || part.writes.length || part.reads.some((r) => outside(r, root))) return false;
+/**
+ * Whether a part only reads, inside the working folder: then it runs without asking, as in Claude Code. It is looked at
+ * as bash will run it, with its words opened, in each of the folders it may run in (`from`). Undefined when it does
+ * not; else the links in the folder that it goes through to a place outside, which are asked about.
+ */
+export function readsThrough(part: CommandPart, root: string, from: string[] = [root]): WayOut[] | undefined {
+  if (!part.words.length || part.dynamic[0] || part.writes.length) return undefined;
+  const links = new Links(root);
+  const ways = new Map<string, WayOut>();
+  for (const cwd of from) {
+    const files: string[] = [];
+    for (const r of part.patterns.reads) {
+      const given = opened(r, cwd, root);
+      if (!given || given.some((f) => outside(f, root))) return undefined;
+      files.push(...given);
+    }
+    const words: string[] = [];
+    /** The same words, by the one that was written: s* may be many. */
+    const written: string[][] = [];
+    const dynamic: boolean[] = [];
+    const listed: string[] = [];
+    for (const [i, p] of part.patterns.words.entries()) {
+      const dyn = part.dynamic[i]!;
+      const given = dyn ? [part.words[i]!] : opened(p, cwd, root);
+      // a wildcard lists a folder for any command, even one that reads no file: echo ../*
+      if (!given || (isWild(p) && given.some((w) => argOutside(w, dyn, root)))) return undefined;
+      words.push(...given);
+      written.push(given);
+      dynamic.push(...given.map(() => dyn));
+      if (isWild(p)) listed.push(...given.filter((w) => w.includes("/")).map(dirname));
+    }
+    if (!wordsRead(words, dynamic, root)) return undefined;
+    const found = linksFollowed(written, cwd, links);
+    if (!found) return undefined;
+    const read = [...files, ...listed, ...(NO_PATHS.has(words[0]!) ? [] : words.slice(1).flatMap(asPaths))];
+    for (const way of [...found, ...read.flatMap((w) => links.wayOut(absolute(w, cwd)) ?? [])]) if (!ways.has(way.to)) ways.set(way.to, way);
+  }
+  return [...ways.values()];
+}
+
+/** Whether a part only reads, and nothing outside the folder, not even by a link. */
+export const readsOnly = (part: CommandPart, root: string, from?: string[]): boolean => readsThrough(part, root, from)?.length === 0;
+
+/** What a word may name: itself (after a --, also with a - first), or the value of an option (--file=path, -fpath, -rfpath). */
+function asPaths(word: string): string[] {
+  if (!word.startsWith("-")) return [word];
+  if (word.includes("=")) return [word, word.slice(word.indexOf("=") + 1)];
+  const letters = word.startsWith("--") ? 0 : (/^-[A-Za-z]*/.exec(word)![0].length);
+  return [word, ...Array.from({ length: Math.max(0, letters - 1) }, (_, k) => word.slice(k + 2)).filter(Boolean)];
+}
+
+/** Options that make a command follow the links it finds in the folders it goes through; diff always does. */
+const FOLLOWS: Record<string, RegExp> = {
+  grep: /^(-[^-]*R|--der)/,
+  rg: /^(-[^-]*L|--follow)/,
+  find: /^(-[^-]*L|-follow)$/,
+  ls: /^(-[^-]*L|--dereference)/,
+  tree: /^-[^-]*l/,
+  du: /^(-[^-]*L|--dereference)/,
+  diff: /^/,
+};
+
+/** The grep of macOS follows links only with -S: its -R is -r, and any project with a .venv has a link out. */
+const followed = (cmd: string): RegExp | undefined => (!/^[ef]?grep$/.test(cmd) ? FOLLOWS[cmd] : process.platform === "darwin" && Bun.which(cmd)?.startsWith("/usr/bin/") ? /^-[^-]*S/ : FOLLOWS.grep);
+
+/** Letters of their options that take no value. After any other option a word may be its value: rg -A 3, tree -I dist. */
+const NO_VALUE: Record<string, RegExp> = {
+  grep: /^-[RSrnilLwcohHvxsqEFPaI]+$/,
+  rg: /^-[LnilwcovxsSNHIFPau]+$/,
+  find: /^-[HLPEXdsx]+$/,
+  ls: /^-[LRlahHdA1trSFskpiG]+$/,
+  tree: /^-[ladfipsughDtrcCAnFxJ]+$/,
+  du: /^-[LsHhakcxmPl]+$/,
+  diff: /^-[rquNaBbw]+$/,
+};
+
+/**
+ * The links out of the folder that a command finds on its way, when it follows them; undefined when they can't be all
+ * looked at. `words`: what each word written opened into. Given no path, the command goes through the folder it is in,
+ * and a word that is also a name there may not be one: in rg -L src, src is what it looks for.
+ */
+function linksFollowed(words: string[][], cwd: string, links: Links): WayOut[] | undefined {
+  const [[cmd, ...more], ...rest] = words as [[string, ...string[]], ...string[][]];
+  const args = more.length ? [more, ...rest] : rest;
+  const option = followed(cmd);
+  if (!option || !args.flat().some((a) => option.test(a))) return [];
+  const search = /grep$|^rg$/.test(cmd);
+  const letters = NO_VALUE[/grep$/.test(cmd) ? "grep" : cmd];
+  const takesNone = (w: string) => !w.startsWith("-") || w === "--" || (w.startsWith("--") ? w.includes("=") || option.test(w) : !!letters?.test(w));
+  const sure = args.filter((a, i) => !a.some((w) => w.startsWith("-")) && (args[i - 1] ?? []).every(takesNone)).length;
+  const given = args.flat().map((a) => absolute(a, cwd)).filter((a) => existsSync(a));
+  return links.waysOutOf(given.length && sure > (search ? 1 : 0) ? given : [cwd, ...given]);
+}
+
+function wordsRead(words: string[], dynamic: boolean[], root: string): boolean {
   const [cmd, ...args] = words as [string, ...string[]];
   const dyn = dynamic.slice(1);
   if (cmd === "git") return gitReads(args, dyn, root);

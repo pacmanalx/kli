@@ -199,6 +199,10 @@ test("an MCP tool asks first, with its arguments; 'always' is for that tool, in 
   expect(asked).toHaveLength(1);
   await ws.run(call("mcp__fake__structured", {}));
   expect(asked).toHaveLength(2);
+  // a new session asks again
+  ws.forget();
+  await ws.run(call("mcp__fake__echo", { text: "c" }));
+  expect(asked).toHaveLength(3);
 });
 
 test("'No' stops the turn; 'allow' in the config lets a tool run without asking; plan mode has no MCP tools", async () => {

@@ -42,7 +42,12 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 
 - **Livre:** ler, procurar e listar dentro da pasta. Também é livre o comando que só lê (`readsOnly` em `shell.ts`),
   desde que todo caminho (`~`, `/`, `..`) fique dentro da pasta, nada seja gravado com `>`, nada entre com `<` de
-  fora e nenhuma palavra seja `$variável`.
+  fora e nenhuma palavra seja `$variável`. O que se confere são as palavras **como o bash as abre** (chaves, `~`,
+  curingas: `src/core/expand.ts`), em cada pasta em que a parte pode rodar (`foldersAfter`, por causa do `cd`). Nunca
+  confira o texto de uma palavra: use o `patterns` da `CommandPart`, que guarda o que estava entre aspas atrás de uma
+  `\`. Na dúvida entre versões do bash, o `expand` dá as palavras de todas: uma a mais só pergunta à toa, uma a menos
+  deixa passar. Mudou o `parseCommand` ou o `expand`? Sorteie palavras e linhas e compare com o bash do Mac (3.2) e o do
+  Linux (5), e confira que o sorteio acha o furo no código de antes (16/12/2026).
 - **Pergunta antes:** Write, Edit e Bash, mostrando a diferença ou o comando. As respostas são três:
   - **Yes**;
   - **Yes, allow all edits** (num comando, **don't ask again … for**);
@@ -62,7 +67,23 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   olhar, não só o `path`: o padrão do `Glob` também sai da pasta (`../*`, `/etc/*`, `*/../../x`; até a 1.6.3 saía sem
   perguntar). Por isso o `..` dele é resolvido antes, pelo nome (`posix.normalize`), e o `globPlace` diz onde a busca
   começa: o que se pergunta e o que se percorre são o mesmo. Um parâmetro novo que leve a outro lugar passa pelo
-  `where` e pelo `outside`.
+  `where` e pelo `looks`.
+- **Link que leva para fora** (Kli 1.6.5, decisão do Alexandre em 16/12/2026: "o kli deve perguntar a primeira vez, se
+  escolhermos pra sessão ele guarda a autorização para a sessão"): escopo `links`, com os `links` do pedido (o link,
+  aonde leva, se é para gravar). `src/core/links.ts` segue o caminho como o sistema segue, um nome de cada vez.
+  - A autorização (`Workspace.passes`) é do **lugar** aonde o link leva, nunca do nome dele: um link trocado pergunta de
+    novo. Ler não libera gravar. Ela vale também nos runbooks e, só para ler, nos nós das stacks, que não perguntam.
+  - Ferramenta nova que abre um caminho passa pelo `looks` (ler) ou pelo `writes` (gravar); comando novo entre os que só
+    leem, pelo `FOLLOWS` se tiver uma opção que segue links. Quem anda pelas pastas (`walkGlob`, `rg`) não segue link
+    que não foi pedido pelo nome.
+  - Um comando que segue links sem receber um caminho percorre a pasta inteira. Uma palavra só conta como caminho quando é
+    certo que é um (`linksFollowed`): a primeira do `rg` e do `grep` é o texto, e a que vem depois de uma opção fora do
+    `NO_VALUE` pode ser o valor dela. Até 16/12/2026 o `rg -L src` lia pelos links sem perguntar, porque havia uma pasta
+    `src`. Opção nova no `NO_VALUE`: só se ela nunca recebe valor, no Mac e no Linux.
+- **O `/new` troca a sessão** (decisão do Alexandre, 16/12/2026: "sim pois troca a sessão"): o `Workspace.forget` esquece
+  o que foi liberado (edições, comandos, links, MCP) e os arquivos lidos. O modo do Shift+Tab fica. Autorização nova que
+  valha "para a sessão" entra no `forget` e no teste dele; a lista dos links é esvaziada, nunca trocada, porque as stacks
+  e os runbooks usam a mesma.
 - **Com um editor ligado** (seção 8), a pergunta de um Write ou de um Edit também abre a diferença no editor, e vale
   a primeira resposta, a do terminal ou a do editor (`Workspace.answer`): a outra se fecha. O editor só pergunta quando
   a tela perguntaria; ele nunca afrouxa nada: não tem o "allow all edits", não vê os comandos e, fechada a aba sem
@@ -76,7 +97,10 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   corpo com `&&`, `$`, aspas ou redirecionamento, um do `EXACT`, um `NOME=valor` nem um runtime sozinho (`node`,
   `bun`, `npx`). A recusa e a nota do nó dizem o que roda e com que comando os testes rodam.
 - **Para pôr um comando na lista dos que só leem:** ele precisa de fato só ler. As opções que gravam ou rodam código
-  vão em `UNSAFE` (`find -exec`, `sort -o`, `rg --pre`...). O teste entra nos dois sentidos em
+  vão em `UNSAFE` (`find -exec`, `sort -o`, `rg --pre`...), com as outras formas de escrever cada uma: junto de outras
+  letras (`-no`) e com o nome longo cortado (`--outp=`). A que lê os arquivos que outro arquivo cita (`file -f`,
+  `shasum -c`, `--files0-from`) também vai lá. Rode a opção de verdade, no Mac e no Linux, antes de pôr ou
+  de deixar de fora (`git log --outp=` não grava, por exemplo). O teste entra nos dois sentidos em
   `test/shell.test.ts`.
 
 ## 4. Comandos

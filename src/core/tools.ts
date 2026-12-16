@@ -6,7 +6,8 @@ import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
 import { globPlace, isDenied, walkGlob } from "./glob.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
-import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
+import { Links, within, type WayOut } from "./links.ts";
+import { covers, foldersAfter, linksWritten, parseCommand, readsThrough, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
 import { LIST_RESOURCES, READ_RESOURCE, type McpHub } from "./mcp/hub.ts";
 import type { CliJobLike, ToolSpec } from "./providers/provider.ts";
 import type { ToolCall } from "./types.ts";
@@ -18,6 +19,11 @@ import type { ToolCall } from "./types.ts";
  */
 export type PermissionMode = "default" | "acceptEdits" | "plan";
 export const MODES: PermissionMode[] = ["default", "acceptEdits", "plan"];
+
+/** A link in the folder that a tool goes through to a place outside it, to read or to write there. */
+export interface Passage extends WayOut {
+  write: boolean;
+}
 
 export interface PermissionRequest {
   tool: string;
@@ -32,11 +38,14 @@ export interface PermissionRequest {
   input?: string;
   /** How to let it through without a question, said when there is no one to ask. */
   hint?: string;
+  /** The links it goes through to places outside the folder. "Don't ask again", when there is one, covers them too. */
+  links?: Passage[];
   /**
-   * What "don't ask again" would cover in this session: every edit, the commands that start like this one (each
-   * part of a line joined by && ; |), or nothing (outside the folder, or a command that can hide another: `why`).
+   * What "don't ask again" would cover in this session: every edit, where its links lead, the commands that start like
+   * this one (each part of a line joined by && ; |), or nothing (outside the folder, or a command that can hide
+   * another: `why`).
    */
-  scope: { kind: "edits" } | { kind: "command"; rules: CommandRule[] } | { kind: "mcp"; server: string; tool: string } | { kind: "outside" } | { kind: "once"; why: string };
+  scope: { kind: "edits" } | { kind: "links" } | { kind: "command"; rules: CommandRule[] } | { kind: "mcp"; server: string; tool: string } | { kind: "outside" } | { kind: "once"; why: string };
 }
 export type Answer = "yes" | "always" | "no";
 
@@ -190,6 +199,21 @@ const skipped = (paths: string[]) => (paths.length ? `\n… not searched, no per
 /** The same in the line for people. */
 const skippedCount = (n: number) => (n ? ` · ${n} not readable` : "");
 
+const tilde = (path: string) => path.replace(homedir(), "~");
+const some = (names: string[]) => `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+
+/** Where the links of a question lead: "vendor leads to ~/shared, outside the folder". */
+export const describeLinks = (links: Passage[]): string => `${some(links.map((l) => `${l.link} leads to ${tilde(l.to)}`))}, outside the folder`;
+
+/** What "don't ask again" lets for them: "what vendor leads to", "writing where vendor leads"; after a command's rules, "this link (read)". */
+export function describePasses(links: Passage[], afterRules = false): string {
+  const [read, write] = [links.some((l) => !l.write), links.some((l) => l.write)];
+  const one = links.length === 1;
+  if (afterRules) return `${one ? "this link" : "these links"} (${[...(read ? ["read"] : []), ...(write ? ["write"] : [])].join(" and ")})`;
+  const where = one ? `${links[0]!.link} leads` : "these links lead";
+  return !write ? `what ${where} to` : `${read ? "reading and writing" : "writing"} where ${where}`;
+}
+
 /** The working folder and what has been allowed in it during the session. */
 export class Workspace {
   mode: PermissionMode = "default";
@@ -215,6 +239,11 @@ export class Workspace {
   private asking: Promise<void> = Promise.resolve();
   /** The commands allowed for the session ("don't ask again"). */
   readonly rules: CommandRule[] = [];
+  /**
+   * Where the links of the folder may lead without a question for the rest of the session: by the place, so that a
+   * link changed to lead elsewhere asks again. To write there lets it be read too.
+   */
+  passes: Passage[] = [];
   /** The MCP servers of the session, whose tools the model gets besides these (not in plan mode). */
   mcp?: McpHub;
   /** The MCP tools allowed for the session ("don't ask again"), as server/tool. */
@@ -239,6 +268,19 @@ export class Workspace {
     private readonly userDir?: string,
   ) {
     this.reader = new InstructionReader(root);
+  }
+
+  /**
+   * A new session: what the person allowed in the last one is asked again, also by a runbook still running, and a file
+   * is read before it changes. The mode stays: it is on the screen, and Shift+Tab is how it changes.
+   */
+  forget(): void {
+    this.edits = false;
+    this.rules.length = 0;
+    // emptied, not replaced: the stacks and the runbooks have this same list
+    this.passes.length = 0;
+    this.mcpAllowed.clear();
+    this.read.clear();
   }
 
   /** The instruction files for a new session, read again from the disk: the person's, then each folder down to here. */
@@ -276,7 +318,7 @@ export class Workspace {
     const abs = resolve(this.root, raw);
     const rel = relative(this.root, abs);
     const inside = !rel.startsWith("..") && !isAbsolute(rel);
-    return { abs, shown: inside ? rel || "." : abs.replace(homedir(), "~"), inside };
+    return { abs, shown: inside ? rel || "." : tilde(abs), inside };
   }
 
   /** A short form of a call, for the screen: Read(src/x.ts), Bash(npm test). */
@@ -299,17 +341,20 @@ export class Workspace {
   private async allowed(request: PermissionRequest, signal?: AbortSignal): Promise<ToolResult | undefined> {
     if (signal?.aborted) return STOPPED;
     const s = request.scope;
+    const links = request.links ?? [];
     if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
+    if (s.kind === "links" && links.every((l) => this.passed(l))) return;
     if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
     if (!this.ask) {
       const way = s.kind !== "edits" ? undefined : (this.editsWay ?? (this.alone === undefined ? "with --permission-mode acceptEdits, file edits go through" : undefined));
-      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission, and ${this.alone ?? "there is no terminal to ask (run kli interactively)"}${way ? `; ${way}` : ""}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
+      return { ok: false, denied: true, output: `Not allowed: ${request.title} needs the person's permission${links.length ? ` (${describeLinks(links)})` : ""}, and ${this.alone ?? "there is no terminal to ask (run kli interactively)"}${way ? `; ${way}` : ""}.${request.hint ? ` ${request.hint}` : ""}`, summary: "needs permission" };
     }
     return this.inTurn(async () => {
       if (signal?.aborted) return STOPPED;
       // an "always" to the question before may already cover this one
       if (s.kind === "edits" && (this.mode === "acceptEdits" || this.edits)) return;
-      if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r)))) return;
+      if (s.kind === "links" && links.every((l) => this.passed(l))) return;
+      if (s.kind === "command" && s.rules.every((r) => this.rules.some((had) => sameRule(had, r))) && links.every((l) => this.passed(l))) return;
       if (s.kind === "mcp" && this.mcpAllowed.has(`${s.server}/${s.tool}`)) return;
       const answer = await this.answer(request, signal);
       if (signal?.aborted) return STOPPED;
@@ -318,6 +363,7 @@ export class Workspace {
         if (s.kind === "edits") this.edits = true;
         if (s.kind === "command") this.rules.push(...s.rules.filter((r) => !this.rules.some((had) => sameRule(had, r))));
         if (s.kind === "mcp") this.mcpAllowed.add(`${s.server}/${s.tool}`);
+        this.passes.push(...links.filter((l) => !this.passed(l)));
       }
     });
   }
@@ -418,14 +464,39 @@ export class Workspace {
     }
   }
 
-  private async outside(tool: string, shown: string, inside: boolean, signal?: AbortSignal): Promise<ToolResult | undefined> {
-    if (inside) return signal?.aborted ? STOPPED : undefined;
-    return this.allowed({ tool, title: `${tool} ${shown}, outside the working folder`, scope: { kind: "outside" } }, signal);
+  /** A link's place, as the person knows it: with no root before it, and its .. as written. */
+  private passage(way: WayOut, write: boolean): Passage {
+    return { link: way.link.startsWith(`${this.root}/`) ? way.link.slice(this.root.length + 1) : tilde(way.link), to: way.to, write };
+  }
+
+  private passed(l: Passage): boolean {
+    return this.passes.some((p) => within(l.to, p.to) && (p.write || !l.write));
+  }
+
+  /**
+   * Before a tool looks at a path: outside the folder by its name, it always asks; by a link, it asks until the person
+   * lets that place for the session. `links` and `here` are of one call that looks at many (Glob): a yes is for all of it.
+   */
+  private async looks(tool: string, place: { abs: string; shown: string; inside: boolean }, signal?: AbortSignal, links = new Links(this.root), here: Passage[] = []): Promise<ToolResult | undefined> {
+    if (!place.inside) return this.allowed({ tool, title: `${tool} ${place.shown}, outside the working folder`, scope: { kind: "outside" } }, signal);
+    const way = links.wayOut(place.abs);
+    if (!way || here.some((l) => within(way.to, l.to))) return signal?.aborted ? STOPPED : undefined;
+    const link = this.passage(way, false);
+    const stop = await this.allowed({ tool, title: `${tool} ${place.shown}`, links: [link], scope: { kind: "links" } }, signal);
+    if (!stop) here.push(link);
+    return stop;
+  }
+
+  /** Whether a file to be written is the folder's, outside it, or where one of its links leads. */
+  private writes(abs: string, inside: boolean): Pick<PermissionRequest, "scope" | "links"> {
+    const way = inside ? new Links(this.root).wayOut(abs) : undefined;
+    return way ? { links: [this.passage(way, true)], scope: { kind: "links" } } : { scope: { kind: inside ? "edits" : "outside" } };
   }
 
   private async readFile(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
-    const { abs, shown, inside } = this.where(i.file_path);
-    const stop = await this.outside("Read", shown, inside, signal);
+    const place = this.where(i.file_path);
+    const { abs, shown } = place;
+    const stop = await this.looks("Read", place, signal);
     if (stop) return stop;
     if (!existsSync(abs)) return { ok: false, output: `File not found: ${shown}`, summary: "not found" };
     if (statSync(abs).isDirectory()) return { ok: false, output: `${shown} is a folder: use Glob to list it`, summary: "is a folder" };
@@ -462,7 +533,7 @@ export class Workspace {
     if (exists && !this.read.has(abs)) return { ok: false, output: `${shown} already exists and was not read in this session: Read it first, then Write or Edit it.`, summary: "read it first" };
     const before = exists ? readFileSync(abs, "utf8") : "";
     const diff = lineDiff(before, content);
-    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, file: { path: abs, before, after: content }, scope: inside ? { kind: "edits" } : { kind: "outside" } }, signal);
+    const stop = await this.allowed({ tool: "Write", title: `${exists ? "Overwrite" : "Create"} ${shown}`, diff, file: { path: abs, before, after: content }, ...this.writes(abs, inside) }, signal);
     if (stop) return { ...stop, diff };
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
@@ -497,7 +568,7 @@ export class Workspace {
     if (count > 1 && !i.replace_all) return { ok: false, output: `old_string appears ${count} times in ${shown}: give more surrounding text to make it unique, or set replace_all.`, summary: `found ${count} times` };
     const after = i.replace_all ? before.split(old).join(next) : before.replace(old, () => next);
     const diff = lineDiff(before, after);
-    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, file: { path: abs, before, after }, scope: inside ? { kind: "edits" } : { kind: "outside" } }, signal);
+    const stop = await this.allowed({ tool: "Edit", title: `Edit ${shown}`, diff, file: { path: abs, before, after }, ...this.writes(abs, inside) }, signal);
     if (stop) return { ...stop, diff };
     writeFileSync(abs, after);
     const { added, removed } = diffCount(diff);
@@ -509,7 +580,7 @@ export class Workspace {
     if (!this.editor) return { ok: false, output: "No editor is linked to Kli now, so there are no editor problems to read: run the project's checks with Bash instead.", summary: "no editor linked" };
     const one = i.file_path !== undefined && i.file_path !== "" ? this.where(i.file_path) : undefined;
     if (one) {
-      const stop = await this.outside("Diagnostics", one.shown, one.inside, signal);
+      const stop = await this.looks("Diagnostics", one, signal);
       if (stop) return stop;
     }
     const files = (await this.editor.diagnostics(one?.abs))
@@ -531,20 +602,30 @@ export class Workspace {
 
   private async glob(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const from = this.where(i.path ?? ".");
-    const { abs } = from;
-    // the pattern can leave the folder too (../*, /etc/*): its ".." are worked out by name, as in every path, and the
-    // walk goes where the question says
-    const pattern = posix.normalize(String(i.pattern ?? "**/*"));
+    let { abs } = from;
+    // the pattern can leave the folder too (../*, /etc/*): its ".." are worked out by name, as in every path (above a
+    // link is the folder it is in, not the one over where it leads), and the walk goes where the question says
+    let pattern = posix.normalize(String(i.pattern ?? "**/*"));
+    for (; /^\.\.(\/|$)/.test(pattern); pattern = pattern.slice(3) || ".") abs = dirname(abs);
+    const top = this.where(abs);
     const place = this.where(resolve(abs, globPlace(pattern)));
-    const { shown, inside } = place.inside ? from : place;
-    const stop = await this.outside("Glob", shown, inside, signal);
+    const start = !place.inside || (from.inside && !top.inside) ? place : from.inside ? top : from;
+    const links = new Links(this.root);
+    const here: Passage[] = [];
+    let stop = await this.looks("Glob", start, signal, links, here);
     if (stop) return stop;
+    // the links the pattern names (vendor/*, */vendor/*) are known only on the way; outside, the question was the place
+    const enter = async (path: string) => {
+      const next = this.where(resolve(abs, path));
+      stop = next.inside ? await this.looks("Glob", next, signal, links, here) : undefined;
+      return !stop;
+    };
     const denied = new Set<string>();
     const deny = (path: string) => void denied.add(this.where(resolve(abs, path)).shown);
     // folders too (src/), so listing a folder with * shows what is in it
     const walk = async () => {
       const all: { path: string; mtime: number; folder: boolean }[] = [];
-      for await (const { path } of walkGlob(pattern, abs, deny, signal)) {
+      for await (const { path } of walkGlob(pattern, abs, deny, signal, enter)) {
         let st;
         try {
           st = statSync(resolve(abs, path));
@@ -560,6 +641,7 @@ export class Workspace {
     // the walk ends at the stop, but not while a folder does not answer (a network disk that is gone): the call leaves it
     const found = await unlessStopped(walk(), signal);
     if (!found || signal?.aborted) return STOPPED;
+    if (stop) return stop;
     found.sort((a, b) => b.mtime - a.mtime);
     const shownPaths = found.slice(0, 200).map((f) => this.where(resolve(abs, f.path)).shown + (f.folder ? "/" : ""));
     const more = found.length > 200 ? `\n… ${found.length - 200} more` : "";
@@ -570,14 +652,16 @@ export class Workspace {
   }
 
   private async grep(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
-    const { abs, shown, inside } = this.where(i.path ?? ".");
-    const stop = await this.outside("Grep", shown, inside, signal);
+    const place = this.where(i.path ?? ".");
+    const { abs, shown } = place;
+    const stop = await this.looks("Grep", place, signal);
     if (stop) return stop;
     const mode = String(i.output_mode ?? "files_with_matches");
     const rg = Bun.which("rg");
     if (!rg) return { ok: false, output: "ripgrep (rg) is not installed: use Glob and Read, or Bash with grep", summary: "rg not installed" };
     // `literal` is a runbook's grep(): a text (often a model's), not a pattern ("bash()" would be a broken one)
-    const args = [rg, "--color=never", ...(mode === "content" ? ["-n"] : mode === "count" ? ["-c"] : ["-l"]), ...(i.literal ? ["-F"] : []), ...(i.glob ? ["--glob", String(i.glob)] : []), "--", String(i.pattern ?? ""), abs];
+    // a link it finds is not followed, whatever the person's own ripgreprc says
+    const args = [rg, "--color=never", "--no-follow", ...(mode === "content" ? ["-n"] : mode === "count" ? ["-c"] : ["-l"]), ...(i.literal ? ["-F"] : []), ...(i.glob ? ["--glob", String(i.glob)] : []), "--", String(i.pattern ?? ""), abs];
     const proc = Bun.spawn(args, { cwd: this.root, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const kill = () => proc.kill();
     signal?.addEventListener("abort", kill);
@@ -603,27 +687,39 @@ export class Workspace {
     if (signal?.aborted) return STOPPED;
     const title = `Run ${command.length > 60 ? command.slice(0, 59) + "…" : command}`;
     const parsed = parseCommand(command);
+    let from = [this.root];
+    const parts = "opaque" in parsed ? [] : parsed.parts.map((part) => {
+      const here = from;
+      from = foldersAfter(part, this.root, from);
+      return { part, from: here, reads: readsThrough(part, this.root, here) };
+    });
     // plan mode runs only what reads
-    if (this.mode === "plan" && ("opaque" in parsed || !parsed.parts.every((p) => readsOnly(p, this.root))))
+    if (this.mode === "plan" && ("opaque" in parsed || !parts.every((p) => p.reads)))
       return { ok: false, output: "Plan mode only runs commands that read inside the folder (ls, cat, git status, git log…). Describe what you would run instead.", summary: "plan mode: read only" };
     if ("opaque" in parsed) return this.allowed({ tool: "Bash", title, command, scope: { kind: "once", why: `it has ${parsed.opaque}` } }, signal);
     const rules: CommandRule[] = [];
+    const links: Passage[] = [];
+    const through = (ways: WayOut[], write: boolean) => links.push(...ways.map((w) => this.passage(w, write)).filter((l) => !this.passed(l) && !links.some((had) => had.to === l.to && had.write === write)));
     let why = "";
-    for (const part of parsed.parts) {
+    for (const { part, from, reads } of parts) {
       // reading inside the folder needs no permission, by a tool or by a command
-      if (readsOnly(part, this.root)) continue;
-      const outside = writesOutside(part, this.root);
+      if (reads) {
+        through(reads, false);
+        continue;
+      }
+      const outside = writesOutside(part, this.root, from);
       if (outside.length) {
         why = `it writes ${outside[0]}, outside the folder`;
         continue;
       }
+      through(linksWritten(part, this.root, from), true);
       if (this.rules.some((r) => covers(r, part))) continue;
       const rule = ruleFor(part);
       if (!rule) why ||= "a word in it comes from a variable";
       else if (!rules.some((r) => sameRule(r, rule))) rules.push(rule);
     }
-    if (!why && !rules.length) return;
-    return this.allowed({ tool: "Bash", title, command, scope: why ? { kind: "once", why } : { kind: "command", rules } }, signal);
+    if (!why && !rules.length && !links.length) return;
+    return this.allowed({ tool: "Bash", title, command, ...(links.length && { links }), scope: why ? { kind: "once", why } : rules.length ? { kind: "command", rules } : { kind: "links" } }, signal);
   }
 
   private async bash(i: Record<string, unknown>, signal?: AbortSignal, onOutput?: (chunk: string) => void): Promise<ToolResult> {
@@ -677,8 +773,9 @@ export class Workspace {
 
   /** The file's text; outside the folder, it asks. */
   async readText(path: string, signal?: AbortSignal): Promise<{ text?: string; result: ToolResult }> {
-    const { abs, shown, inside } = this.where(path);
-    const stop = await this.outside("Read", shown, inside, signal);
+    const place = this.where(path);
+    const { abs, shown } = place;
+    const stop = await this.looks("Read", place, signal);
     if (stop) return { result: stop };
     if (!existsSync(abs)) return { result: { ok: false, output: `File not found: ${shown}`, summary: "not found" } };
     if (statSync(abs).isDirectory()) return { result: { ok: false, output: `${shown} is a folder`, summary: "is a folder" } };
@@ -704,13 +801,18 @@ export class Workspace {
     if (isAbsolute(pattern) || pattern.split("/").includes(".."))
       return { result: { ok: false, output: `glob() looks inside the folder: ${pattern} is outside it`, summary: "outside the folder" } };
     let denied = 0;
+    const links = new Links(this.root);
+    const here: Passage[] = [];
+    let stop: ToolResult | undefined;
+    const enter = async (path: string) => !(stop = await this.looks("Glob", this.where(path), signal, links, here));
     const walk = async () => {
       const all: string[] = [];
-      for await (const { path, file } of walkGlob(pattern, this.root, () => denied++, signal)) if (file) all.push(path);
+      for await (const { path, file } of walkGlob(pattern, this.root, () => denied++, signal, enter)) if (file) all.push(path);
       return all;
     };
     const paths = await unlessStopped(walk(), signal);
     if (!paths || signal?.aborted) return { result: STOPPED };
+    if (stop) return { result: stop };
     paths.sort();
     return { paths, result: { ok: true, output: "", summary: `Found ${paths.length} file${paths.length === 1 ? "" : "s"}${skippedCount(denied)}` } };
   }
