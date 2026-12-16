@@ -1216,6 +1216,7 @@ export class RunbookRunner {
           ws.ask = home.ask;
           ws.alone = home.alone;
           ws.editsWay = home.editsWay;
+          ws.passes = home.passes;
           this.ws = ws;
         }
         const started = performance.now();
@@ -1472,6 +1473,7 @@ export class RunbookRunner {
         ws.ask = this.ws.ask;
         ws.alone = this.ws.alone;
         ws.editsWay = this.ws.editsWay;
+        ws.passes = this.ws.passes;
         // the MCP servers stay: a folder inside is still the person's
         ws.mcp = this.ws.mcp;
         this.ws = ws;
@@ -2074,7 +2076,7 @@ export class RunbookRunner {
    */
   private async askStack(name: string, r: AskRequest, line: number): Promise<Decision> {
     const prompt = stackPrompt(r);
-    const runner = new StackRunner(this.o.router, this.sink(line), name, markerStack(this.o.config, name), { instructions: this.o.config.instructions, root: this.ws.root, sources: this.o.config.sources });
+    const runner = new StackRunner(this.o.router, this.sink(line), name, markerStack(this.o.config, name), { instructions: this.o.config.instructions, root: this.ws.root, passes: this.ws.passes, sources: this.o.config.sources });
     const d: Decision = { asked: prompt, raw: "", model: `stack ${name}`, ms: 0, retried: false, ...(r.think && { think: r.think }), inputTokens: 0, outputTokens: 0, thinkingTokens: 0, costUsd: 0 };
     const read = r.think === "cot" ? readReasoned : readAnswer;
     const send = async (text: string) => {

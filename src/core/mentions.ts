@@ -132,7 +132,7 @@ function whyNot(m: Mention, r: ToolResult, workspace: Workspace): string {
   if (!r.denied) return r.output;
   // with no one to ask (kli -p), how it goes through
   if (m.resource) return r.output;
-  return `${m.text} is outside the working folder, and there is no terminal to ask you: run kli in its folder${m.folder ? "" : `, or pipe it in (cat ${workspace.where(m.path).shown} | kli "…")`}`;
+  return `${m.text} ${workspace.where(m.path).inside ? "leads" : "is"} outside the working folder, and there is no terminal to ask you: run kli in its folder${m.folder ? "" : `, or pipe it in (cat ${workspace.where(m.path).shown} | kli "…")`}`;
 }
 
 /**

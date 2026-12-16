@@ -33,9 +33,10 @@ interface Part {
  * The paths under `cwd` that match `pattern`, the folders nearer to it first. A folder this user may not read goes to
  * `onDenied` and the walk goes on: the scan of Bun.Glob ends there with an error, and no path at all. Only `cwd` itself
  * fails when it cannot be read. The rest is as in that scan: hidden names only where the pattern has the dot, links
- * given and not followed. Nothing in node_modules or .git, as in every search of Kli.
+ * given and not followed, but for the ones the pattern names: `enter` is asked about each folder it names before the walk
+ * goes in, and a no ends it. Nothing in node_modules or .git, as in every search of Kli.
  */
-export async function* walkGlob(pattern: string, cwd: string, onDenied: (path: string) => void, signal?: AbortSignal): AsyncGenerator<{ path: string; file: boolean }> {
+export async function* walkGlob(pattern: string, cwd: string, onDenied: (path: string) => void, signal?: AbortSignal, enter?: (path: string) => Promise<boolean>): AsyncGenerator<{ path: string; file: boolean }> {
   const parts = pattern.split("/").filter(Boolean).map((text): Part => {
     const hidden = text.startsWith(".");
     if (text === "**") return { deep: true, hidden };
@@ -58,6 +59,7 @@ export async function* walkGlob(pattern: string, cwd: string, onDenied: (path: s
     try {
       if (name) {
         if (SKIPPED.has(name)) continue;
+        if (at[0]! < last && enter && !(await enter(dir + name))) return;
         const is = await stat(abs + name);
         if (at[0]! < last) is.isDirectory() && queue.push({ dir: `${dir}${name}/`, at: from(at[0]! + 1) });
         else if (!foldersOnly || is.isDirectory()) yield { path: dir + name, file: is.isFile() };

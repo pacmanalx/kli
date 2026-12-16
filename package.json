@@ -1,6 +1,6 @@
 {
   "name": "kli",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "Kli (כלי): one terminal for every inference source you have (local servers, other machines over SSH, APIs and coding CLIs), and model stacks that answer as one",
   "license": "MIT",
   "repository": {

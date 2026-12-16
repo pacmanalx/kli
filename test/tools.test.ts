@@ -1,11 +1,11 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffCount, lineDiff } from "../src/core/diff.ts";
 import { walkGlob } from "../src/core/glob.ts";
-import { sameButSpaces, Workspace, type Answer, type PermissionRequest } from "../src/core/tools.ts";
+import { describeLinks, describePasses, sameButSpaces, Workspace, type Answer, type PermissionRequest } from "../src/core/tools.ts";
 
 const base = mkdtempSync(join(tmpdir(), "kli-tools-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -333,6 +333,155 @@ test("a link's name with .. after it is the folder it is in, not the one it lead
   writeFileSync(join(root, "a.txt"), "");
   symlinkSync(join(far, "alvo"), join(root, "atalho"));
   expect((await ws.run(call("Glob", { pattern: "atalho/../*.txt" }))).output).toBe("a.txt");
+  expect(asked).toEqual([]);
+});
+
+/** A folder with links that leave it, the place they lead to beside it, and one that stays. */
+function linked(answers: Answer[] = []) {
+  const w = workspace(answers);
+  const far = `${w.root}-longe`;
+  for (const f of [join(far, "nota.txt"), join(far, "sub/c.ts"), join(w.root, "src/a.ts"), join(w.root, "lib/b.ts")]) {
+    mkdirSync(join(f, ".."), { recursive: true });
+    writeFileSync(f, "segredo\n");
+  }
+  symlinkSync(far, join(w.root, "vendor"));
+  symlinkSync(far, join(w.root, "src/longe"));
+  symlinkSync(join(far, "nota.txt"), join(w.root, "nota.txt"));
+  symlinkSync(join(far, "novo.txt"), join(w.root, "quebrado"));
+  symlinkSync("../lib", join(w.root, "src/lib"));
+  return { ...w, far, real: realpathSync(far) };
+}
+
+test("a link that leads out of the folder asks, with where it leads; 'always' lets that place for the session", async () => {
+  const { ws, asked, real } = linked(["no", "yes", "always"]);
+  const read = () => ws.run(call("Read", { file_path: "vendor/nota.txt" }));
+  expect(await read()).toMatchObject({ ok: false, refused: true });
+  expect(asked[0]).toEqual({ tool: "Read", title: "Read vendor/nota.txt", links: [{ link: "vendor", to: real, write: false }], scope: { kind: "links" } });
+  expect(describeLinks(asked[0]!.links!)).toBe(`vendor leads to ${real.replace(homedir(), "~")}, outside the folder`);
+  // a yes is for once; the session's is for every way to read that place: other tools, commands, another link to it
+  expect((await read()).ok).toBe(true);
+  expect((await read()).ok).toBe(true);
+  expect(asked.length).toBe(3);
+  for (const c of [call("Read", { file_path: "vendor/sub/c.ts" }), call("Read", { file_path: "nota.txt" }), call("Glob", { pattern: "vendor/**/*.ts" }), call("Glob", { pattern: "*/longe/*" }), call("Grep", { pattern: "segredo", path: "src/longe" }), call("Bash", { command: "cat vendor/nota.txt src/longe/sub/*.ts" })])
+    expect([c.name, (await ws.run(c)).ok]).toEqual([c.name, true]);
+  expect(asked.length).toBe(3);
+  // not to write there, nor for the place by its own name, nor for what is above it
+  for (const c of [call("Write", { file_path: "vendor/z.txt", content: "x" }), call("Read", { file_path: join(real, "nota.txt") }), call("Bash", { command: "cat vendor/../x" })]) expect([c.name, (await ws.run(c)).refused]).toEqual([c.name, true]);
+  expect(asked.slice(3).map((a) => a.scope.kind)).toEqual(["links", "outside", "links"]);
+});
+
+test("a link changed to lead elsewhere asks again; a link inside the folder never does", async () => {
+  const { root, ws, asked, far } = linked(["always"]);
+  expect((await ws.run(call("Read", { file_path: "vendor/nota.txt" }))).ok).toBe(true);
+  mkdirSync(`${far}-2`);
+  writeFileSync(join(`${far}-2`, "nota.txt"), "outro\n");
+  rmSync(join(root, "vendor"));
+  symlinkSync(`${far}-2`, join(root, "vendor"));
+  expect((await ws.run(call("Read", { file_path: "vendor/nota.txt" }))).refused).toBe(true);
+  expect(asked.length).toBe(2);
+  for (const c of [call("Read", { file_path: "src/lib/b.ts" }), call("Glob", { pattern: "src/lib/*" }), call("Glob", { pattern: "**/*" }), call("Grep", { pattern: "segredo" }), call("Bash", { command: "cat src/lib/b.ts src/../src/a.ts && ls -la && cat src/*.ts" })]) expect([c.name, (await ws.run(c)).ok]).toEqual([c.name, true]);
+  expect(asked.length).toBe(2);
+});
+
+test("every tool asks before it goes through a link, in every mode; with no one to ask, it is refused and says why", async () => {
+  const { root, ws, asked, far } = linked();
+  const calls: [ReturnType<typeof call>, string][] = [
+    [call("Read", { file_path: "nota.txt" }), "nota.txt"],
+    [call("Glob", { pattern: "vendor/*" }), "vendor"],
+    [call("Glob", { pattern: "*", path: "vendor" }), "vendor"],
+    [call("Glob", { pattern: "*/longe/*" }), "src/longe"],
+    [call("Glob", { pattern: `${root}/vendor/*` }), "vendor"],
+    [call("Grep", { pattern: "x", path: "src/longe" }), "src/longe"],
+    [call("Bash", { command: "cat vendor/nota.txt" }), "vendor"],
+    [call("Bash", { command: "cat nota.t*" }), "nota.txt"],
+    [call("Bash", { command: "cat < nota.txt" }), "nota.txt"],
+    [call("Bash", { command: "ls v*/sub" }), "vendor"],
+    [call("Bash", { command: "echo vendor/*" }), "vendor"],
+    [call("Bash", { command: "cd src && cat longe/nota.txt" }), "src/longe"],
+    [call("Bash", { command: "cd vendor && ls" }), "vendor"],
+    [call("Bash", { command: "grep -fnota.txt src/a.ts" }), "nota.txt"],
+    [call("Bash", { command: "cat vendor/../x" }), "vendor/../x"],
+    [call("Bash", { command: "find -L src -name c.ts" }), "src/longe"],
+    [call("Bash", { command: "diff src lib" }), "src/longe"],
+    [call("Bash", { command: "rg -L segredo src" }), "src/longe"],
+  ];
+  for (const mode of ["default", "acceptEdits", "plan"] as const) {
+    ws.mode = mode;
+    for (const [c, link] of calls) {
+      asked.length = 0;
+      const r = await ws.run(c);
+      expect({ mode, input: c.input, refused: r.refused, asked: asked.map((a) => [a.scope.kind, a.links!.map((l) => l.link)]) }).toEqual({ mode, input: c.input, refused: true, asked: [["links", [link]]] });
+    }
+  }
+  // to write: in accept edits too, and where a link leads to nothing yet
+  ws.mode = "acceptEdits";
+  for (const [file, link] of [["vendor/z.txt", "vendor"], ["quebrado", "quebrado"]] as const) {
+    asked.length = 0;
+    expect((await ws.run(call("Write", { file_path: file, content: "x" }))).refused).toBe(true);
+    expect(asked[0]).toMatchObject({ title: `Create ${file}`, scope: { kind: "links" }, links: [{ link, write: true }] });
+  }
+  expect(existsSync(join(far, "z.txt")) || existsSync(join(far, "novo.txt"))).toBe(false);
+  // what does not go through it is free: its name in a list, and a search that does not follow links
+  asked.length = 0;
+  for (const c of [call("Glob", { pattern: "*" }), call("Glob", { pattern: "**/*.ts" }), call("Grep", { pattern: "segredo" }), call("Bash", { command: "ls -la && find . -name c.ts && grep -rn segredo src; echo * vendor" })]) expect((await ws.run(c)).output).not.toContain("c.ts");
+  expect(asked).toEqual([]);
+  ws.ask = undefined;
+  const r = await ws.run(call("Read", { file_path: "vendor/nota.txt" }));
+  expect(r).toMatchObject({ ok: false, denied: true, summary: "needs permission" });
+  expect(r.output).toContain("Read vendor/nota.txt needs the person's permission (vendor leads to ");
+  // a runbook's own: read(), glob() and grep()
+  expect((await ws.readText("nota.txt")).result.denied).toBe(true);
+  expect((await ws.files("vendor/*")).result.denied).toBe(true);
+  expect((await ws.search("segredo", "vendor")).result.denied).toBe(true);
+  expect((await ws.files("**/*.ts")).paths).toEqual(["lib/b.ts", "src/a.ts"]);
+});
+
+test("to write through a link, 'always' is for that place; a command's question has its links and its rule", async () => {
+  const { ws, asked, far } = linked(["always", "always"]);
+  ws.mode = "acceptEdits";
+  expect((await ws.run(call("Write", { file_path: "vendor/z.txt", content: "x" }))).ok).toBe(true);
+  expect(readFileSync(join(far, "z.txt"), "utf8")).toBe("x");
+  expect((await ws.run(call("Write", { file_path: "src/longe/y.txt", content: "y" }))).ok).toBe(true);
+  expect((await ws.run(call("Read", { file_path: "vendor/nota.txt" }))).ok).toBe(true);
+  expect(asked.length).toBe(1);
+  const other = linked(["always"]);
+  expect((await other.ws.run(call("Bash", { command: "echo oi > vendor/w.txt && cat nota.txt" }))).ok).toBe(true);
+  expect(other.asked[0]).toMatchObject({ scope: { kind: "command", rules: [{ words: ["echo", "oi"], exact: false }] }, links: [{ link: "vendor", write: true }, { link: "nota.txt", write: false }] });
+  const [written, read] = other.asked[0]!.links!;
+  expect([[read!], [written!], [written!, read!]].map((l) => describePasses(l))).toEqual(["what nota.txt leads to", "writing where vendor leads", "reading and writing where these links lead"]);
+  expect((await other.ws.run(call("Bash", { command: "echo oi > vendor/w2.txt" }))).ok).toBe(true);
+  expect(other.asked.length).toBe(1);
+});
+
+test("a new session asks again for all that was allowed in the last, and for a file to be read before it changes", async () => {
+  const { root, ws, asked } = linked(["always", "always", "always", "always", "yes"]);
+  writeFileSync(join(root, "a.txt"), "um\n");
+  const calls = [call("Edit", { file_path: "a.txt", old_string: "um", new_string: "um!" }), call("Bash", { command: "touch x y" }), call("Read", { file_path: "vendor/nota.txt" }), call("Write", { file_path: "vendor/z.txt", content: "x" })];
+  await ws.run(call("Read", { file_path: "a.txt" }));
+  for (const c of calls) expect([c.name, (await ws.run(c)).ok]).toEqual([c.name, true]);
+  expect(asked.length).toBe(4);
+  // what a stack or a runbook shares with it goes too
+  const shared = ws.passes;
+  expect(shared.length).toBe(2);
+  ws.mode = "acceptEdits";
+  ws.forget();
+  expect([shared.length, ws.passes === shared, ws.rules.length, ws.mode]).toEqual([0, true, 0, "acceptEdits"]);
+  ws.mode = "default";
+  asked.length = 0;
+  expect(await ws.run(calls[0]!)).toMatchObject({ ok: false, summary: "read it first" });
+  expect(asked).toEqual([]);
+  expect((await ws.run(call("Read", { file_path: "a.txt" }))).ok).toBe(true);
+  expect((await ws.run(calls[0]!)).ok).toBe(true);
+  expect(asked.map((a) => a.scope.kind)).toEqual(["edits"]);
+  for (const c of [calls[1]!, calls[2]!, call("Write", { file_path: "vendor/y.txt", content: "x" })]) expect([c.name, (await ws.run(c)).refused]).toEqual([c.name, true]);
+  expect(asked.map((a) => a.scope.kind)).toEqual(["edits", "command", "links", "links"]);
+});
+
+test("Glob with .. after a path that is a link looks in the folder the link is in, as it says", async () => {
+  const { root, ws, asked } = linked();
+  writeFileSync(join(root, "aqui.md"), "");
+  writeFileSync(join(base, "fora.md"), "");
+  expect((await ws.run(call("Glob", { pattern: "../*.md", path: "vendor" }))).output).toBe("aqui.md");
   expect(asked).toEqual([]);
 });
 

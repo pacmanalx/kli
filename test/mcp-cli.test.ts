@@ -98,6 +98,16 @@ test("the question before an MCP tool: its arguments, and 'don't ask again' for 
   expect(shown).toContain("Yes, and don't ask again this session for the resources of rag");
 });
 
+test("the question before a link that leaves the folder: where it leads, wrapped, and 'don't ask again' for that place", () => {
+  const plain = (o: ReturnType<typeof permissionOverlay>, cols: number) => o.rows(cols, 30).rows.map((r) => r.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+  const link = { link: "vendor", to: "/srv/shared/libraries/common", write: false };
+  const read = plain(permissionOverlay({ tool: "Read", title: "Read vendor/a.ts", links: [link], scope: { kind: "links" } }, () => {}), 50);
+  expect(read.slice(0, 4).join(" ").replace(/ +/g, " ")).toBe(" Read vendor/a.ts · Read needs your permission vendor leads to /srv/shared/libraries/common, outside the folder");
+  expect(plain(permissionOverlay({ tool: "Read", title: "Read vendor/a.ts", links: [link], scope: { kind: "links" } }, () => {}), 100).join("\n")).toContain("2. Yes, and don't ask again this session for what vendor leads to");
+  const both = { tool: "Bash", title: "Run x", command: "echo oi > vendor/w && cat nota.txt", links: [{ ...link, write: true }, { ...link, link: "nota.txt", to: "/srv/nota.txt" }], scope: { kind: "command" as const, rules: [{ words: ["echo", "oi"], exact: false }] } };
+  expect(plain(permissionOverlay(both, () => {}), 100).join("\n")).toContain("2. Yes, and don't ask again this session for echo oi commands and these links (read and write)");
+});
+
 test("kli mcp add and remove change the config file (with the one before kept as .bak)", async () => {
   const { Core } = await import("../src/core/index.ts");
   const { mcpCommand } = await import("../src/cli/mcp-command.ts");

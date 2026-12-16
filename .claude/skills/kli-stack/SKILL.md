@@ -47,7 +47,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 |---|---|
 | Protocolo novo | `src/core/providers/<nome>.ts`, registrado em `providers/index.ts`, com teste de servidor falso em `test/<nome>.test.ts` |
 | CLI novo | preset em `src/core/presets.ts`, leitor em `providers/harness.ts`, caso no `test/fixtures/fake-harness.ts` |
-| Ferramenta do modelo | `src/core/tools.ts`, com as regras de comando em `src/core/shell.ts` (skill `kli-ferramentas`) |
+| Ferramenta do modelo | `src/core/tools.ts`, com as regras de comando em `src/core/shell.ts` as palavras como o bash as abre em `src/core/expand.ts` e os links que saem da pasta em `src/core/links.ts` (skill `kli-ferramentas`) |
 | Servidores MCP | `src/core/mcp/` (transportes, cliente JSON-RPC, OAuth, o estado e o `McpHub`), escritos à mão, sem SDK; na tela, `src/cli/mcp-view.ts` e `src/cli/mcp-command.ts` (skill `kli-ferramentas`, seção 9) |
 | Subcomando (`kli xyz`) | `src/cli/args.ts` e `src/cli/main.ts` |
 | Tela cheia | `src/cli/tui.ts`, mais `picker`, `form`, `overlay`, `permission`, `model-browser`, `output` (`clip` e `wrap`), `markdown` (a resposta do modelo, na tela e nas colunas da stack) e `input` (o prompt e os campos de texto, com as teclas do Claude Code) |

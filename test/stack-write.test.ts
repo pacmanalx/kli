@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claimCopies, Copy, looseFiles, removeLeftovers, repoOf, Snapshots } from "../src/core/copies.ts";
@@ -9,6 +9,7 @@ import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
 import { NOTHING_APPLIED, pace, StackRunner } from "../src/core/stack-run.ts";
 import { choosePrompt, readVerdict, stackProblems, verifyPrompt, withChanges, withCheck } from "../src/core/stack.ts";
+import type { Passage } from "../src/core/tools.ts";
 import { Trace } from "../src/core/trace.ts";
 import { ProviderError, type Config, type StackConfig } from "../src/core/types.ts";
 import { nodeLine } from "../src/cli/output.ts";
@@ -781,3 +782,22 @@ test("a node on Kli's loop has no limit of steps: it goes on until its model ans
   expect(r.nodes[1]!.status).toBe("ok");
 });
 
+
+test("the nodes read where the person let a link lead in this session, and nowhere else by a link", async () => {
+  const folder = join(dir, "links");
+  const far = join(dir, "links-longe");
+  mkdirSync(folder);
+  mkdirSync(far, { recursive: true });
+  writeFileSync(join(far, "nota.txt"), "segredo\n");
+  symlinkSync(far, join(folder, "vendor"));
+  const passes: Passage[] = [];
+  const { router, calls } = fakes();
+  const runner = new StackRunner(router, trace(), "s", { nodes: { a: { model: "mac/o/bash-cat_vendor/nota.txt" } } }, { root: folder, passes });
+  const told = async () => {
+    await runner.send("leia");
+    return calls.at(-1)!.request.messages.findLast((m) => m.role === "tool")!.content;
+  };
+  expect(await told()).toContain("needs the person's permission (vendor leads to ");
+  passes.push({ link: "vendor", to: realpathSync(far), write: false });
+  expect(await told()).toContain("segredo");
+});

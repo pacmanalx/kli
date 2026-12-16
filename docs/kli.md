@@ -387,7 +387,53 @@ diferença) e vai para o rastro.
   `*/../../outra/*` perguntam, e a pergunta diz a pasta em que ele iria procurar. Até a 1.6.3, só o `path` era
   conferido, e um padrão assim listava nomes de arquivos de fora sem perguntar. Um padrão que sai e volta para dentro
   (`../projeto/src/*`) continua livre. O `glob()` de um runbook só procura dentro da pasta, como antes.
+- **Um comando é conferido como o bash vai rodá-lo** (Kli 1.6.5), não como foi escrito. O bash troca algumas palavras
+  por outras antes de rodar: `{../outra,src}/x` são dois caminhos, `.?` também é `..`, `*` são os arquivos da pasta, e
+  `~fulano` é a pasta de outra pessoa. O Kli faz as mesmas trocas (`src/core/expand.ts`) e confere o que sai delas. Até
+  a 1.6.4 ele conferia o texto, e rodavam sem perguntar:
+  - o que lia de fora (`cat {../outra,src}/x`, `cat ~fulano/x`) ou listava nomes de fora (`echo ../outra/*`);
+  - o que apagava ou gravava, com a opção entre chaves (`find . {-delete,-print}`, `sort {-o,x} y`);
+  - um comando escondido por certas aspas (`$'…'`) ou por um `#` dentro de `${…}`, que o bash lê de outro jeito.
+
+  As aspas dentro das chaves também contam: em `{../outra/[x","]}` o bash tira as chaves por causa da vírgula, mesmo
+  entre aspas, e o que sobra é um caminho de fora.
+
+  A opção que grava ou roda outro programa é achada também junto de outras letras ou com o nome cortado (`sort -no x`,
+  `sort --outp=x`), e entraram as que faltavam: `sort --compress-program`, `git grep -O`, `rg --hostname-bin`,
+  `date -f`, `test -v` e `printf -v`. O caminho grudado na opção (`grep -f/etc/hosts`) também conta.
+
+  Pergunta também o comando que lê **os arquivos que outro arquivo cita**, porque eles podem estar em qualquer lugar:
+  `file -f lista`, `wc --files0-from`, `du --files0-from`, `shasum -c` e os outros `-c` de soma, e o `jq` com `-f` ou com
+  um `import` no programa.
+
+  Uma palavra que não dá para saber antes (uma `$variável`, `~fulano`, mais de 50 mil nomes) pergunta, e um
+  `${NOME:-…}` com aspas ou espaços pergunta sempre. O que fica na pasta continua livre: `ls *`, `cat {a,b}.ts`,
+  `ls -d .[!.]*`, `echo $?`.
+- **Um link da pasta que leva para fora pergunta** (Kli 1.6.5, decisão de 16/12/2026), e a pergunta diz aonde ele leva:
+  `vendor leads to ~/shared, outside the folder`. As respostas são **Yes** (só desta vez), **Yes, and don't ask again
+  this session for what vendor leads to** e **No**. Até a 1.6.4 só o nome era conferido, e um link era seguido sem
+  perguntar, até para gravar no accept edits.
+  - **A autorização da sessão é do lugar,** e não do link nem da ferramenta: vale para o Read, o Glob, o Grep e os
+    comandos que só leem, e para outro link que leve ao mesmo lugar. Um link que passa a levar a outro lugar pergunta de
+    novo. Pedido pelo próprio endereço (`~/shared/a.ts`), o lugar continua perguntando sempre.
+  - **Ler e gravar são autorizações diferentes.** Liberada a leitura, o primeiro Write ou Edit por ali pergunta, também
+    no accept edits; a de gravar vale para ler. Um link para um arquivo que ainda não existe também conta.
+  - **Nos comandos,** conta o que o comando vai abrir: `cat vendor/a`, `cat v*/a`, `cd vendor && ls`, `cat vendor/../x`
+    (que é a pasta acima de onde o link leva), e os que seguem links sozinhos (`find -L`, `rg -L`, `diff -r` e o
+    `grep -R` do GNU; o do macOS não segue). Um comando que segue links e não recebe um caminho percorre a pasta
+    inteira, e o Kli não toma por caminho o que pode não ser: em `rg -L src`, `src` é o texto buscado, mesmo havendo uma
+    pasta `src`; em `tree -l -I src`, é o que fica de fora. Na dúvida, conta a pasta inteira.
+  - **O que não passa pelo link é livre:** ver o nome dele numa lista (`ls -l`, `Glob *`) e as buscas na pasta, que não
+    seguem links. Um link que leva a outro ponto da própria pasta nunca pergunta.
+  - **Sem ter a quem perguntar,** é recusado, dizendo aonde o link leva: no `kli -p`, no `kli run` e nos nós de uma stack.
+    Os nós leem o que já foi liberado para leitura na conversa.
+  - **Num monorepo,** com o `kli` aberto num dos pacotes, os links do `node_modules` levam para a pasta de cima e cada
+    pacote pergunta uma vez. Abrir o `kli` na raiz evita isso.
 - Um arquivo que já existe só é gravado ou editado depois de lido na sessão.
+- **O `/new` (ou `/clear`) esquece o que a sessão liberou** (Kli 1.6.5, decisão de 16/12/2026), porque troca a sessão: as
+  edições, os comandos, os links e as ferramentas MCP perguntam de novo, e um arquivo precisa ser lido outra vez antes de
+  mudar. Vale também para um runbook que siga em segundo plano. O modo do Shift+Tab fica como está: ele aparece no
+  rodapé. Até a 1.6.4, o que foi liberado valia até fechar o `kli`.
 - **Shift+Tab** troca o modo: perguntar antes de editar → **accept edits** (grava sem perguntar; comandos continuam
   perguntando) → **plan** (só lê: as ferramentas de leitura e os comandos que só leem). `kli -p` não tem a quem perguntar: o que precisa de permissão é recusado, a não
   ser que `--permission-mode acceptEdits` libere as edições; as ferramentas usadas saem no stderr.

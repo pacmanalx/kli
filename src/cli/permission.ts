@@ -1,6 +1,6 @@
-import { describeRules, READ_RESOURCE, type Answer, type DiffLine, type PermissionRequest } from "../core/index.ts";
+import { describeLinks, describePasses, describeRules, READ_RESOURCE, type Answer, type DiffLine, type PermissionRequest } from "../core/index.ts";
 import type { Overlay } from "./overlay.ts";
-import { bold, clip, dim, green, red, yellow } from "./output.ts";
+import { bold, clip, dim, green, red, wrap, yellow } from "./output.ts";
 import { pickerKey, pickerRows, type Picker } from "./picker.ts";
 
 /** A diff for the screen: line numbers, + and − colored, long lines cut. */
@@ -31,11 +31,16 @@ function wrapCommand(command: string, cols: number): string[] {
  * edit too, where it can be answered.
  */
 export function permissionOverlay(request: PermissionRequest, done: (answer: Answer) => void, elsewhere?: string): Overlay {
+  const links = request.links?.length ? request.links : undefined;
+  // where a link leads is the question: it is wrapped, not cut
+  const leads = (cols: number) => (links ? wrap(describeLinks(links), Math.max(20, cols - 6)).map((l) => "   " + yellow(l, true)) : []);
   const always =
     request.scope.kind === "edits"
       ? "Yes, allow all edits during this session"
       : request.scope.kind === "command"
-        ? `Yes, and don't ask again this session for ${describeRules(request.scope.rules)}`
+        ? `Yes, and don't ask again this session for ${describeRules(request.scope.rules)}${links ? ` and ${describePasses(links, true)}` : ""}`
+        : request.scope.kind === "links"
+          ? `Yes, and don't ask again this session for ${describePasses(links ?? [])}`
         : request.scope.kind === "mcp"
           ? `Yes, and don't ask again this session for ${request.scope.tool === READ_RESOURCE ? `the resources of ${request.scope.server}` : `${request.scope.server} - ${request.scope.tool}`}`
           : undefined;
@@ -54,7 +59,7 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
   return {
     rows: (cols, maxRows) => {
       // the choices first (title, blank, options, blank, hint); the preview gets what is left
-      const choices = picker.options.length + 4 + (request.scope.kind === "once" ? 1 : 0) + (elsewhere ? 1 : 0);
+      const choices = picker.options.length + 4 + (request.scope.kind === "once" ? 1 : 0) + leads(cols).length + (elsewhere ? 1 : 0);
       const room = Math.max(2, maxRows - choices - 2);
       const preview: string[] = [];
       if (request.command) preview.push(...wrapCommand(request.command, cols).slice(0, room));
@@ -69,7 +74,7 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
       // why there is no "don't ask again"
       const once = request.scope.kind === "once" ? [clip("   " + dim(`asks every time: ${request.scope.why}`, true), cols)] : [];
       const there = elsewhere ? [clip("   " + dim(`also open in ${elsewhere}: Accept or Reject it there, or answer here`, true), cols)] : [];
-      const head = [clip(" " + bold(request.title, true) + dim(` · ${request.tool} needs your permission`, true), cols), ...preview, ...once, ...there, ""];
+      const head = [clip(" " + bold(request.title, true) + dim(` · ${request.tool} needs your permission`, true), cols), ...preview, ...leads(cols), ...once, ...there, ""];
       return { rows: [...head, ...pickerRows(picker, cols, choices)] };
     },
     key: (key) => {
