@@ -58,7 +58,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   com `$` não vira regra.
 - **Pergunta sempre e diz por quê** (escopo `once`): o que pode esconder outro comando (`$(…)`, crases, `<(…)`,
   subshell, here-document, `if`/`for`/`while`/`{…}`, aspas abertas) e o que grava fora da pasta com `>`.
-- **Fora da pasta:** pergunta sempre, inclusive no accept edits.
+- **Fora da pasta:** pergunta sempre, inclusive no accept edits. O que se confere é o lugar em que a ferramenta vai
+  olhar, não só o `path`: o padrão do `Glob` também sai da pasta (`../*`, `/etc/*`, `*/../../x`; até a 1.6.3 saía sem
+  perguntar). Por isso o `..` dele é resolvido antes, pelo nome (`posix.normalize`), e o `globPlace` diz onde a busca
+  começa: o que se pergunta e o que se percorre são o mesmo. Um parâmetro novo que leve a outro lugar passa pelo
+  `where` e pelo `outside`.
 - **Com um editor ligado** (seção 8), a pergunta de um Write ou de um Edit também abre a diferença no editor, e vale
   a primeira resposta, a do terminal ou a do editor (`Workspace.answer`): a outra se fecha. O editor só pergunta quando
   a tela perguntaria; ele nunca afrouxa nada: não tem o "allow all edits", não vê os comandos e, fechada a aba sem

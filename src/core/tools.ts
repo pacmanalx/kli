@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { diffCount, lineDiff, type DiffLine } from "./diff.ts";
 import type { FileProblems, ProposedFile } from "./editor.ts";
 import { cutMiddle, duration, Job } from "./jobs.ts";
-import { isDenied, walkGlob } from "./glob.ts";
+import { globPlace, isDenied, walkGlob } from "./glob.ts";
 import { foldersBelow, InstructionReader, loadInstructions, type InstructionFile } from "./instructions.ts";
 import { covers, parseCommand, readsOnly, ruleFor, sameRule, writesOutside, type CommandRule } from "./shell.ts";
 import { LIST_RESOURCES, READ_RESOURCE, type McpHub } from "./mcp/hub.ts";
@@ -530,7 +530,13 @@ export class Workspace {
   }
 
   private async glob(i: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
-    const { abs, shown, inside } = this.where(i.path ?? ".");
+    const from = this.where(i.path ?? ".");
+    const { abs } = from;
+    // the pattern can leave the folder too (../*, /etc/*): its ".." are worked out by name, as in every path, and the
+    // walk goes where the question says
+    const pattern = posix.normalize(String(i.pattern ?? "**/*"));
+    const place = this.where(resolve(abs, globPlace(pattern)));
+    const { shown, inside } = place.inside ? from : place;
     const stop = await this.outside("Glob", shown, inside, signal);
     if (stop) return stop;
     const denied = new Set<string>();
@@ -538,7 +544,7 @@ export class Workspace {
     // folders too (src/), so listing a folder with * shows what is in it
     const walk = async () => {
       const all: { path: string; mtime: number; folder: boolean }[] = [];
-      for await (const { path } of walkGlob(String(i.pattern ?? "**/*"), abs, deny, signal)) {
+      for await (const { path } of walkGlob(pattern, abs, deny, signal)) {
         let st;
         try {
           st = statSync(resolve(abs, path));
