@@ -14,6 +14,7 @@ export const AT_2200 = new Date("2026-12-05T22:00:00Z");
 export function fakeBeacon(o: { edit?: (pulse: Record<string, any>) => void; out?: () => boolean; anyCertificate?: boolean } = {}) {
   const asked: string[] = [];
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;

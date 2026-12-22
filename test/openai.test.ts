@@ -4,6 +4,7 @@ import { ProviderError } from "../src/core/types.ts";
 
 let receivedBody: Record<string, unknown> = {};
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
     const url = new URL(req.url);

@@ -3,6 +3,7 @@ import { AnthropicProvider } from "../src/core/providers/anthropic.ts";
 
 let seen: { headers: Record<string, string>; body: any } | undefined;
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
     seen = { headers: Object.fromEntries(req.headers), body: await req.json() };

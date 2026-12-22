@@ -147,7 +147,7 @@ test("a physical source that fails one of its own checks, answers a seed that is
 
 test("a physical source's health, as /entropy shows it: a sick one says so without throwing; one that is not an rfentropy, or does not answer in time, throws", async () => {
   const sick = fakeRfentropy({ sick: true });
-  const slow = Bun.serve({ port: 0, fetch: () => new Promise<Response>((r) => setTimeout(() => r(Response.json({ ok: true, checks: [] })), 2000)) });
+  const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>((r) => setTimeout(() => r(Response.json({ ok: true, checks: [] })), 2000)) });
   try {
     const h = await physicalHealth("lab", sick.url);
     expect(h.ok).toBe(false);
