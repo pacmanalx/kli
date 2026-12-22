@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { helpText } from "../src/cli/args.ts";
 import { beside, blockRows, GUTTER, hang, pairRows, wrap } from "../src/cli/output.ts";
 import { PORTRAIT_WIDTH, portraitRows } from "../src/cli/portrait.ts";
-import { keys } from "../src/cli/tui.ts";
+import { KeyReader, keys } from "../src/cli/tui.ts";
 
 test("wrap keeps words whole, keeps indentation and breaks words that do not fit", () => {
   expect(wrap("the quick brown fox", 10)).toEqual(["the quick", "brown fox"]);
@@ -91,6 +91,33 @@ test("keys splits escape sequences, control keys, paste and text", () => {
   // Esc (which stopped the answer) and then the key
   expect([...keys("\x1b\x7f\x1b\r\x1b\x1b[D\x1bb")]).toEqual(["\x1b\x7f", "\x1b\r", "\x1b\x1b[D", "\x1bb"]);
   expect([...keys("\x1b\x1b")]).toEqual(["\x1b", "\x1b"]);
+});
+
+test("a paste that comes in blocks is one paste, wherever it is cut, and none of its line breaks is an Enter", () => {
+  const all = "oi \x1b[200~um\r!dois\r/três\x1b[201~\x1b[D\r";
+  const whole = ["text:oi ", "paste:um\r!dois\r/três", "\x1b[D", "\r"];
+  expect(new KeyReader().read(all)).toEqual(whole);
+  // the start marker is cut only after its digits: ESC and ESC [ alone are keys
+  const start = all.indexOf("\x1b") + 3;
+  for (let a = start; a < all.indexOf("\x1b[D"); a++)
+    for (let b = a; b <= all.indexOf("\x1b[D"); b++) {
+      const reader = new KeyReader();
+      expect([all.slice(0, a), all.slice(a, b), all.slice(b)].flatMap((d) => reader.read(d))).toEqual(whole);
+    }
+  // two pastes, the second one cut
+  const two = new KeyReader();
+  expect(two.read("\x1b[200~a\x1b[201~\x1b[200~b\r")).toEqual(["paste:a"]);
+  expect(two.read("c\x1b[201~\r")).toEqual(["paste:b\rc", "\r"]);
+});
+
+test("a key cut between blocks is one key, Esc does not wait, and Ctrl+C ends a paste whose end was lost", () => {
+  const reader = new KeyReader();
+  expect(reader.read("a\x1b[1;3")).toEqual(["text:a"]);
+  expect(reader.read("D")).toEqual(["\x1b[1;3D"]);
+  expect(reader.read("\x1b")).toEqual(["\x1b"]);
+  expect(reader.read("\x1b[200~perdido\r")).toEqual([]);
+  expect(reader.read("\x03")).toEqual(["paste:perdido\r"]);
+  expect(reader.read("\r")).toEqual(["\r"]);
 });
 
 test("a long line hangs under its column when it breaks, and its color carries over the break", () => {

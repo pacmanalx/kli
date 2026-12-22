@@ -169,12 +169,16 @@ const KEPT_OUTPUT = 20_000;
 /** The permission mode under the input, as Claude Code shows it. */
 const MODE_LINE: Record<string, string> = { acceptEdits: "⏵⏵ accept edits on", plan: "⏸ plan mode on" };
 
+/** What the terminal puts around a pasted text (bracketed paste). */
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
 /** Splits raw terminal input into keys: escape sequences, control characters, pasted blocks and runs of text. */
 export function* keys(data: string): Generator<string> {
   let i = 0;
   while (i < data.length) {
-    if (data.startsWith("\x1b[200~", i)) {
-      const end = data.indexOf("\x1b[201~", i);
+    if (data.startsWith(PASTE_START, i)) {
+      const end = data.indexOf(PASTE_END, i);
       yield "paste:" + data.slice(i + 6, end < 0 ? data.length : end);
       i = end < 0 ? data.length : end + 6;
     } else if (data[i] === "\x1b") {
@@ -191,6 +195,57 @@ export function* keys(data: string): Generator<string> {
       yield "text:" + data.slice(i, j);
       i = j;
     }
+  }
+}
+
+/**
+ * The keys of what the terminal sends, which comes in blocks (about 1 KB each on macOS): a paste longer than one is
+ * held until its end comes, and a sequence cut between two blocks is joined. Read block by block, the rest of a paste
+ * would be typed text, and each of its line breaks an Enter.
+ */
+export class KeyReader {
+  /** The blocks of a paste whose end has not come yet. */
+  private paste: string[] | undefined;
+  /** The start of a sequence whose end has not come yet, or the last characters of a paste's blocks. */
+  private rest = "";
+
+  read(data: string): string[] {
+    if (this.paste) {
+      // the end was lost (a connection that dropped): Ctrl+C alone gives the keyboard back, with what came
+      if (data === "\x03") return this.close();
+      // the end itself may be cut between blocks: what could be its start waits for the next one
+      const joined = this.rest + data;
+      const end = joined.indexOf(PASTE_END);
+      if (end < 0) {
+        const keep = Math.min(joined.length, PASTE_END.length - 1);
+        this.paste.push(joined.slice(0, joined.length - keep));
+        this.rest = joined.slice(joined.length - keep);
+        return [];
+      }
+      this.rest = joined.slice(0, end);
+      return [...this.close(), ...this.read(joined.slice(end + PASTE_END.length))];
+    }
+    data = this.rest + data;
+    this.rest = "";
+    const start = data.lastIndexOf(PASTE_START);
+    if (start >= 0 && data.indexOf(PASTE_END, start) < 0) {
+      this.paste = [];
+      return [...keys(data.slice(0, start)), ...this.read(data.slice(start + PASTE_START.length))];
+    }
+    // ESC alone is the Esc key and ESC [ is Alt+[: only with a digit after them is it surely a sequence cut
+    const cut = /\x1b\[[0-9;?]+$/.exec(data);
+    if (cut) {
+      this.rest = cut[0];
+      data = data.slice(0, cut.index);
+    }
+    return [...keys(data)];
+  }
+
+  private close(): string[] {
+    const text = this.paste!.join("") + this.rest;
+    this.paste = undefined;
+    this.rest = "";
+    return ["paste:" + text];
   }
 }
 
@@ -2276,8 +2331,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     schedule();
   }
 
+  const reader = new KeyReader();
   const onData = (data: string) => {
-    for (const key of keys(data)) onKey(key);
+    for (const key of reader.read(data)) onKey(key);
   };
   // what went to the scrollback was wrapped at the old width: everything is printed again at the new one
   const onResize = () => reprint();

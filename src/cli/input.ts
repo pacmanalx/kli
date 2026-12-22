@@ -24,6 +24,8 @@ const isSpace = (u: string | undefined) => u !== undefined && /\s/.test(u);
 const RING: string[] = [];
 const RING_MAX = 16;
 const UNDO_MAX = 200;
+/** Each undo step is a copy of the text: with a big one, fewer steps are kept, up to this many units in all. */
+const UNDO_UNITS = 5_000_000;
 
 type Last = "type" | "erase" | "kill" | "yank" | "move" | "vertical" | "other";
 
@@ -71,7 +73,7 @@ export class TextInput {
     if (!add.length) return;
     // typing is undone a word at a time, a paste at once
     if (paste || this.last !== "type" || (isSpace(this.chars[this.cursor - 1]) && !isSpace(add[0]))) this.save();
-    this.chars.splice(this.cursor, 0, ...add);
+    this.put(this.cursor, this.cursor, add);
     this.cursor += add.length;
     this.last = paste ? "other" : "type";
   }
@@ -80,7 +82,7 @@ export class TextInput {
   replace(start: number, end: number, text: string): void {
     this.save();
     const add = units(this.clean(text));
-    this.chars.splice(start, end - start, ...add);
+    this.put(start, end, add);
     this.cursor = start + add.length;
     this.last = "other";
   }
@@ -147,7 +149,7 @@ export class TextInput {
     if (text === undefined) return;
     this.save();
     const add = units(this.clean(text));
-    this.chars.splice(this.cursor, 0, ...add);
+    this.put(this.cursor, this.cursor, add);
     this.yanked = { start: this.cursor, end: this.cursor + add.length, at: 0 };
     this.cursor += add.length;
     this.last = "yank";
@@ -159,7 +161,7 @@ export class TextInput {
     if (this.last !== "yank" || !y || this.ring.length < 2) return;
     y.at = (y.at + 1) % this.ring.length;
     const add = units(this.clean(this.ring[y.at]!));
-    this.chars.splice(y.start, y.end - y.start, ...add);
+    this.put(y.start, y.end, add);
     y.end = y.start + add.length;
     this.cursor = y.end;
   }
@@ -196,7 +198,13 @@ export class TextInput {
 
   protected save(): void {
     this.undos.push({ chars: [...this.chars], cursor: this.cursor });
-    if (this.undos.length > UNDO_MAX) this.undos.shift();
+    let units = this.undos.reduce((n, u) => n + u.chars.length, 0);
+    while (this.undos.length > UNDO_MAX || (units > UNDO_UNITS && this.undos.length > 1)) units -= this.undos.shift()!.chars.length;
+  }
+
+  /** Units in the place of a span. Not a splice(...add): a big paste has more units than a call takes arguments. */
+  private put(start: number, end: number, add: readonly string[]): void {
+    this.chars = this.chars.slice(0, start).concat(add, this.chars.slice(end));
   }
 
   /** Lines and tabs are the only control characters kept: an escape pasted along would draw over the screen. */

@@ -145,6 +145,12 @@ anda por grafemas (um emoji com tom de pele ou uma letra com acento contam como 
 caracteres de controle, menos a quebra de linha e o tab: um `ESC` colado redesenharia a tela. Os campos de texto dos
 formulários (o `/model`, os locais) editam com as mesmas teclas, numa linha.
 
+**Um texto colado entra inteiro, de qualquer tamanho** (22/12/2026, Kli 1.6.6). O terminal entrega a colagem em blocos
+(no macOS, de cerca de 1 KB). Até a 1.6.5 o Kli lia cada bloco sozinho: do segundo em diante, o texto valia como
+digitado, e a primeira quebra de linha **enviava o pedaço** sem ninguém apertar Enter. Agora ele guarda os blocos até o
+terminal dizer que a colagem acabou, e nada dela vale como tecla. Se esse fim nunca chegar (uma conexão que caiu no
+meio), o Ctrl+C devolve o teclado, com o que chegou no prompt. O limite que resta é o contexto do modelo.
+
 **O `@` põe um arquivo ou um recurso na mensagem** (15/12/2026, Kli 1.5.0), como no Claude Code. O modelo recebe o
 conteúdo junto da pergunta, sem precisar de uma ferramenta para ler, o que ajuda mais os modelos pequenos:
 
