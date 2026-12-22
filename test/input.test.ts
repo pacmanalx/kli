@@ -185,3 +185,13 @@ test("a prompt taller than its room shows the rows around the caret, and moves o
   // fewer rows than the room: all of them, from the first
   expect(new PromptInput("one").view(40, 8)).toMatchObject({ total: 1, top: 0, caret: [0, 3] });
 });
+
+test("a paste of 1 MB goes in whole, and is undone at once", () => {
+  const text = "linha com ação e texto colado aqui.\n".repeat(30_000);
+  const input = new PromptInput("antes  depois");
+  input.move(6);
+  input.insert(text, true);
+  expect(input.text === `antes ${text} depois`).toBe(true);
+  input.undo();
+  expect(input.text).toBe("antes  depois");
+});
