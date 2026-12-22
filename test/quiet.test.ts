@@ -10,6 +10,7 @@ const pieces: Record<string, (text: string) => object> = {
   vertex: (text) => ({ candidates: [{ content: { role: "model", parts: [{ text }] } }] }),
 };
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   idleTimeout: 0,
   async fetch(req) {

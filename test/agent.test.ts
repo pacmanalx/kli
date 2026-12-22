@@ -108,6 +108,7 @@ test("the formats: OpenAI tool messages, Anthropic tool_result blocks together, 
 const sse = (items: object[], done = false) => items.map((i) => `data: ${JSON.stringify(i)}\n\n`).join("") + (done ? "data: [DONE]\n\n" : "");
 const bodies: any[] = [];
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
     const path = new URL(req.url).pathname;

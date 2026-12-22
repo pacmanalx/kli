@@ -8,6 +8,7 @@ export const SEED = "1276321cc8a7db1ad4c918ae4024823633b62ba877171196f938690b64b
 export function fakeRfentropy(o: { sick?: boolean; seed?: unknown; noQuality?: boolean } = {}) {
   const asked: string[] = [];
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const url = new URL(req.url);

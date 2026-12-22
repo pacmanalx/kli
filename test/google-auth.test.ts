@@ -7,6 +7,7 @@ import { GoogleAuth } from "../src/core/providers/google-auth.ts";
 const dir = mkdtempSync(join(tmpdir(), "kli-auth-"));
 const forms: URLSearchParams[] = [];
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   async fetch(req) {
     const form = new URLSearchParams(await req.text());

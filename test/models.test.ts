@@ -7,6 +7,7 @@ import { fileModelName, listModels } from "../src/core/providers/models.ts";
 import type { Config } from "../src/core/types.ts";
 
 const server = Bun.serve({
+  hostname: "127.0.0.1",
   port: 0,
   fetch(req) {
     const path = new URL(req.url).pathname;
@@ -28,7 +29,7 @@ const server = Bun.serve({
 afterAll(() => server.stop());
 
 test("an OpenAI-compatible server lists its models, with Ollama's and llama.cpp's details", async () => {
-  expect(await listModels({ type: "openai", url: `http://localhost:${server.port}/v1`, model: "x" })).toEqual([
+  expect(await listModels({ type: "openai", url: `http://127.0.0.1:${server.port}/v1`, model: "x" })).toEqual([
     { id: "lfm3:latest", detail: "1.7B · Q4_K_M · 1.1 GB" },
     { id: "/m/qwen.gguf", detail: "7.6B · Q4_K - Medium · 4.7 GB" },
   ]);
@@ -36,7 +37,7 @@ test("an OpenAI-compatible server lists its models, with Ollama's and llama.cpp'
 });
 
 test("llama.cpp serving one model: its file's name, not its path (it answers to any name); several keep theirs", async () => {
-  expect(await listModels({ type: "openai", url: `http://localhost:${server.port}/one/v1`, model: "x" })).toEqual([
+  expect(await listModels({ type: "openai", url: `http://127.0.0.1:${server.port}/one/v1`, model: "x" })).toEqual([
     { id: "gpt-oss-20b-MXFP4", detail: "20.9B · MXFP4 MoE · 12.1 GB", anyName: true },
   ]);
   expect(fileModelName("/m/Qwen3-235B-A22B-Q4_K_M-00001-of-00003.gguf")).toBe("Qwen3-235B-A22B-Q4_K_M");
@@ -48,6 +49,7 @@ test("llama.cpp serving one model: its file's name, not its path (it answers to 
 test("kli check: a llama.cpp that serves another model than the config's name says which (it answers to any name)", async () => {
   // a llama-server changed to gpt-oss while the config still calls it qwen2.5-7b (03/12/2026)
   const llama = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
@@ -74,6 +76,7 @@ test("kli check: a llama.cpp that serves another model than the config's name sa
 
 test("kli check: a llama.cpp that answers more requests at once than the config's slots says so (total_slots, in /props)", async () => {
   const llama = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
@@ -112,7 +115,7 @@ test("CLIs: Claude Code's aliases, `agy models` parsed, and a CLI without a list
 test("Google: Gemini's chat models, GA first, and the partners' API models (-maas), with a key", async () => {
   process.env.KLI_TEST_GKEY = "gk";
   try {
-    const models = await listModels({ type: "vertex", project: "p", url: `http://localhost:${server.port}`, apiKeyEnv: "KLI_TEST_GKEY", model: "x" });
+    const models = await listModels({ type: "vertex", project: "p", url: `http://127.0.0.1:${server.port}`, apiKeyEnv: "KLI_TEST_GKEY", model: "x" });
     expect(models).toEqual([
       { id: "google/gemini-3.5-flash", detail: "ga" },
       { id: "google/gemini-4-pro", detail: "public preview" },
@@ -138,6 +141,7 @@ test("an exo cluster lists only what it has loaded, once, with the machines it i
   });
   let state = true;
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
