@@ -306,6 +306,7 @@ const MARKER_WORDS: Record<string, string> = {
   think: "after a question: reasoning first",
   from: "after a question: one of a list's items",
   orders: "after a question: asked in n orders of its options, each option once in each place; the answer most orders gave",
+  in: 'after a question that gives a text: ?("…") in t goes with the turns of the conversation thread t; opened',
 };
 
 /** What each field of env is. */
@@ -390,6 +391,7 @@ function pointHover(a: Analysis, p: Point, last?: LastRun): string {
   return [
     `**${markerSign(m)}("…")** ${what} · ${who}`,
     `runs ${p.where}`,
+    ...(m.kind === "ask" && m.thread ? [`in the conversation \`${m.thread.name}\`: the turns before it go with the question, and its answer is the next one`] : []),
     ...(m.free ? [`_a text alone ${m.kind === "ask" ? "in a condition" : "as a line"}: read as ${sign}("…")_`] : []),
     ...measured,
   ].join("\n\n");
@@ -407,6 +409,7 @@ function declaredHover(d: Declared, a?: Analysis): string {
   const what =
     d.kind === "parameter" ? (d.func === "main" ? "a parameter of main, from the command line (name=value)" : `a parameter of ${d.func}()`)
     : d.kind === "item" ? "each item of the foreach"
+    : d.type?.name === "thread" ? 'a conversation: each ?("…") in it goes with the turns before; it ends with its block'
     : d.kind === "global" ? "declared outside the functions"
     : d.type ? "a variable" : "a variable, of the type of its first value";
   return `\`${d.type ? `${typeText(d.type)} ` : ""}${d.name}\` · ${what}`;
@@ -458,7 +461,7 @@ export function complete(a: Analysis, offset: number, ctx: LangContext = {}): { 
     return { from: offset - m[2]!.length, items: s ? s.fields.map((f) => ({ label: f.name, kind: "field" as const, detail: typeText(f.type) })) : [] };
   }
   const items: Completion[] = [
-    ...[...KEYWORDS].filter((k) => !TYPES.has(k)).map((k) => ({ label: k, kind: "keyword" as const })),
+    ...[...KEYWORDS].filter((k) => !TYPES.has(k) && !MARKER_WORDS[k]).map((k) => ({ label: k, kind: "keyword" as const })),
     ...Object.entries(MARKER_WORDS).map(([k, detail]) => ({ label: k, kind: "keyword" as const, detail })),
     ...Object.entries(DESIGN_WORDS).map(([k, detail]) => ({ label: k, kind: "keyword" as const, detail: `in a design: ${detail}` })),
     ...[...TYPES].map((t) => ({ label: t, kind: "type" as const })),

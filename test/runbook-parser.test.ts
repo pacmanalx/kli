@@ -115,8 +115,22 @@ test("a problem says where it is and what to write instead", () => {
   expect(problem("main() {}").message).toMatch(/expected a function/);
 });
 
-test("what comes in later slices is said by name, not as a syntax error", () => {
-  expect(problem("text main() { thread t; }").message).toMatch(/still an open decision/);
+test("thread t; opens a conversation, and in t puts a question in it, before its ??", () => {
+  const source = 'text main() {\n  thread t;\n  text a = ?("um") in t;\n  return ?forte("dois") in t ?? "nada"; // fim\n}';
+  const p = parseRunbook(source);
+  expect(p.tokens.map((t) => t.text).join("")).toBe(source);
+  const body = (p.functions[0]!.body as { body: { kind: string; init?: unknown; value?: unknown; type?: { name: string } }[] }).body;
+  expect(body[0]).toMatchObject({ kind: "var", name: "t", type: { name: "thread" } });
+  expect(body[1]!.init).toMatchObject({ kind: "ask", thread: { name: "t", span: { line: 3, col: 23 } } });
+  expect(body[2]!.value).toMatchObject({ kind: "ask", model: "forte", thread: { name: "t" }, orElse: { kind: "text" } });
+  // the in of a foreach is the loop's
+  expect(() => parseRunbook('void main() { foreach (x in split(?("a"), ",")) print(x); }')).not.toThrow();
+  expect(problem('void main() { !("faça") in t; }').message).toMatch(/^a task is not part of a conversation/);
+  expect(problem('void main() { "faça" in t; }').message).toMatch(/^a task is not part of a conversation/);
+  expect(problem('void main() { if ("é?" in t) print("x"); }').message).toMatch(/with in, write the marker/);
+  expect(problem('text main() { return ?("a") ?? "b" in t; }').message).toMatch(/^in goes before the \?\?/);
+  expect(problem('text main() { return ?("a") in t from l; }').message).toMatch(/^from has no place in a conversation/);
+  expect(problem('text main() { return ?("a") in 3; }').message).toMatch(/^expected the thread after in/);
 });
 
 test("slice 5, part 5: orders after a question, (a, b) = ?(\"…\") and superpose, with its worlds and collapse", () => {

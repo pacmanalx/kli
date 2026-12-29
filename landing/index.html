@@ -1071,7 +1071,7 @@
   <section class="hero">
     <div class="pill-badge">
       <span class="pill-dot"></span>
-      <span>v1.6.6 • Bun • Um binário, sem SDK</span>
+      <span>v1.7.0 • Bun • Um binário, sem SDK</span>
     </div>
     <h1>
       <span class="gradient-text">O vaso que conduz a luz da</span><br>
@@ -1123,7 +1123,7 @@
           <div class="tui-panel">
             <img id="tui-golem" src="assets/golem-emet.svg" alt="O golem do Kli" />
             <div>
-              <div class="ln"><span class="t-bold">Kli 1.6.6</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
+              <div class="ln"><span class="t-bold">Kli 1.7.0</span><span class="t-dim"> · </span>laptop/ollama · qwen3:14b</div>
               <div class="ln" id="tui-status"><span class="t-green">●</span> ready</div>
               <div class="ln t-dim" id="tui-last"></div>
               <div class="ln t-dim" id="tui-session"></div>
@@ -1832,7 +1832,7 @@ Hello, Ana
         <div class="feature-icon">🛠️</div>
         <h3>Tarefas e composição</h3>
         <p>
-          <code>!("…")</code> é uma tarefa: o modelo trabalha na pasta com as ferramentas, ou um CLI como agente. <code>#include</code> traz uma skill ou outro runbook, <code>run()</code> roda um escolhido no caminho, e uma stack pode responder um marcador. <code>parallel foreach</code> roda os itens de uma lista ao mesmo tempo, até as vagas de cada servidor.
+          <code>!("…")</code> é uma tarefa: o modelo trabalha na pasta com as ferramentas, ou um CLI como agente. <code>#include</code> traz uma skill ou outro runbook, <code>run()</code> roda um escolhido no caminho, e uma stack pode responder um marcador. <code>parallel foreach</code> roda os itens de uma lista ao mesmo tempo, até as vagas de cada servidor. <code>thread t;</code> abre uma conversa: a pergunta com <code>in t</code> leva o que já foi dito nela, para reescrever um texto.
         </p>
       </div>
 
@@ -2235,6 +2235,10 @@ Se não estiver lá, diga.<span class="t-cyan">&lt;/rules&gt;</span>
       <li>
         <h4>Runbooks: o <code>parallel foreach</code> <span class="status done">pronto</span></h4>
         <p>Os itens de uma lista ao mesmo tempo, até as vagas de cada servidor (o campo <code>slots</code> da configuração, que o <code>kli init</code> lê do llama.cpp). O que os itens somam numa variável de fora entra na ordem da lista, e o replay segue cada item.</p>
+      </li>
+      <li>
+        <h4>Runbooks: a <code>thread</code> <span class="status done">pronto</span></h4>
+        <p>Uma conversa entre perguntas que dão texto (<code>?("…") in t</code>), cada uma com os turnos de antes. Acaba no fim do bloco, e cada item de um <code>parallel foreach</code> tem a sua. O <code>--dry</code> marca as perguntas dela, e o replay para se o que foi dito antes mudou.</p>
       </li>
       <li>
         <h4>Runbooks: o runbookbuilder no VS Code <span class="status done">pronto</span></h4>

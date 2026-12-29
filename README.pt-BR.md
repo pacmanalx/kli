@@ -297,6 +297,11 @@ para os empates, e o solver roda sem pedir, numa cerca (grava só nas pastas tem
 O `examples/solvers/mochila.ts`, uma mochila em TypeScript rodada pelo Bun, mostra o contrato rodando, e o
 `examples/o-que-cabe.runbook` o usa para escolher o que cabe numa semana.
 
+**Conversas.** Cada pergunta é independente, e o que passa de uma para a outra está nas variáveis. Para um modelo
+reescrever o próprio texto, o `thread t;` abre uma conversa e o `?("encurte") in t` pergunta nela, com os turnos de
+antes. Ela só aceita perguntas que dão texto e acaba no fim do bloco. O `--dry` as marca, porque a entrada cresce a cada
+turno.
+
 **Voto.** O `?[a, b, c]("…")` faz a mesma pergunta a vários modelos, um depois do outro, e fica com a resposta que mais
 da metade deles deu: num sim ou não, num `case`, num número ou num item de uma lista. Sem maioria, decide o `??`: o
 `?? ?forte("…")` pergunta a um modelo mais forte só quando os outros discordam. O voto ajuda entre modelos de acerto

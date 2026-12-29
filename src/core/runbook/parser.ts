@@ -27,7 +27,7 @@ export class RunbookError extends Error {
 
 // ------------------------------------------------------------------ the tree
 
-export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct" | "factor" | "design";
+export type BaseType = "bool" | "int" | "num" | "text" | "list" | "model" | "void" | "struct" | "factor" | "design" | "thread";
 
 export interface TypeRef {
   name: BaseType;
@@ -88,6 +88,8 @@ export interface Ask {
    * measurement's), as the rows of a Latin square; the answer is the one most orders gave.
    */
   orders?: number;
+  /** `in t`: the question goes on in the conversation of `thread t;`, after the turns it has so far. */
+  thread?: { name: string; span: Span };
   orElse?: Expr;
   /** A text alone where a condition goes (`if ("…")`): the free line, read as ?("…"). */
   free?: boolean;
@@ -404,12 +406,8 @@ function isMarker(source: string, at: number): boolean {
 // ------------------------------------------------------------------ the parser
 
 /** The language's types and words: a name is never one of them (the editor colors and completes them too). */
-export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void", "factor", "design"]);
+export const TYPES = new Set<string>(["bool", "int", "num", "text", "list", "model", "void", "factor", "design", "thread"]);
 export const KEYWORDS = new Set<string>([...TYPES, "struct", "if", "else", "while", "do", "for", "foreach", "in", "switch", "case", "default", "break", "continue", "return", "true", "false", "and", "or", "not", "superpose", "collapse", "parallel"]);
-/** Parts of the language that come in later slices: said by name, not as a syntax error. */
-const LATER: Record<string, string> = {
-  thread: "a thread between markers is still an open decision",
-};
 
 /** Reads a runbook. `file` is only for the messages. */
 export function parseRunbook(source: string, file = "runbook"): Program {
@@ -432,7 +430,6 @@ export function parseRunbook(source: string, file = "runbook"): Program {
       program.structs.push(p.struct(t));
       continue;
     }
-    if (t.kind === "name" && LATER[t.text]) p.fail(LATER[t.text]!, t);
     if (p.at("superpose")) p.fail("superpose goes inside a function", t);
     if (p.at("parallel")) p.fail("parallel foreach goes inside a function", t);
     if (!p.declares()) p.fail("expected a function (text main() { … }), a struct or a declaration (model forte = \"…\";)", t);
@@ -446,6 +443,8 @@ export function parseRunbook(source: string, file = "runbook"): Program {
   }
   return program;
 }
+
+const TASK_THREAD = 'a task is not part of a conversation: in t is for a question that gives a text, ?("…") in t; give the task what came before in a variable ($x)';
 
 class Parser {
   private i = 0;
@@ -671,7 +670,6 @@ class Parser {
     const t = this.peek();
     const start = t.start;
     const first = this.i;
-    if (t.kind === "name" && LATER[t.text]) this.fail(LATER[t.text]!, t);
     // three words in a row are never code (R r is a declaration): a task in words, without its quotes
     if ([0, 1, 2].every((k) => this.peek(k).kind === "name" && !KEYWORDS.has(this.peek(k).text)))
       this.fail('a line in words is a task: write it in quotes, "…";', t);
@@ -789,8 +787,8 @@ class Parser {
   private bare(e: Expr): void {
     if ((e.kind !== "ask" && e.kind !== "task") || !e.free) return;
     const t = this.peek();
-    if (!this.at("??") && !this.at("think") && !this.at("from") && !this.at("orders")) return;
-    if (e.kind === "task") this.fail(t.text === "??" ? "a task has no ?? value: when it cannot be done, the runbook stops at its line" : "a task takes only its text", t);
+    if (!this.at("??") && !this.at("think") && !this.at("from") && !this.at("orders") && !this.at("in")) return;
+    if (e.kind === "task") this.fail(t.text === "??" ? "a task has no ?? value: when it cannot be done, the runbook stops at its line" : t.text === "in" ? TASK_THREAD : "a task takes only its text", t);
     this.fail(`a text alone is asked as it is: with ${t.text}, write the marker, ?("…") ${t.text} …`, t);
   }
 
@@ -1015,7 +1013,6 @@ class Parser {
           this.i++;
           return { kind: "literal", value: t.text === "true", span: this.spanFrom(t.start) };
         }
-        if (LATER[t.text]) this.fail(LATER[t.text]!, t);
         const name = this.name("a value");
         if (this.eat("(")) {
           const args: Expr[] = [];
@@ -1129,6 +1126,7 @@ class Parser {
   private task(t: Token): Expr {
     const { parts } = this.markerArgs(t, false);
     if (this.at("??")) this.fail("a task has no ?? value: when it cannot be done, the runbook stops at its line", this.peek());
+    if (this.at("in")) this.fail(TASK_THREAD, this.peek());
     return { kind: "task", ...(t.model && { model: t.model }), parts, span: this.spanFrom(t.start) };
   }
 
@@ -1198,7 +1196,7 @@ class Parser {
     if (buf) parts.push({ text: buf });
   }
 
-  /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `orders n`, then `?? value`. */
+  /** A question: ?("…", ex("…", "…")), then `think`, then `from list`, then `orders n`, then `in thread`, then `?? value`. */
   private ask(t: Token): Expr {
     const { parts, examples } = this.markerArgs(t, true);
     const node: Ask = { kind: "ask", ...(t.model && { model: t.model }), ...(t.voters && { voters: t.voters.map((v) => v.name) }), parts, examples, span: this.spanFrom(t.start) };
@@ -1219,9 +1217,16 @@ class Parser {
       node.orders = Number(n.text);
       node.span = this.lines.span(t.start, n.end);
     }
+    if (this.eat("in")) {
+      const n = this.peek();
+      node.thread = { name: this.name('the thread after in: thread t; before it, and ?("…") in t'), span: this.spanFrom(n.start) };
+      node.span = this.lines.span(t.start, n.end);
+      if (this.at("think") || this.at("from") || this.at("orders")) this.fail(`${this.peek().text} has no place in a conversation: in ${node.thread.name} is for a question that gives a text`);
+    }
     if (this.eat("??")) {
       node.orElse = this.unary();
       node.span = this.lines.span(t.start, node.orElse.span.end);
+      if (this.at("in")) this.fail('in goes before the ??: ?("…") in t ?? "a value"');
     }
     return node;
   }

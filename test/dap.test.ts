@@ -427,3 +427,23 @@ test("kli dap speaks the protocol on stdin and stdout, and ends when the editor 
   expect(await proc.exited).toBe(0);
   await reading;
 }, 20000);
+
+test("a thread shows as what was said in it, and a question in it shows the turns the model gets", async () => {
+  const p = place(`text main() {
+  thread t;
+  text a = ?("um") in t;
+  text b = ?("dois") in t;
+  return b;
+}`, (last) => (last.includes("um") ? "primeiro" : "segundo"));
+  const e = new Editor(p.core);
+  await e.start(p.file, {}, [4]);
+  await e.event("stopped");
+  const { frames } = await e.at();
+  const t = (await e.scope(frames[0].id)).t;
+  expect(t.type).toBe("thread");
+  const [turn] = (await e.body("variables", { variablesReference: t.variablesReference })).variables;
+  expect(JSON.stringify(await e.body("variables", { variablesReference: turn.variablesReference }))).toContain("primeiro");
+  await e.body("continue", { threadId: 1 });
+  await e.event("terminated");
+  expect(p.calls[1]!.messages.slice(1).map((m) => m.content)).toEqual(["<question>um</question>", "primeiro", "<question>dois</question>"]);
+});

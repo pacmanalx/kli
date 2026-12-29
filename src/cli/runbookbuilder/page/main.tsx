@@ -42,6 +42,7 @@ interface PointView {
   examples?: { input: string; answer: string }[];
   think?: boolean;
   choice?: boolean;
+  thread?: string;
   points?: number;
 }
 interface AnalysisView extends EditorAnalysis {
@@ -266,6 +267,7 @@ function MarkerPanel({ point, path, text, state, view, models, setModels }: { po
         <code>L{point.line}</code>
         {point.free && <span className="badge free">text alone</span>}
         {point.think && <span className="badge">think</span>}
+        {point.thread && <span className="badge">in {point.thread}</span>}
       </div>
       <div className="marker-label">{point.label}</div>
       <dl className="facts">
@@ -300,6 +302,7 @@ function MarkerPanel({ point, path, text, state, view, models, setModels }: { po
         <section className="try">
           <h3>Try it</h3>
           <p className="hint">The same request kli run sends: the values in &lt;var&gt; blocks, the question, the format, the examples.</p>
+          {point.thread && <p className="hint">In a run it also goes with the turns before it in {point.thread}; here it is asked alone, without them.</p>}
           {[...(point.refs ?? []), ...(point.inline ?? [])].map((name) => (
             <label key={name} className="field">
               <span>{name.startsWith("${") ? name : `$${name}`}</span>
