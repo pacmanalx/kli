@@ -1459,8 +1459,7 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   rodapé soma `2 answered by the fallback`.
 - **Antes de rodar,** o Kli confere tudo e mostra **todos** os problemas, cada um com a linha e uma marca sob o lugar:
   nome não declarado, função desconhecida, `break` fora de laço, modelo que a configuração não tem, um exemplo
-  `ex(…)` cuja resposta não é um dos `case`. O que vem nas próximas fatias (o `thread`) é dito pelo nome,
-  não como erro de sintaxe.
+  `ex(…)` cuja resposta não é um dos `case`.
 - **`--dry`** lista os argumentos da `main`, as funções que pedem permissão e cada ponto em que um modelo é
   perguntado: a linha, a pergunta, o tipo do token, o modelo e quantas vezes (`per idioma · if L14 is yes`). Não
   pergunta nada. Com `check()`, diz o comando que ele vai rodar na pasta onde o `kli` roda (`check (runs bun test)`),
@@ -1917,7 +1916,7 @@ text main() {
   - o juiz escolheu a que gravou, e só o `issue.md` dela chegou à pasta.
 
   O lfm3 na temperatura 1 pensou de 2 a 3 mil tokens por jogada, de 35 a 50 s cada, e ficou de fora da medida.
-- **Fica para depois:** o `thread`. A fonte física de entropia veio na parte 6 (abaixo).
+- **O que veio depois:** a fonte física de entropia, na parte 6 (abaixo), e a `thread`, no Kli 1.7.0.
 
 **A quinta fatia, parte 6** (05/12/2026, Kli 0.18.0): a fonte física de entropia, declarada na configuração. Com ela,
 a incerteza está completa.
@@ -2453,6 +2452,46 @@ text main() {
     inferências;
   - o Ollama do dia a dia, com uma vaga (`-np 1` no executor), levou o mesmo tempo com 1 e com 2, porque as vagas da
     configuração têm de ser as do servidor. O lfm3, que o Ollama roda no executor MLX, também não ganhou nada com 2.
+
+**Uma conversa entre perguntas: a `thread`** (28/12/2026, Kli 1.7.0). Cada marcador continua uma inferência
+independente, e o que passa de um para o outro está nas variáveis. A `thread` é a exceção, declarada no texto, para um
+modelo reescrever o que ele mesmo escreveu:
+
+```c
+foreach (s in servicos) {
+    thread t;
+    text rascunho = ?("apresente o serviço $s em umas 80 palavras") in t;
+    text curto = ?("reescreva em no máximo 25 palavras") in t;
+    if (len(split(curto, " ")) > 25)
+        curto = ?("ainda passou de 25 palavras, corte mais") in t;
+}
+```
+
+- **`thread t;`** abre uma conversa vazia, que acaba no fim do bloco: no exemplo, cada serviço tem a sua. Ela é da
+  função que a declara, não vai num parâmetro e não é um valor.
+- **`in t`** vai depois da pergunta e antes do `??`. O modelo recebe os turnos de antes e a pergunta. Sem o `in t`, a
+  pergunta vai sozinha, mesmo com uma `thread` aberta.
+- **Um turno** é a mensagem exata que o modelo recebeu, com os valores daquela hora, e a resposta com que o runbook
+  seguiu, inclusive a do `??`. A tentativa que falhou não entra, e mudar a variável depois não muda a conversa. Um turno
+  de resposta vazia (`?? ""`) não é mandado, porque há APIs que recusam uma mensagem vazia. Os `ex(…)` vão antes da
+  conversa e valem só para a pergunta deles.
+- **Só para perguntas que dão texto.** O `check` recusa sim ou não, `case`, número, JSON, `from`, o voto, o
+  `sample()` e as tarefas `!("…")`, e diz o que usar. Uma stack também não entra, porque recebe uma mensagem só; quando
+  o texto não diz que o modelo é uma stack, o runbook para na linha, antes de perguntar.
+- **Por que só texto** (medido em 26/12/2026, com o qwen2.5:7b, o qwen2.5-coder:14b e o Haiku, uma rodada de cada): a
+  mesma segunda pergunta foi feita como conversa e com a resposta anterior numa variável. Nas decisões deu empate (100
+  contra 99 de 120, e 127 contra 130 de 150, com 29% mais entrada). Ao reescrever o próprio rascunho, a conversa
+  acertou 93 de 96, contra 84, quase tudo por respeitar o limite de palavras. Nenhum modelo que pensa antes de
+  responder entrou na medida.
+- **No `parallel foreach`,** cada item declara a sua: usar uma de fora é erro. **No `superpose`,** cada mundo segue de
+  uma cópia da conversa, e fica a do escolhido.
+- **O custo:** a entrada cresce a cada turno, e o Kli não corta a conversa. O `--dry` marca cada pergunta (`per s · in
+  t`) e avisa, num Ollama, que ele corta os primeiros turnos sem dizer quando a conversa passa do `num_ctx`. A tela, o
+  rastro e o `kli sessions` dizem quantos turnos foram (`in t, after 2 turns`).
+- **O replay** compara também o que foi dito antes, por um SHA-256 no rastro. Se só isso mudou (outro valor no `??`, um
+  `in t` a mais ou a menos), ele para na pergunta, diz que a conversa mudou e segue de verdade. As rodadas de antes da
+  1.7.0 continuam valendo.
+- **No runbookbuilder,** "Ask" experimenta a pergunta sozinha, sem os turnos de antes, e a página diz isso.
 
 **Fora destas fatias, por enquanto:**
 

@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { basename, resolve as resolvePath } from "node:path";
 import { listSessions, readTrace, type StoredEvent } from "../trace.ts";
+import type { Turn } from "./ask.ts";
 
 /**
  * The form in which a run's trace keeps its steps for a replay (the runbook event of its start says it). A run from
@@ -17,7 +19,7 @@ export interface Step {
   runbook: string;
   line: number;
   /**
-   * What the step was called with, whole: the model asked and the exact message it got; the command; the file and the
+   * What the step was called with, whole: the model asked, the conversation before it (`in t`) and the exact message it got; the command; the file and the
    * SHA-256 of what was written; the solver and its input; the source and the time of a pulse. A replay gives a step
    * back only for the same.
    */
@@ -29,6 +31,14 @@ export interface Step {
   /** The event the step left, with what the replay gives back. */
   event: StoredEvent;
 }
+
+/** The turns a question in a thread went with, as one SHA-256: undefined for none, as for a question in no thread. */
+export function historyOf(turns: Turn[] | undefined): string | undefined {
+  return turns?.length ? createHash("sha256").update(JSON.stringify(turns.map((t) => [t.asked, t.said]))).digest("hex") : undefined;
+}
+
+/** A question's key: the model asked, the conversation before it (empty for none) and the exact message. */
+export const decideKey = (model: string, history: string | undefined, content: string) => `${model}\n${history ?? ""}\n${content}`;
 
 /** A run a replay follows: where it is, what it ran with, and its steps in order. */
 export interface Tape {
@@ -77,7 +87,7 @@ export function readTape(dir: string, o: { session?: string; file?: string }): T
     switch (e.type) {
       case "decide":
         if (e.content === undefined || !e.replay) return { problem: noContent(session) };
-        steps.push({ kind: "decide", key: `${e.replay.model}\n${e.content}`, ...at });
+        steps.push({ kind: "decide", key: decideKey(e.replay.model, e.replay.history, e.content), ...at });
         break;
       case "task":
         if (e.content === undefined) return { problem: noContent(session) };
@@ -283,6 +293,8 @@ function differs(s: Step, key: string): string {
     case "decide":
     case "task":
       if (was !== now) return `it asks ${now}, and the run it replays asked ${was}`;
+      // the question is the same, and what was said before it is not (a ?? value, a question put in or out of the thread)
+      if (s.kind === "decide" && wasRest[0] !== nowRest[0] && wasRest.slice(1).join("\n") === nowRest.slice(1).join("\n")) return "the conversation before the question (in …) is not the one the run had: an earlier turn changed, came in or went out";
       return s.kind === "decide" ? "the question is not the one the run asked: a value in it or its text changed" : "the task is not the one the run gave: a value in it or its text changed";
     case "solve":
       return was !== now ? `it runs the solver ${now}, and the run ran ${was}` : "the problem or the seed is not the one the run sent to the solver";

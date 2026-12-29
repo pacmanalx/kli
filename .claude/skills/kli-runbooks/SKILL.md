@@ -29,6 +29,7 @@ e as decisões em aberto, é do Alexandre e fica fora deste repositório; aqui f
 | O replay: achar a rodada no rastro, os passos e a chave de cada um, seguir e acabar | `src/core/runbook/replay.ts` (`readTape`, `Tape`, `Step`, `Replay`, `TAPE`); onde cada passo é devolvido no `run.ts` (`replayedAnswer`, `replayedEffect`, `replayedPulse`, o `task` e o `solve`); `--replay` no `args.ts` e no `main.ts` (`runRunbook`), `/runbook … --replay` na `tui.ts`; o botão Replay da extensão (`kliCommand` e `SESSION_ID` no `editors/vscode/src/command.ts`); a tela no `runbook-view.ts` (`↺ replayed`, o evento `replay`, o rodapé); testes em `test/runbook-replay.test.ts` |
 | O voto `?[a, b, c]("…")`: ler, conferir, perguntar a cada modelo, contar a maioria | o léxico e o `Ask.voters` no `parser.ts` (`voteEnd`, `markerSign`); `vote` no `check.ts` (`Point.voters`); `vote` no `run.ts` (e o `voting` do `decideSeeded`); a tela no `runbook-view.ts` e no `main.ts` (o evento `vote`); `pointModels` no `lang.ts`; testes em `test/runbook-vote.test.ts` |
 | O `parallel foreach`: ler, conferir, rodar os itens, as vagas, o que os itens somam | `parallel` no `parser.ts` (`foreach.parallel`); `parallel`, `changes`, `outside` e `unparallel` no `check.ts`; no `run.ts`, `parallel`, `item`, `add`, o `Item` e o `current` (o `AsyncLocalStorage` de cada item: `Local`, `localIn`), o `Tally` das chamadas e o `inSlot`; as vagas em `src/core/slots.ts` (`Slots`, `slotsOf`, `API_SLOTS`); o lugar do item no `chance.ts` (`scope`, `visit`) e no `replay.ts` (`Step.item`, `following`, `endedFor`); o `/props` no `discover.ts` (`serverSlots`, `discoveryScript`) e no `Core.check` (`slotsOff`); a fila das permissões no `Workspace.allowed`; testes em `test/runbook-parallel.test.ts` |
+| A `thread`: ler, conferir, os turnos, a tela, o replay | `Ask.thread` no `parser.ts`; `thread` e `stacksInThreads` no `check.ts`; `Turn`, `spoken` e o `turns` do `askMessages` no `ask.ts`; `conversation` e o fim do `ask` no `run.ts`; `historyOf` e `decideKey` no `replay.ts`; `turnsShown` no `runbook-view.ts`; testes em `test/runbook-thread.test.ts` |
 | O pré-registro: gravar, ler, conferir uma rodada, o aviso do Git | `src/core/runbook/prereg.ts` (`preregister`, `preregDiffers`, `readPrereg`, `witness`); `kli prereg` e `kli run --prereg` no `main.ts` |
 | O que um programa lê e grava, com a permissão das ferramentas | `Workspace.readText`, `writeText`, `files`, `search`, `command` (`src/core/tools.ts`) |
 | `kli run` e `--dry` | `src/cli/args.ts`, `src/cli/main.ts` e a tela em `src/cli/runbook-view.ts` |
@@ -101,8 +102,8 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   três numa linha, um `$` fora de um texto, e `corrija tudo;` no `check`), e um erro de digitação nunca vira
   inferência. Por isso não há confirmação na primeira vez. O `--dry` lista as linhas livres como o marcador que são e
   diz quais são.
-- **O que vem depois** (o `thread`) é recusado **pelo nome**, com a fatia em que entra (`LATER` no `parser.ts`), e
-  não como erro de sintaxe.
+- **`thread t;` e `?("…") in t`** (Kli 1.7.0; decisão do Alexandre, 28/12/2026): `thread` é um tipo (`TYPES`), e o
+  `in` vai depois do marcador e antes do `??` (`Ask.thread`). As regras estão na seção 3.
 - **`?("…") … orders N`** (depois do `from`, antes do `??`), **`(a, b) = ?("…");`** e **`superpose (…) { case "x": … }
   collapse ?("…");`** (fatia 5, parte 5; Kli 0.17.0): a sintaxe é a do desenho, com o `orders N` escolhido para as
   várias ordens. O `superpose` só dentro de uma função; o `collapse` fora dele é erro com a dica.
@@ -157,6 +158,20 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   o lab mediu), pelo `exampleQuestion`: num nome que o runbook já pôs entre aspas, o valor fica sozinho nelas, sem
   outro par. Só com um valor citado; a resposta do exemplo precisa caber no token (um dos `case`, um número na
   faixa), e o `check` confere.
+- **A `thread`** (Kli 1.7.0), a única conversa entre marcadores, e só para perguntas que dão texto: o lab mediu empate
+  nas decisões, com mais entrada, e ganho ao reescrever o próprio rascunho (26/12/2026). Não a abra para decisões sem
+  medir de novo.
+  - **Os turnos são o valor da variável** (`Slot.value`, uma lista de `Turn`): os mundos do `superpose` a copiam e a
+    devolvem com as outras, e o bloco a encerra. Cada turno novo é uma lista nova. Ela fica fora do que o juiz lê
+    (`w.vars`).
+  - **O turno** é o `asked` da decisão e o valor com que o runbook seguiu, também o do `??`. Uma resposta vazia fica na
+    lista e não vai ao modelo (`spoken`): há APIs que recusam uma mensagem vazia.
+  - **A ordem das mensagens:** o sistema, os `ex(…)`, a conversa, a pergunta.
+  - **É da função e do item:** não é parâmetro nem global, e um `parallel foreach` recusa a de fora, no `check` e na
+    execução. Depois do `??`, uma pergunta na mesma `thread` é recusada, porque o turno entraria duas vezes.
+  - **Uma stack** recebe uma mensagem só: o `check` a recusa quando o texto basta para saber, e a execução, sempre.
+  - **O replay** leva o SHA-256 dos turnos na chave da pergunta (`decideKey`, `replay.history` no rastro), vazio sem
+    turnos: por isso as rodadas de antes valem, e a primeira pergunta de uma `thread` é igual à mesma sem o `in`.
 - **O leitor** (`readAnswer`) tira tags, crases, negrito, aspas e o formato repetido na frente; o sim ou não vale pela
   primeira palavra (ou pela última linha, se for só a palavra), como a triagem; o número, pela última linha quando há
   vários; a opção, pela primeira palavra que for um `case`. Um texto só perde as aspas em volta: o markdown fica.
@@ -421,7 +436,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   - **no primeiro passo diferente, segue de verdade** (`Replay.take` → `end`, uma vez), e a tela marca a linha com o
     porquê (o evento `replay`). Não há modo que pare ali: quem quer só ver usa o `kli sessions`.
   - **A chave de cada passo** (`Step.key`) é o tipo, o runbook e o que ele foi chamado com: na pergunta, o modelo
-    **pedido** (não quem respondeu: a reserva não muda a chave) e a mensagem exata (`stackPrompt` numa stack, a
+    **pedido** (não quem respondeu: a reserva não muda a chave), a conversa de antes (`in t`) e a mensagem exata (`stackPrompt` numa stack, a
     última mensagem do `askMessages` no resto); na tarefa, o modelo e a mensagem; no `write`/`append`, o arquivo e o
     SHA-256 do conteúdo; no `bash()` e no `check()`, o comando; no `solve()`, o solver e a entrada inteira; no
     `pulse()`, a fonte e a hora pedida. Mudou o que um passo recebe? Mude a chave e o `differs`, que diz o porquê.
@@ -550,6 +565,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
 - **`decide`** por marcador: a linha (marca `line`), o tipo, quem respondeu, o tempo, o valor (um texto não: vai o
   tamanho, e o texto está no `response`), `retried`, `default` (o `??`), o motivo, e no `content` a **mensagem exata**
   que o modelo recebeu, com os valores. Sem ela, não se audita nem se repete uma decisão.
+- **`thread` e `turns`** no `decide` de uma pergunta com `in t`: o nome e quantos turnos foram antes dela.
 - **`decide` de JSON:** `token` é `json list<D>`, e vai `items` (quantos itens; um objeto conta 1) no lugar do valor;
   com `think`, vai `think: "cot" | "own"`.
 - **`task`** por tarefa: o modelo, o tempo, os passos, os arquivos que mudou (`changed`, dos Write e Edit que deram

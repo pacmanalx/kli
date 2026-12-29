@@ -70,7 +70,7 @@ import { ArgsError, buildPrompt, helpText, parseArgs, type Args } from "./args.t
 import { statsReport } from "./charts.ts";
 import { gallery } from "./mascot.ts";
 import { changesRows, groundRows, verdictRows } from "./stack-view.ts";
-import { analysisSummary, dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine, used } from "./runbook-view.ts";
+import { analysisSummary, dryRun, measuresRows, returned, runbookFooter, runbookLine, runbookProblem, seedLine, turnsShown, used } from "./runbook-view.ts";
 import { sameModel } from "./model-browser.ts";
 import { detectTheme, TOKENS } from "./theme.ts";
 import { fullscreen } from "./tui.ts";
@@ -594,6 +594,7 @@ function describeEvent(e: StoredEvent): string {
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
         ...(e.order ? [`order ${e.order[0]}/${e.order[1]}${e.position ? `, its answer in place ${e.position}` : ""}`] : []),
         ...(e.vote ? [`vote ${e.vote[0]}/${e.vote[1]}`] : []),
+        ...(e.thread ? [turnsShown(e.thread, e.turns ?? 0)] : []),
         ...(e.temperature ? [`temperature ${e.temperature}`] : []),
         ...(e.seeds?.length ? [`seed ${e.seeds.join(", ")}`] : []),
         ...(e.error ? [e.error] : []),

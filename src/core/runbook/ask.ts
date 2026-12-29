@@ -42,6 +42,8 @@ export interface AskRequest {
   /** `ex:` lines: a question with the example's value in place, and its answer. */
   examples: [string, string][];
   token: Token;
+  /** `in t`: the turns the conversation has so far, which go before the question. */
+  turns?: Turn[];
   /** The forced skills that go with this marker, as <skill> blocks before the system line. */
   skills?: string;
   /**
@@ -50,6 +52,15 @@ export interface AskRequest {
    */
   think?: "cot" | "own";
 }
+
+/**
+ * A turn of a thread: the message the model got, exactly, and the answer the runbook went on with (the one read, or the
+ * ?? value; an answer that was asked again is not one). A type, not an interface: a thread's turns are its value.
+ */
+export type Turn = { asked: string; said: string };
+
+/** The turns that go to a model: one with an empty answer (?? "") says nothing, and some APIs refuse an empty message. */
+export const spoken = (turns: Turn[]): Turn[] => turns.filter((t) => t.said.trim());
 
 /** The format line, as measured (v2: "and nothing else" on a number); a text has none. */
 export function formatOf(t: Token): string | undefined {
@@ -101,6 +112,11 @@ export function askMessages(r: AskRequest): Message[] {
     ...r.examples.flatMap(([q, a]): Message[] => [
       { role: "user", content: `<question>${q}</question>${tail}` },
       { role: "assistant", content: a },
+    ]),
+    // the conversation after the examples: they show how to answer, and are no part of what was said
+    ...(r.turns ?? []).flatMap((t): Message[] => [
+      { role: "user", content: t.asked },
+      { role: "assistant", content: t.said },
     ]),
     { role: "user", content: `${vars ? vars + "\n" : ""}<question>${r.question}</question>${tail}${r.think === "cot" ? `\n${COT}` : ""}` },
   ];

@@ -35,7 +35,7 @@ export function askedIn(points: Point[]): number {
 }
 
 /** What checking can know of a value. */
-type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "struct" | "shell" | "any" | "void";
+type SType = "bool" | "int" | "num" | "text" | "list" | "model" | "struct" | "shell" | "thread" | "any" | "void";
 
 /** What the place of a marker asks of it. */
 type Want = { type: SType; of?: SType; min?: number; max?: number; ref?: TypeRef } | { type: "option"; labels: string[] };
@@ -308,6 +308,10 @@ const typeOf = (t: TypeRef): Var =>
   : { type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ref: t };
 const wantOf = (t: TypeRef): Want =>
   t.name === "factor" || t.name === "design" ? { type: "list" } : { type: t.name as SType, ...(t.of && { of: t.of.name as SType }), ...(t.min !== undefined && { min: t.min, max: t.max }), ref: t };
+/** A thread where a value goes. */
+const threadValue = (name: string) => `${name} is a thread, a conversation and not a value: it goes after a question, ?("…") in ${name}; what was answered is in the variables`;
+/** A stack asked in a conversation. */
+export const stackInThread = (stack: string, thread: string) => `a stack takes one message, not a conversation, and ${stack} is a stack: ask a model in ${thread}, or ask it without in, with the earlier answer in a variable ($x)`;
 /** The functions an exclude may call: they only compute. */
 const PURE = new Set(["len", "split", "join", "round"]);
 /** The types a factor's levels can have. */
@@ -415,6 +419,7 @@ class Checker {
       }
     }
     for (const f of this.program.functions) if (this.functions.get(f.name) === f) this.function(f, globals);
+    this.stacksInThreads(main);
     return {
       program: this.program,
       main,
@@ -541,6 +546,10 @@ class Checker {
 
   /** A struct type that is not declared here nor in an included runbook is said at its place; false then. */
   private known(t: TypeRef): boolean {
+    if (t.name === "thread") {
+      this.err("a thread is a conversation, not a value: declare it in the function that asks, thread t;, and put its questions in it, ?(\"…\") in t", t.span);
+      return false;
+    }
     if (t.of) return this.known(t.of);
     if (t.name !== "struct" || this.structs.has(t.struct!)) return true;
     this.err(`${t.struct} is not a type: declare struct ${t.struct} { … };, or include the runbook that declares it`, t.span);
@@ -592,6 +601,13 @@ class Checker {
     switch (s.kind) {
       case "var": {
         if (s.type.name === "factor") return this.factor(s, scope);
+        if (s.type.name === "thread") {
+          if (scope.has(s.name)) this.err(`${s.name} is already declared here`, s.span);
+          if (!this.func) this.err(`a thread belongs to the function that asks in it: declare thread ${s.name}; inside the function`, s.span);
+          if (s.init) this.err(`a thread starts empty: thread ${s.name};, and each ?("…") in ${s.name} adds a turn to it`, s.init.span);
+          scope.set(s.name, typeOf(s.type));
+          return;
+        }
         if (s.type.name === "void") this.err("a variable cannot be void", s.type.span);
         // two words and a ; read as a declaration (R r;): with no such type, they were a task in words
         if (!s.init && s.type.name === "struct" && !this.structs.has(s.type.struct!))
@@ -768,6 +784,10 @@ class Checker {
     if (t.kind === "name") {
       const v = scope.find(t.name);
       if (!v) this.err(`${t.name} is not declared`, t.span);
+      if (v?.type === "thread") {
+        this.err(threadValue(t.name), t.span);
+        return undefined;
+      }
       return v;
     }
     if (t.kind === "member") return this.expr(t, scope);
@@ -799,6 +819,10 @@ class Checker {
       }
       case "name": {
         const v = scope.find(e.name);
+        if (v?.type === "thread") {
+          this.err(threadValue(e.name), e.span);
+          return { type: "any" };
+        }
         if (v) {
           for (const par of this.outside(e.name, scope)) if (!par.read.has(e.name)) par.read.set(e.name, e.span);
           return v;
@@ -933,6 +957,7 @@ class Checker {
       return { type: "list" };
     }
     if (q.voters) this.err('sample() asks one model n times, and a vote asks several models once: sample(?("…"), 20), or ?[a, b, c]("…")', q.span);
+    if (q.thread) this.err("sample() asks the same question n times, each on its own, and a conversation goes on from one answer: ask it without in", q.thread.span);
     const item: Want | undefined = want?.type === "list" ? (want.ref?.of ? wantOf(want.ref.of) : { type: want.of ?? "text" }) : undefined;
     const times = n?.kind === "literal" && typeof n.value === "number" ? `${n.value} sample${n.value === 1 ? "" : "s"}` : "samples";
     const v = this.within(times, () => this.expr(q, scope, item));
@@ -1043,6 +1068,7 @@ class Checker {
     if (e.voters) who = this.vote(e, token, scope);
     this.examples(e, token);
     this.orders(e, token);
+    this.thread(e, token, scope);
     this.tokens.set(e, token);
     this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
     // a question after ?? is asked as this one is (?? ?forte("…"): when the vote did not agree, a stronger model),
@@ -1062,16 +1088,63 @@ class Checker {
     const token: Token = { kind: "choice" };
     const who = e.voters ? this.vote(e, token, scope) : (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
     this.orders(e, token);
+    this.thread(e, token, scope);
     this.tokens.set(e, token);
     this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
     if (e.orElse) this.expr(e.orElse, scope);
     return { type: list.of ?? "any", ...(list.ref?.of && { ref: list.ref.of }) };
   }
 
-  /** Where a marker runs, for --dry: "per idioma · if L7 is yes", and how many orders it is asked in. */
+  /**
+   * `?("…") in t`: the question goes with the turns the conversation has so far, and its answer is the next one. Only
+   * a text: that is where a conversation did better than the earlier answer in a variable (the lab, 26/12/2026: to
+   * rewrite its own draft); a decision did the same without it, for less. The thread is the function's, and in a
+   * parallel foreach the item's: two items cannot take turns in one conversation.
+   */
+  private thread(e: Ask, token: Token, scope: Scope): void {
+    if (!e.thread) return;
+    const { name, span } = e.thread;
+    const v = scope.find(name);
+    if (!v) this.err(`${name} is not declared: thread ${name}; before the question opens the conversation`, span);
+    else if (v.type !== "thread") this.err(`${name} is ${v.type}, not a thread: in goes with a conversation, thread t;`, span);
+    const par = v && this.outside(name, scope)[0];
+    if (par) this.err(`${name} is from outside the parallel foreach at L${par.line}, whose items run at the same time: declare thread ${name}; inside it, one conversation per item`, span);
+    if (token.kind !== "text") {
+      const gives = token.kind === "bool" ? "yes or no" : token.kind === "option" ? "one of the cases" : token.kind === "choice" ? "one of the options" : token.kind === "json" ? "JSON" : "a number";
+      this.err(`in ${name} is for a question that gives a text, and this one gives ${gives}: ask it without in, with the earlier answer in a variable ($x)`, span);
+    }
+    // what stands in for this answer is this turn already: asked in the same conversation, it would be there twice
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const n = node as { kind?: string; thread?: Ask["thread"] };
+      if (n.kind === "ask" && n.thread?.name === name) this.err(`the value after ?? is this turn's answer in ${name} already: ask it without in ${name}`, n.thread.span);
+      for (const [k, x] of Object.entries(n)) if (k !== "span") walk(x);
+    };
+    walk(e.orElse);
+  }
+
+  /**
+   * A stack takes one message, not the turns of a conversation: said before anything runs where the text alone says
+   * that a stack answers (a model variable nothing changes, main's only env.model, before the question); a model known
+   * only as it runs is checked then.
+   */
+  private stacksInThreads(main: Func | undefined): void {
+    const asks = this.points.flatMap((p) => (p.marker.kind === "ask" && p.marker.thread ? [{ e: p.marker, who: p.who }] : []));
+    if (!asks.length) return;
+    const own = new Set(this.program.functions.flatMap((f) => [...f.params.map((p) => p.name), ...declaredIn(f.body), ...changedNames(f.body)]));
+    const set = [...this.given].filter((s) => s.kind === "assign" && s.target.kind === "member" && s.target.field === "model");
+    for (const { e, who } of asks) {
+      const before = set.length === 1 && !this.models.changed?.includes("model") && !!main && set[0]!.span.start < e.span.start && e.span.end <= main.span.end;
+      const model = who === "env.model" ? (before ? this.models.model : undefined) : own.has(who) ? undefined : this.models.vars[who];
+      if (model?.startsWith(STACK)) this.err(stackInThread(model.slice(STACK.length), e.thread!.name), e.thread!.span);
+    }
+  }
+
+  /** Where a marker runs, for --dry: "per idioma · if L7 is yes", how many orders it is asked in, the conversation it goes on in. */
   private where(e: Ask): string {
     const at = this.context.join(" · ") || "once";
-    return e.orders ? `${at} · in ${e.orders} orders` : e.voters ? `${at} · a vote of ${e.voters.length}` : at;
+    return e.orders ? `${at} · in ${e.orders} orders` : e.voters ? `${at} · a vote of ${e.voters.length}` : e.thread ? `${at} · in ${e.thread.name}` : at;
   }
 
   /**
@@ -1145,6 +1218,7 @@ class Checker {
     }
     const who = e.voters ? this.vote(e, token, scope) : (e.model && this.named("?", e.model, scope, e.span)) || "env.decide";
     this.orders(e, token);
+    this.thread(e, token, scope);
     this.tokens.set(e, token);
     this.points.push({ marker: e, token, who, ...(e.voters && { voters: e.voters }), where: this.where(e), ...this.inDesign() });
     if (e.orElse) this.expr(e.orElse, scope, { type: "list" });
@@ -1243,8 +1317,8 @@ class Checker {
     if (this.loops) this.looped.set(s, this.designLoops.at(-1));
     const q = s.subject;
     for (const p of q.parts) if (!("text" in p)) this.expr("ref" in p ? p.expr : p.inline, scope);
-    if (q.model || q.voters || q.think || q.from || q.orders || q.orElse || q.examples.length)
-      this.err("superpose's question is not asked: every case runs, and collapse's question chooses; a model, a vote, think, from, orders, ex() and ?? go on that one", q.span);
+    if (q.model || q.voters || q.think || q.from || q.orders || q.thread || q.orElse || q.examples.length)
+      this.err("superpose's question is not asked: every case runs, and collapse's question chooses; a model, a vote, think, from, orders, in, ex() and ?? go on that one", q.span);
     const labels = s.cases.map((c) => String(c.labels[0]));
     const seen = new Set<string>();
     for (const [i, l] of labels.entries()) {

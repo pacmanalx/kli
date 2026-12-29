@@ -292,6 +292,10 @@ the solver runs without asking, in a fence (it writes only in the temporary fold
 `examples/solvers/mochila.ts`, a knapsack in TypeScript run by Bun, shows the contract running, and
 `examples/o-que-cabe.runbook` uses it to choose what fits in a week.
 
+**Conversations.** Each question stands alone, and what one passes to the next is in the variables. To have a model
+rewrite its own text, `thread t;` opens a conversation and `?("shorten it") in t` asks in it, with the turns before it.
+It takes only questions that give a text, and ends with its block. `--dry` marks them, since the input grows each turn.
+
 **Votes.** `?[a, b, c]("…")` asks the same question of several models, one after another, and keeps the answer more
 than half of them gave: for yes or no, a case, a number or an item of a list. With no majority, the `??` value
 decides: `?? ?strong("…")` asks a stronger model only when the others disagree. A vote helps among models of similar

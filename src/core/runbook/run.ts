@@ -19,23 +19,23 @@ import { Slots, slotsOf } from "../slots.ts";
 import { shellQuote } from "../tunnels.ts";
 import { Workspace, type PermissionMode, type ToolResult } from "../tools.ts";
 import type { Config, EntropyConfig, SolverConfig, StackConfig } from "../types.ts";
-import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, unspread, VALUE_MAX, type AskRequest, type Decision, type Value } from "./ask.ts";
+import { again, askMessages, asText, decide, exampleQuestion, formatOf, readAnswer, readReasoned, skillBlock, spoken, unspread, VALUE_MAX, type AskRequest, type Decision, type Turn, type Value } from "./ask.ts";
 import { below, Chance, newSeed, numbers, SEED_FORMAT, seedOf, shuffled } from "./chance.ts";
-import { checkRunbook, combinationLabel, combinations, STACK, type Checked, type CheckOptions, type DesignInfo, type Token } from "./check.ts";
+import { checkRunbook, combinationLabel, combinations, STACK, stackInThread, type Checked, type CheckOptions, type DesignInfo, type Token } from "./check.ts";
 import { combos, cover, latin, levelKey, product, PRODUCT_MAX, productSize, runs, stratified, Validity, type Constraint } from "./design.ts";
 import { shapeLabel } from "./shape.ts";
 import { chiSquare, entropy, keyOf, minEntropy, rounded, shares, type Spread, type Unread } from "./uncertainty.ts";
 import { analyse, report, type Row } from "./analysis.ts";
 import { findSkill, skillFolders } from "./skills.ts";
 import { readSolution, runSolver, solverFailed, solverFence, SOMETIMES, type SolveInput, type SolverRun } from "./solve.ts";
-import { Replay, TAPE, type Tape } from "./replay.ts";
+import { decideKey, historyOf, Replay, TAPE, type Tape } from "./replay.ts";
 import type { DebugAnswer, Debugger, DebugMarker, DebugScope, DebugSlot } from "./debug.ts";
 import { isRunbookFile, parseRunbook, RunbookError, runbookName, type Ask, type Design, type Expr, type Func, type Param, type QuestionPart, type Span, type Stmt, type StructDecl, type Task, type TypeRef } from "./parser.ts";
 
 /**
  * Runs a checked runbook. Kli is the interpreter: it walks the tree, keeps the variables, counts and loops; a model is
  * asked only at the markers. Each marker is an inference of its own, with no conversation hidden between them: what
- * goes from one to the next is in the variables. Every decision and every read, write and command goes to the trace,
+ * goes from one to the next is in the variables, or in a thread the text declares (`in t`). Every decision and every read, write and command goes to the trace,
  * tagged with the runbook and the line.
  */
 
@@ -92,6 +92,8 @@ export type RunbookEvent = (
       order?: [number, number];
       /** One of a vote's models: which, of how many. */
       vote?: [number, number];
+      /** Asked in a thread (`in t`): its name, and how many turns went before the question. */
+      thread?: { name: string; turns: number };
       /** The answer came back from the run a replay follows: no model was asked. */
       replayed?: boolean;
       /** A person forced the answer in the debugger (kli dap): in the place of asking, or over the model's answer. */
@@ -238,6 +240,8 @@ interface Asking {
   /** It asks for the logprobs, to read the distribution behind the answer. */
   spreads: boolean;
   sample?: [number, number];
+  /** `in t`: the conversation, with the turns that go before the question. */
+  thread?: { name: string; turns: Turn[] };
   /** One of a vote's models: which, of how many, and the models voting (none of them answers as another's fallback). */
   vote?: { at: [number, number]; voters: string[] };
 }
@@ -1238,7 +1242,8 @@ export class RunbookRunner {
         w.values = structuredClone(slots.map(([, sl]) => sl.value));
         w.spreads = slots.map(([, sl]) => sl.spread);
         w.env = { ...this.env };
-        w.vars = slots.flatMap(([name, sl], k) => (equal(start.values[k]!, sl.value) ? [] : [[name, sl.value] as [string, Value]]));
+        // a thread is no value of the runbook's: what was said in it is in the variables
+        w.vars = slots.flatMap(([name, sl], k) => (sl.type?.name === "thread" || equal(start.values[k]!, sl.value) ? [] : [[name, sl.value] as [string, Value]]));
         if (w.copy) {
           w.changes = await w.copy.changes();
           if (w.changes.files.length) w.changes.patchFile = w.copy.savePatch(w.changes);
@@ -1406,6 +1411,8 @@ export class RunbookRunner {
         return (v as string).startsWith(STACK) ? this.stack((v as string).slice(STACK.length), at) : this.ref(v as string, at);
       case "void":
         return null;
+      case "thread":
+        return v;
     }
   }
 
@@ -1717,6 +1724,9 @@ export class RunbookRunner {
     const examples = e.examples.map((x): [string, string] => [exampleQuestion(question, cited.vars[0]?.[0], x.input), x.answer]);
     const voters = e.voters?.map((v) => this.named(v, frame, e.span));
     const model = voters ? voters[0]! : e.model ? this.named(e.model, frame, e.span) : token.kind === "text" || token.kind === "json" ? this.model(e.span) : this.decider(e.span);
+    // in t: the conversation as it is now, after what the question cites was read (a ${…} may have asked in it)
+    const thread = e.thread && this.conversation(e.thread, frame);
+    if (thread && model.startsWith(STACK)) return this.fail(stackInThread(model.slice(STACK.length), e.thread!.name), e.thread!.span);
     const skills = this.skillsFor(token);
     const temperature = o.temperature ?? this.env.temperature ?? 0;
     const shapeless = unspread(token);
@@ -1726,7 +1736,7 @@ export class RunbookRunner {
     // a switch's answer goes into no variable: no p() reads it; in several orders, the distribution is theirs; a joint
     // measurement's options all begin alike
     const spreads = (this.checked.spreads || !!this.o.debug) && !o.sample && !shapeless && token.kind !== "option" && k === 1 && !joint && !voters;
-    const a: Asking = { e, line, question, vars, examples, model, ...(skills && { skills }), temperature, spreads, ...(o.sample && { sample: o.sample }) };
+    const a: Asking = { e, line, question, vars, examples, model, ...(skills && { skills }), temperature, spreads, ...(o.sample && { sample: o.sample }), ...(thread && { thread: { name: e.thread!.name, turns: spoken(thread.value as Turn[]) } }) };
     if (voters) return this.vote(a, token, items, voters, frame);
     if (k > 1) return this.inOrders(a, token, items, k, frame);
     const d = await this.once(a, token);
@@ -1758,7 +1768,18 @@ export class RunbookRunner {
           : `${d.model} did not answer in the format asked (${formatOf(token)}), even when asked again; it said ${JSON.stringify(d.raw.trim().slice(0, 200))}. With ?? and a value after the marker, the runbook goes on with that value.`,
         e.span,
       );
+    // the turn, as the runbook went on with it; a new list, so what a world of a superpose keeps is not changed
+    if (thread) thread.value = [...(thread.value as Turn[]), { asked: d.asked, said: show(value!) }];
     return value!;
+  }
+
+  /** The variable that holds a thread's turns: of this function and, in a parallel foreach, of this item. */
+  private conversation(t: NonNullable<Ask["thread"]>, frame: Frame): Slot {
+    const where = frame.where(t.name);
+    const slot = where?.find(t.name);
+    if (slot?.type?.name !== "thread") return this.fail(`${t.name} is not a thread`, t.span);
+    if (where!.item !== current.getStore()) return this.fail(`${t.name} is from outside the parallel foreach, whose items run at the same time: one conversation per item`, t.span);
+    return slot;
   }
 
   /**
@@ -1770,7 +1791,7 @@ export class RunbookRunner {
   private async once(a: Asking, token: Token): Promise<Decision> {
     const cut = token.kind !== "text" && token.kind !== "json";
     const think = this.reasoners.has(a.model) && (a.e.think || cut) ? "own" : a.e.think ? "cot" : undefined;
-    const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.skills && { skills: a.skills }), ...(think && { think }) };
+    const request: AskRequest = { question: a.question, vars: a.vars, examples: a.examples, token, ...(a.thread?.turns.length && { turns: a.thread.turns }), ...(a.skills && { skills: a.skills }), ...(think && { think }) };
     const replayed = this.replay && this.replayedAnswer(a, request);
     const debug = this.o.debug;
     if (!debug) return replayed || this.asked(a, request);
@@ -1835,7 +1856,7 @@ export class RunbookRunner {
   private replayedAnswer(a: Asking, request: AskRequest): Decision | undefined {
     const stack = a.model.startsWith(STACK);
     const asked = stack ? stackPrompt(request) : askMessages(request).at(-1)!.content;
-    const step = this.replay!.take("decide", this.name, a.line, `${a.model}\n${asked}`, this.scope);
+    const step = this.replay!.take("decide", this.name, a.line, decideKey(a.model, historyOf(request.turns), asked), this.scope);
     if (step?.event.type !== "decide") return undefined;
     const e = step.event;
     const r = e.replay!;
@@ -1868,6 +1889,7 @@ export class RunbookRunner {
   /** A decision, where it is kept: the line's measures, the trace (with the exact message the model got) and the screen. */
   private decided(a: Asking, token: Token, d: Decision, value: Value | undefined, x: { fallback?: boolean; p?: number; spread?: Spread; unread?: string; order?: [number, number]; position?: number; vote?: [number, number] } = {}): void {
     const { line, question } = a;
+    const history = historyOf(a.thread?.turns);
     // a joint measurement's answer as the model chose it: tipo: bug; urgente: yes
     const said = token.kind === "choice" && token.joint && typeof d.value === "string" && value !== undefined && !x.fallback ? d.value : undefined;
     // an answer a replay gave back, or one forced in the debugger, is not a new one: the line's measures keep only what
@@ -1903,10 +1925,11 @@ export class RunbookRunner {
       ...(x.order && { order: x.order }),
       ...(x.position !== undefined && { position: x.position }),
       ...(x.vote && { vote: x.vote }),
+      ...(a.thread && { thread: a.thread.name, turns: a.thread.turns.length }),
       ...(x.p !== undefined && x.spread && { p: rounded(x.p), spread: Object.fromEntries(Object.entries(x.spread.probs).map(([k, p]) => [k, rounded(p)])), mass: rounded(x.spread.mass) }),
       ...(x.unread && { unread: x.unread }),
       // what a replay gives back in the place of asking: what was read from the answer, before a choice's item
-      replay: { model: a.model, ...(d.value !== undefined && { value: d.value }), ...(d.spread && { spread: d.spread }), ...(this.reasoners.has(a.model) && { reasoned: true }) },
+      replay: { model: a.model, ...(d.value !== undefined && { value: d.value }), ...(d.spread && { spread: d.spread }), ...(this.reasoners.has(a.model) && { reasoned: true }), ...(history && { history }) },
       ...(d.replayed && { replayed: true }),
       ...(d.forced && { forced: d.forced }),
       ...(why && { error: why }),
@@ -1929,6 +1952,7 @@ export class RunbookRunner {
       ...(a.sample && { sample: a.sample }),
       ...(x.order && { order: x.order }),
       ...(x.vote && { vote: x.vote }),
+      ...(a.thread && { thread: { name: a.thread.name, turns: a.thread.turns.length } }),
       ...(d.replayed && { replayed: true }),
       ...(d.forced && { forced: d.forced }),
       ...(why && { error: why }),
@@ -2704,6 +2728,7 @@ function zero(t: TypeRef, structs: Map<string, StructDecl>): Value {
     case "list":
     case "factor":
     case "design":
+    case "thread":
       return [];
     case "struct": {
       const s = structs.get(t.struct!);

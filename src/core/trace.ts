@@ -213,6 +213,9 @@ export type TraceEvent =
       position?: number;
       /** One of a vote's models (`?[a, b, c]("…")`): which, of how many. */
       vote?: [number, number];
+      /** Asked in a thread (`in t`): its name, and how many turns of the conversation went before the question. */
+      thread?: string;
+      turns?: number;
       /**
        * The distribution behind the answer, read from the logprobs of its first word (the runbook reads it with p()):
        * the answer's probability, each answer's, and how much of the first word's went to the answers.
@@ -307,6 +310,8 @@ export interface ReplayAnswer {
   value?: Value;
   spread?: Spread | Unread;
   reasoned?: boolean;
+  /** `in t`: the SHA-256 of the turns that went before the question, when there were any. */
+  history?: string;
 }
 
 /**

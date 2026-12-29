@@ -151,8 +151,11 @@ export function dryRun(
   const inCalls = points.filter((p) => p.runbook && p.runbook.points).reduce((n, p) => n + p.runbook!.points, 0);
   const through = inCalls ? `, ${inCalls} of them in the runbooks it calls` : "";
   const count = asked ? `${asked} point${asked === 1 ? "" : "s"} where a model is asked${through}${alone}; nothing was asked now` : "no point where a model is asked";
+  // a thread sends every turn again with each question, whole: said, and that Ollama would cut the first ones
+  const inThread = points.filter((p) => p.marker.kind === "ask" && p.marker.thread);
+  const threads = inThread.length ? [dim(`  ${inThread.map((p) => `L${p.marker.span.line}`).join(", ")} in a thread: each question goes with the turns before it, whole, so its input grows with the conversation${inThread.some((p) => cuts(who(p))) ? "; Ollama cuts the first ones without saying when it passes the model's context (num_ctx)" : ""}`, color)] : [];
   if (calls.has("check") && check?.why) warnings.push(`  check() stops the runbook here: ${check.why}`);
-  const rest = [...copies, ...designs, ...looped, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)];
+  const rest = [...copies, ...designs, ...looped, ...threads, ...[...new Set(warnings)].map((w) => yellow(w, color)), dim(count, color)];
   return [...hang(head, width, 2), ...lines, ...rest.flatMap((l) => hang(l, width, 2))].join("\n");
 }
 
@@ -173,6 +176,9 @@ function designRow(d: DesignInfo, counted: ReturnType<typeof designPreview>, poi
   const asks = points ? ` · ${points} point${points === 1 ? "" : "s"} per run: up to ${about}${points * counted.runs} inferences` : "";
   return `${head} · ${about}${counted.cases} ${of}${runs}${asks}${about ? dim(" (the seed breaks the generator's ties: --seed counts that run's)", color) : ""}`;
 }
+
+/** A question in a thread: which, and how many turns went before it. */
+export const turnsShown = (name: string, turns: number) => `in ${name}${turns ? `, after ${turns} turn${turns === 1 ? "" : "s"}` : ""}`;
 
 /** A value on one line, for the screen: yes and no, a text in quotes and cut. */
 export function shownValue(v: Value | undefined, max = 60): string {
@@ -213,6 +219,7 @@ export function runbookLine(e: RunbookEvent, color: boolean): string | undefined
         ...(e.sample ? [`sample ${e.sample[0]}/${e.sample[1]}`] : []),
         ...(e.order ? [`order ${e.order[0]}/${e.order[1]}`] : []),
         ...(e.vote ? [`vote ${e.vote[0]}/${e.vote[1]}`] : []),
+        ...(e.thread ? [turnsShown(e.thread.name, e.thread.turns)] : []),
         ...(e.think === "cot" ? ["reasoned first"] : e.think === "own" ? ["its own reasoning"] : []),
         ...(e.thought ? ["thought: asked with room"] : []),
         ...(e.retried ? ["asked again"] : []),

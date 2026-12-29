@@ -151,7 +151,7 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
       free: !!m.free,
       refs: [...new Set(refs)],
       inline,
-      ...(m.kind === "ask" && { examples: m.examples.map((x) => ({ input: x.input, answer: x.answer })), think: !!m.think, choice: !!m.from }),
+      ...(m.kind === "ask" && { examples: m.examples.map((x) => ({ input: x.input, answer: x.answer })), think: !!m.think, choice: !!m.from, ...(m.thread && { thread: m.thread.name }) }),
     };
   }
 
