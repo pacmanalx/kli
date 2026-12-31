@@ -5,6 +5,7 @@ import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } 
 import { lite } from "../../core/turns.ts";
 import type { Live, LiveState, LiveTerminal } from "./live.ts";
 import { heardOrLate } from "../goodbye.ts";
+import { QUERY_MAX, QUERY_MIN, search } from "./search.ts";
 import page from "./page/index.html";
 
 /**
@@ -223,6 +224,15 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
           // a step's id, or a runbook's mark's
           const step = [...(turn?.steps ?? []), ...(turn?.marks ?? [])].find((s) => s.id === params.get("step"));
           return step ? json({ input: step.input, output: step.output }) : json({ error: "that step is gone" }, 404);
+        }),
+      },
+      "/api/search": {
+        GET: api((_, params) => {
+          const q = (params.get("q") ?? "").trim();
+          if (q.length < QUERY_MIN || q.length > QUERY_MAX) return json({ error: `search for ${QUERY_MIN} to ${QUERY_MAX} characters` }, 400);
+          const id = params.get("s");
+          const in_ = id ? past(id) : log;
+          return in_ ? json(search(in_.turns, q)) : json({ error: `there is no session ${id}` }, 404);
         }),
       },
       "/api/prompt": {

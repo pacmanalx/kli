@@ -2829,6 +2829,20 @@ sessions`). Funciona também com uma resposta em andamento.
   falhou ou foi parado. Clicar num prompt (ou as setas, nela) troca o turno na página. É para as sessões longas, em que
   a trilha fica apertada. Ela é desenhada pela página, sem outra ligação com o Kli, e fecha junto. Se o navegador
   bloquear a janela, a página avisa.
+- **A busca** (Kli 1.10.0): o botão **Search**, ou ⌘K no Mac e Ctrl+K nos outros, procura na sessão inteira: os
+  prompts, as respostas, os erros, o que entrou e o que saiu de cada passo e, num runbook, as perguntas e as tarefas.
+  - Não diferencia maiúsculas nem acentos (`relatorio` acha `Relatório`), e procura o texto como foi escrito, não
+    palavra por palavra. Precisa de pelo menos 2 caracteres.
+  - Os lugares vêm do turno mais novo para o mais antigo, um por texto, com o trecho e quantas vezes ele aparece ali.
+    Aparecem no máximo 200; a conta diz quantos são ao todo.
+  - ↓ e ↑ percorrem os lugares, e Enter ou um clique abre um. A página vai para o turno, abre o passo ou a pergunta e
+    rola até o trecho, que fica marcado, mesmo no meio de uma saída longa. A busca continua aberta; Esc a fecha, sem
+    parar o que o Kli está fazendo.
+  - Quem procura é o Kli, não a página, que só recebe as entradas e saídas longas quando um passo é aberto. Ela acha o
+    que o rastro guardou: com `"content": false` não há os textos, uma saída acima de 20 mil caracteres só tem o começo
+    e o fim, e o que ainda está sendo escrito entra quando a chamada termina.
+  - É uma sessão por vez, a que está na página. No Firefox antes do 140 o trecho não fica marcado, mas a página vai até
+    ele.
 - **Densa de propósito:** ela fica em meia tela, então os instrumentos cabem numa linha, o prompt abre em três e o
   palco tem só a altura que as ferramentas ou os nós pedem. O espaço vai para os passos e a resposta, que a partir de
   1000 px ficam lado a lado.
