@@ -432,7 +432,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               : undefined
           : undefined;
       const summary = e.summary ?? running;
-      if (summary) lines.push(clip(`   ${dim(`⎿ ${summary}`, true)}`, cols));
+      // why it failed is at the end of the line: it wraps, never cut at the edge
+      if (summary && e.state === "failed") lines.push(...wrap(summary, w - 4).map((l, j) => `   ${dim(`${j ? " " : "⎿"} ${l}`, true)}`));
+      else if (summary) lines.push(clip(`   ${dim(`⎿ ${summary}`, true)}`, cols));
       if (e.state === "ok" && e.diff?.length) lines.push(...diffRows(e.diff, cols, 12).map((l) => "  " + l));
       return lines;
     }

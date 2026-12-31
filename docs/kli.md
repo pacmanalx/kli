@@ -534,7 +534,14 @@ ferramentas responde sem elas, e o Kli avisa.
 **CLIs como agentes.** Com um CLI escolhido como modelo, quem usa as ferramentas é o próprio CLI, na pasta onde o
 `kli` roda, com as regras dele: quem instalou e chamou deu a permissão. O Kli lê o que ele conta e mostra cada passo
 como os seus, com os nomes do Claude Code (`● Bash(ls -la)`, `● Write(oi.txt)`, `⎿ exit 0 · 4 lines`), e grava no
-rastro. Como roda cada um:
+rastro. Como roda cada um está na tabela abaixo.
+
+Um passo que falhou diz também o porquê (Kli 1.8.2): `⎿ failed · exit 1 · 187 lines · ModuleNotFoundError: No module
+named 'websockets'`. Só com `failed · 188 lines`, num comando de várias partes, não dava para saber qual tinha
+falhado: a tela cheia mostra as últimas 5 linhas da saída, mas o `kli -p` e o `kli sessions` mostram só o resumo. O
+Kli procura nas últimas 10 linhas a que diz o que deu errado; sem nenhuma, não mostra motivo: um `grep` que não acha
+nada também falha, e a última linha do que veio antes dele passaria por erro. Vale para os passos dos CLIs; o resumo
+dos comandos que o próprio Kli roda continua `exit 1 · 3 lines`.
 
 | CLI | Agente (modo normal e accept edits) | Modo plan |
 |---|---|---|

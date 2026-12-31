@@ -221,6 +221,27 @@ export function cliWhy(said: string): string | undefined {
   return (wrong ?? lines.at(-1))?.slice(0, 300);
 }
 
+/** How far from its end a step's output is searched for what went wrong: before that it is what the step read or did. */
+const WHY_LINES = 10;
+
+/**
+ * Why a CLI's step failed, in one line, from what it printed: where only the summary shows (kli -p, a runbook, the
+ * trace), "failed · 188 lines" left the person to guess which part of a long command it was. Only a line that says
+ * something went wrong, near the end, or an output of one line: a grep that finds nothing also fails, and the last
+ * line of what came before it would be taken for the reason.
+ */
+export function stepWhy(output: string): string | undefined {
+  const lines = plainText(output)
+    .replace(/<\/?tool_use_error>/g, "")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  // "0 errors" and "0 failed" are good news
+  const wrong = lines.slice(-WHY_LINES).findLast((l) => !FRAME.test(l) && WRONG.test(l.replace(/\S*[/\\]\S*/g, "").replace(/\b(0|no) (errors?|fail\w*)\b/gi, "")));
+  const why = wrong ?? (lines.length === 1 ? lines[0] : undefined);
+  return why && why.length > 160 ? why.slice(0, 159) + "…" : why;
+}
+
 /** The CLIs' names for their tools, in Claude Code's words, so they look the same on screen. */
 const TOOL_NAMES: Record<string, string> = {
   run_command: "Bash", shell: "Bash", bash: "Bash", write_file: "Write", write_to_file: "Write", write: "Write", view_file: "Read", read_file: "Read", read: "Read",
@@ -250,9 +271,14 @@ export function agentTool(step: ToolStep, root?: string): { name: string; label:
   // agy tells what it read, not the text: "17 lines, 373 bytes"
   const read = name === "Read" && step.ok !== false && /^(\d+) lines?, \d+ bytes$/.exec(step.output?.trim() ?? "");
   if (read) return { name, label, summary: `Read ${read[1]} line${read[1] === "1" ? "" : "s"}` };
-  const lines = step.output?.trimEnd() ? step.output.trimEnd().split("\n").length : 0;
+  // Claude Code says a command's exit code on a first line of its own
+  const coded = name === "Bash" && step.ok === false && step.exit === undefined ? /^Exit code (\d+)(?:\n|$)/.exec(step.output ?? "") : null;
+  const exit = coded ? Number(coded[1]) : step.exit;
+  const output = (coded ? step.output!.slice(coded[0].length) : (step.output ?? "")).trimEnd();
+  const lines = output ? output.split("\n").length : 0;
   const count = `${lines} line${lines === 1 ? "" : "s"}`;
-  const summary = step.ok === false ? `failed${step.exit !== undefined ? ` · exit ${step.exit}` : ""} · ${count}` : step.exit !== undefined ? `exit ${step.exit} · ${count}` : lines ? count : "done";
+  const why = step.ok === false ? stepWhy(output) : undefined;
+  const summary = step.ok === false ? `failed${exit !== undefined ? ` · exit ${exit}` : ""} · ${count}${why ? ` · ${why}` : ""}` : step.exit !== undefined ? `exit ${step.exit} · ${count}` : lines ? count : "done";
   return { name, label, summary };
 }
 

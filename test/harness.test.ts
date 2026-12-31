@@ -72,6 +72,22 @@ test("why a CLI failed: the line that says what went wrong, not a pointer after 
   expect(cliWhy("\n  \n")).toBeUndefined();
 });
 
+test("a CLI's step that failed says its exit code and why, and never takes what it read for the reason", () => {
+  const failed = (output: string, name = "Bash") => agentTool({ phase: "end", id: "1", name, input: { command: "x" }, ok: false, output }).summary;
+  // Claude Code 2: a long command whose last part failed (31/12/2026)
+  expect(failed(`Exit code 1\n${"const a = 1;\n".repeat(20)}Traceback (most recent call last):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: No module named 'websockets'`)).toBe(
+    "failed · exit 1 · 23 lines · ModuleNotFoundError: No module named 'websockets'",
+  );
+  // a grep that found nothing after a cat: no reason to show
+  expect(failed("Exit code 1\nfirst\nlast")).toBe("failed · exit 1 · 2 lines");
+  expect(failed("Exit code 1")).toBe("failed · exit 1 · 0 lines");
+  // an error far from the end is what a file says
+  expect(failed(`Exit code 1\nthrow new Error("x")\n${"ok\n".repeat(12)}`)).toBe("failed · exit 1 · 13 lines");
+  expect(failed("Exit code 1\n 12 pass\n 1 fail\n 0 errors\nRan 13 tests")).toBe("failed · exit 1 · 4 lines · 1 fail");
+  expect(failed("<tool_use_error>File has not been read yet.</tool_use_error>", "Edit")).toBe("failed · 1 line · File has not been read yet.");
+  expect(failed(`error: ${"x".repeat(400)}`)!.length).toBeLessThan(190);
+});
+
 test("a missing command says so", async () => {
   const p = new HarnessProvider("ghost", { type: "harness", command: "kli-no-such-harness", model: "x" });
   await expect(p.chat({ messages: ask })).rejects.toThrow("command not found: kli-no-such-harness");
@@ -171,7 +187,7 @@ test("each CLI's own tools become steps on screen, in Claude Code's names, paths
     "start Bash(ls -la . && echo oi > oi.txt)",
     "end Bash(ls -la . && echo oi > oi.txt) ✓ 2 lines",
     "start Read(nada.txt)",
-    "end Read(nada.txt) ✕ failed · 1 line",
+    "end Read(nada.txt) ✕ failed · 1 line · File does not exist.",
   ]);
   expect(await steps("agy-tools", "antigravity")).toEqual([
     "start Bash(ls -la)",
@@ -180,7 +196,7 @@ test("each CLI's own tools become steps on screen, in Claude Code's names, paths
     "end Write(oi.txt) ✓ done",
     // agy says only how much it read; a long output comes after its note, with the exit code inside
     "end Read(package.json) ✓ Read 17 lines",
-    "end Bash(bun test) ✕ failed · exit 1 · 5 lines",
+    "end Bash(bun test) ✕ failed · exit 1 · 5 lines · 3 fail",
   ]);
   expect(await steps("opencode-tools", "opencode")).toEqual(["start Bash(false)", "end Bash(false) ✕ failed · exit 1 · 0 lines"]);
   expect(await steps("kimi-tools", "kimi")).toEqual(["start Bash(ls)", "start Write(oi.txt)", "end Bash(ls) ✓ 2 lines", "end Write(oi.txt) ✓ 1 line"]);
