@@ -392,6 +392,8 @@ export interface Config {
   solvers?: Record<string, SolverConfig>;
   /** The MCP servers whose tools the model gets, besides Kli's (a folder's .mcp.json adds its own, once approved). */
   mcpServers?: Record<string, McpServerConfig>;
+  /** The /tracker page opens by itself with each session in the terminal (/trackmode on). Default: false. */
+  trackmode?: boolean;
   /** System instructions for every conversation. */
   instructions?: string;
   temperature?: number;

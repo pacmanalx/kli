@@ -112,7 +112,7 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/tracker` abre a sessão numa página ao lado do terminal (ver "A sessão numa página: `/tracker`"), e `/trackmode on` faz isso sozinho em cada sessão; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; `@caminho` põe um arquivo ou uma pasta na mensagem, e `@servidor:endereço`, um recurso MCP (abaixo); Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 o prompt edita como o do Claude Code (abaixo).
 
@@ -2781,6 +2781,51 @@ mostra no editor o que quer mudar, recebe o arquivo e as linhas selecionadas e l
   a Diagnostics e recebeu o erro do TypeScript do `b.ts`; o `kli.ide` desligado fechou a ligação, e o `/ide` ligou de
   novo; o `kli lsp` só subiu com o primeiro runbook aberto; ao fechar o VS Code, o arquivo e o socket saíram. O
   Remote - SSH não foi testado.
+
+## A sessão numa página: `/tracker`
+
+`/tracker` (Kli 1.8.0) abre no navegador uma página para ficar ao lado do terminal: acompanha a sessão ao vivo e deixa
+estudar cada turno. `/tracker 20261222-1638` abre uma sessão antiga, só para ler (o id ou o começo dele, como no `kli
+sessions`). Funciona também com uma resposta em andamento.
+
+- **Abrir sozinha:** `/trackmode on` abre a página agora e, daí em diante, em cada sessão que começa no terminal;
+  `/trackmode off` volta a abrir só com o `/tracker` (a página já aberta fica até a sessão terminar), e `/trackmode`
+  sozinho diz como está. Fica na configuração (`"trackmode": true`), então vale para todas as pastas que usam essa
+  configuração. O `/new` não abre outra: a mesma página passa para a sessão nova. O `kli -p` e o `kli run` não abrem.
+- **O que mostra:** os instrumentos (tokens, tokens por segundo, tempo, custo), a trilha dos turnos, o palco (o modelo
+  ou os nós da stack, com as ferramentas), a resposta e a cascata dos passos. Clicar num passo mostra o que entrou e o
+  que saiu. Num turno que acabou, **Replay** repassa o que houve; as setas trocam de turno.
+- **A lista dos turnos:** o botão **Turns** abre uma janela separada só com os prompts, a hora, a duração e se o turno
+  falhou ou foi parado. Clicar num prompt (ou as setas, nela) troca o turno na página. É para as sessões longas, em que
+  a trilha fica apertada. Ela é desenhada pela página, sem outra ligação com o Kli, e fecha junto. Se o navegador
+  bloquear a janela, a página avisa.
+- **Densa de propósito:** ela fica em meia tela, então os instrumentos cabem numa linha, o prompt abre em três e o
+  palco tem só a altura que as ferramentas ou os nós pedem. O espaço vai para os passos e a resposta, que a partir de
+  1000 px ficam lado a lado.
+- **Escrever na página:** o prompt vai para a **mesma sessão** do terminal, um turno por vez, e aparece nos dois. Esc ou
+  **Stop** param. Os comandos com `/` e `!` ficam no terminal, e um prompt da página é recusado, com o motivo,
+  enquanto o terminal responde ou tem um menu aberto.
+- **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
+  ou respondido no outro, e um rascunho no prompt do terminal fica lá quando a página manda o dela. Se os dois mandam
+  no mesmo instante, entra um só, e o texto recusado da página continua no campo. O terminal precisa ficar aberto.
+- **Permissões:** a pergunta aparece nos dois lugares, e vale a primeira resposta. As outras perguntas (a escolha numa
+  stack, um servidor MCP) a página só avisa: respondem-se no terminal.
+- **Segurança:** só em `127.0.0.1`, com o token no endereço e a conferência do `Host`. **Quem tiver esse endereço, nesta
+  máquina, pode mandar prompts e aprovar comandos** enquanto a sessão estiver aberta: não o passe adiante.
+- **As cores:** as três que se distinguem também com daltonismo vão para os modelos mais usados da sessão; os outros
+  ficam em cinza, sempre com o nome escrito.
+- **Os esquemas de cor:** a lista no topo tem System (claro ou escuro, como o computador), Light, Dark, Matrix (verde e
+  preto), Blue (azul e preto), Solar (fundo branco, tons de sol), Rainbow (branco, com a faixa do arco-íris no topo),
+  Unicorn (lilás e tons pastel), Hellraiser (preto, sangue e latão) e Lollipop (rosa, com as listras do pirulito). A
+  escolha vale para as próximas sessões e fica num cookie de `127.0.0.1`, porque a porta muda a cada sessão e o
+  `localStorage` é por porta.
+- **O que o rastro ganhou:** a pasta da sessão (`root`, no `start`), a saída de cada ferramenta (`output`, até 20 mil
+  caracteres: o começo e o fim), a forma da stack (`graph`) e onde um CLI parou para usar ferramentas (`cuts`). A saída
+  de um arquivo lido vai junto: com `"sessions": { "content": false }` nada disso é gravado, nem os textos.
+- **Limites:** o rastro só tem o total de tokens de cada chamada, então a curva por segundo existe para o que a página
+  viu chegar (estimada pelo texto) e, no resto, é a média da chamada. O Kli não sabe o tamanho do contexto de cada
+  modelo, e por isso a página mostra tokens, não a porcentagem. Uma sessão de antes da 1.8.0 abre sem a pasta e sem a
+  saída das ferramentas do Kli.
 
 ## Peças
 

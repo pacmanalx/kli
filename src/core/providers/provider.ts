@@ -120,6 +120,8 @@ export interface ChatResponse {
    * what it found). The text has all of it, for the screen; the next steps of a stack get only this.
    */
   final?: string;
+  /** Where in the text a CLI agent stopped to use tools: what it says after one is another message, with nothing between. */
+  cuts?: number[];
 }
 
 export interface Provider {

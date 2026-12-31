@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { KLI_DIR, loadConfig, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage } from "./config.ts";
+import { KLI_DIR, loadConfig, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTrackmode, setTriage } from "./config.ts";
 import { serverSlots } from "./discover.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
@@ -205,6 +205,11 @@ export class Core {
     return this.config.triage?.model;
   }
 
+  /** Makes the /tracker page open with each session, or no more, in the config file. */
+  setTrackmode(on: boolean): void {
+    this.change((c) => setTrackmode(c, on));
+  }
+
   /** Points the source of entropy `name` at `url`, an rfentropy's API, in the config file; no url = taken out. */
   setEntropy(name: string, url?: string): void {
     this.change((c) => setEntropy(c, name, url));
@@ -289,8 +294,8 @@ export class Core {
   }
 
   /** A new trace: one file per session, whoever answers in it (the model, a stack). */
-  trace(surface = "cli"): Trace {
-    return new Trace(this.sessionsDir, { user: this.user, surface }, this.config.sessions?.content ?? true);
+  trace(surface = "cli", root = process.cwd()): Trace {
+    return new Trace(this.sessionsDir, { user: this.user, surface, root }, this.config.sessions?.content ?? true);
   }
 
   /** A stack ready to take prompts; with `root`, its nodes read the files there, and where `passes` lets its links lead. */
@@ -375,7 +380,8 @@ export { listModels, type ModelInfo } from "./providers/models.ts";
 export type { RoutedResponse } from "./router.ts";
 export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, withSecret } from "./secrets.ts";
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
-export { listSessions, readTrace, type NodeStatus, type RescueMode, type RescueOf, type StoredEvent, type TraceEvent } from "./trace.ts";
+export { TurnLog, type Step as TurnStep, type Turn, type TurnStatus } from "./turns.ts";
+export { listSessions, readTrace, type GraphNode, type Trace, type NodeStatus, type RescueMode, type RescueOf, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { isRunbookFile, looksLikeRunbook, markerSign, parseRunbook, RUNBOOK_EXTENSIONS, runbookName, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type DesignInfo, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";
 export { decide, exampleQuestion, formatOf, skillBlock, type AskRequest, type Decision, type Value } from "./runbook/ask.ts";

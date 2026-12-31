@@ -130,6 +130,7 @@ export class Router {
           ...(r.costUsd !== undefined && { costUsd: r.costUsd }),
           ...(r.seed !== undefined && { seed: r.seed }),
           content: r.text,
+          ...(r.cuts && { cuts: r.cuts }),
         });
         return { ...r, provider: label, model, ref, ms, ...(previous && { fallback: { from: previous.ref, reason: previous.error.message, failed } }) };
       } catch (e) {

@@ -7,8 +7,8 @@ import { join } from "node:path";
 
 /** Every step leaves a trace. One session = one JSONL file, one event per line. */
 export type TraceEvent =
-  /** `profile` only in sessions from before locations. */
-  | { type: "start"; user: string; surface: string; profile?: string }
+  /** `root`: the folder kli ran in. `profile` only in sessions from before locations. */
+  | { type: "start"; user: string; surface: string; root?: string; profile?: string }
   /**
    * `editor`: the file of the linked editor, and the lines selected in it, that went with the words. `mentions`: what
    * the words named with @ (as typed) and how reading each went; what they have is not kept here.
@@ -26,6 +26,8 @@ export type TraceEvent =
       /** The seed the request went with, when the provider sent one (a runbook's question with a temperature above 0). */
       seed?: number;
       content?: string;
+      /** Where in it a CLI agent stopped to use tools. */
+      cuts?: number[];
     }
   | { type: "failure"; provider: string; model?: string; ms: number; error: string; afterText: boolean }
   /** The user interrupted (Ctrl+C): not a provider failure, and it never triggers the fallback. */
@@ -37,7 +39,11 @@ export type TraceEvent =
    * `explain` = it says what failed and where. `where` is the model, the stack or the runbook's file and line.
    */
   | { type: "rescue"; of: RescueOf; mode: RescueMode; to: string; where: string; reason: string }
-  /** A tool the model used: `content` is its input (left out when the config keeps no content). */
+  /**
+   * A tool the model used: `content` is its input and `output` what it gave back, up to TOOL_OUTPUT characters (both
+   * left out when the config keeps no content). `agent`: a CLI agent ran it, which says only its label as the input
+   * (before 1.8.0 the start of its output went in `content`).
+   */
   | {
       type: "tool";
       name: string;
@@ -49,7 +55,9 @@ export type TraceEvent =
       replay?: ReplayEffect;
       /** A runbook's step a replay gave back from the trace of the run it follows, without doing it again. */
       replayed?: boolean;
+      agent?: boolean;
       content?: string;
+      output?: string;
     }
   /** A command the person ran with ! (`content` is what it printed). */
   | { type: "shell"; command: string; code: number | null; ms: number; content?: string }
@@ -68,7 +76,7 @@ export type TraceEvent =
    */
   | { type: "triage"; model: string; route: "one" | "stack"; ms: number; why?: string; error?: string; thought?: boolean; content?: string }
   /** A stack took a prompt, and when it ended: `ok` = at least one of its outputs answered. */
-  | { type: "stack"; name: string; phase: "start" | "end"; nodes?: string[]; ms?: number; ok?: boolean; interrupted?: boolean }
+  | { type: "stack"; name: string; phase: "start" | "end"; nodes?: string[]; graph?: GraphNode[]; ms?: number; ok?: boolean; interrupted?: boolean }
   /** One node of a stack ended; it goes with the node's tags, like the node's own requests, responses and tools. */
   | {
       type: "node";
@@ -300,6 +308,18 @@ export type TraceEvent =
       content?: string;
     };
 
+/** A stack's node as the trace keeps it: who it gets from, and whether its answer is one of the stack's. */
+export interface GraphNode {
+  id: string;
+  model: string;
+  role?: string;
+  from?: string[];
+  output?: boolean;
+}
+
+/** The most of a tool's output the trace keeps, in characters: its start and its end. */
+export const TOOL_OUTPUT = 20_000;
+
 /**
  * What a replay gives back in the place of a runbook's question: the model it asked (a stack as stack:name), what was
  * read from the answer (none: it was not in the format, and the ?? value went on), the distribution behind it when the
@@ -358,10 +378,12 @@ export class Trace {
   readonly file: string;
   /** The start event is only written together with the first real event, so an empty session leaves no file. */
   private pendingStart?: TraceEvent & { ts: string };
+  /** Hears each event as it was written (the /tracker page). */
+  onEvent?: (event: StoredEvent) => void;
 
   constructor(
     private readonly dir: string,
-    start: { user: string; surface: string },
+    start: { user: string; surface: string; root?: string },
     private readonly withContent = true,
     id = newSessionId(),
   ) {
@@ -391,8 +413,11 @@ export class Trace {
     if (!this.withContent) {
       delete line.content;
       delete line.replay;
+      // a solver's output and a pulse's are measures, not content
+      if (event.type === "tool") delete line.output;
     }
     appendFileSync(this.file, JSON.stringify(line) + "\n");
+    this.onEvent?.(line as unknown as StoredEvent);
   }
 }
 
