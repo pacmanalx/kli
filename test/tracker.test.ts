@@ -3,9 +3,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Live } from "../src/cli/tracker/live.ts";
-import { columns, readInput, seen, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { askedLines, clickKeys, columns, pieces, readInput, seen, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { clay } from "../src/cli/output.ts";
+import { pickerRows } from "../src/cli/picker.ts";
+import { paint, TOKENS } from "../src/cli/theme.ts";
 import { startTracker, type Tracker, type TrackerMessage } from "../src/cli/tracker/server.ts";
 import { Core, TurnLog, Workspace, type StoredEvent, type TraceEvent } from "../src/core/index.ts";
+import { Router } from "../src/core/router.ts";
+import { checkRunbook } from "../src/core/runbook/check.ts";
+import { parseRunbook } from "../src/core/runbook/parser.ts";
+import { mainArguments, RunbookRunner } from "../src/core/runbook/run.ts";
+import { lite } from "../src/core/turns.ts";
+import { readTrace } from "../src/core/trace.ts";
 import type { ProviderFactory } from "../src/core/providers/index.ts";
 import { Trace, TOOL_OUTPUT, type EventTags } from "../src/core/trace.ts";
 import type { Config } from "../src/core/types.ts";
@@ -106,6 +115,118 @@ test("a turn a CLI took by itself has its own tools, and a runbook in the backgr
   expect(l.turns.map((t) => [t.prompt, t.status, t.answers[0]?.text])).toEqual([["/runbook r n=1", "done", "42"], ["oi", "done", "answer"]]);
 });
 
+/** Runs a runbook for real, with a model that answers by the question, and gives its trace. */
+async function runbook(source: string, answer: (model: string, last: string) => string, included: Record<string, string> = {}, content = true) {
+  const sessions = mkdtempSync(join(dir, "r-"));
+  const config = { locations: { mac: { type: "machine", providers: { o: { type: "server", port: 1, model: "a" } } } }, model: "mac/o/a", sessions: { dir: sessions } } as Config;
+  const factory: ProviderFactory = (name, cfg) => ({ name, model: cfg.model, chat: async (r) => ({ text: answer(cfg.model, r.messages.at(-1)!.content) }) });
+  const router = new Router(config, factory);
+  const resolve = (ref: string) => router.target(ref).ref;
+  const options = { runbook: (path: string) => ({ file: path, source: included[path]! }) };
+  const checked = checkRunbook(parseRunbook(source, "t.runbook"), resolve, options);
+  if (checked.errors.length) throw checked.errors[0];
+  const trace = new Trace(sessions, { user: "t", surface: "run" }, content);
+  await new RunbookRunner(checked, { router, trace, workspace: new Workspace(sessions), config, check: { resolve, options } }).run(mainArguments(checked.main!, {}), {});
+  return readTrace(sessions, trace.id);
+}
+
+test("a runbook's turn has each question and task: what was asked, what came back, the steps it took", async () => {
+  const events = await runbook(
+    `int main() {
+  foreach (n in ["um", "dois", "três"]) {
+    if (?("$n é par?"))
+      print(n);
+  }
+  text t = !("escreva sobre $t0");
+  return 0;
+}`.replace("$t0", "corujas"),
+    (_, last) => (last.includes("é par") ? (last.includes(">dois<") ? "yes" : "no") : "corujas voam\nde noite"),
+  );
+  const t = log(events).turns[0]!;
+  expect(t).toMatchObject({ kind: "runbook", status: "done" });
+  expect(t.marks!.map((m) => [m.kind, m.place, m.what, m.value, m.ok, m.steps])).toEqual([
+    ["question", "L3", "$n é par?", "no", true, ["s0"]],
+    ["question", "L3", "$n é par?", "yes", true, ["s1"]],
+    ["question", "L3", "$n é par?", "no", true, ["s2"]],
+    ["task", "L6", "escreva sobre corujas", "corujas voam", true, ["s3"]],
+  ]);
+  expect(t.marks!.map((m) => m.given)).toEqual(["um", "dois", "três", undefined]);
+  expect(t.marks![1]!.input).toContain('<var name="n">dois</var>');
+  expect(t.marks![3]).toMatchObject({ running: false, output: "corujas voam\nde noite", input: "escreva sobre corujas" });
+  expect(JSON.stringify(lite(t))).not.toContain("<var");
+  // the page's lines: the loop's is one, with how often each answer came
+  expect(askedLines(t, Infinity).map((l) => [l.line, l.marks.length, l.tally])).toEqual([["L3", 3, [["no", 2], ["yes", 1]]], ["L6", 1, []]]);
+});
+
+test("a vote, an item of a parallel foreach and a runbook another one calls say where they are", async () => {
+  const events = await runbook(
+    `#include "outro.runbook"
+int main() {
+  model a = "mac/o/a";
+  model b = "mac/o/b";
+  model c = "mac/o/c";
+  if (?[a, b, c]("vale?")) print("sim");
+  parallel foreach (n in ["x", "y"]) { if (?("$n?")) print(n); }
+  outro();
+  return 0;
+}`,
+    (model) => (model === "c" ? "no" : "yes"),
+    { "outro.runbook": `int main() {\n  if (?("dentro?")) print("d");\n  return 0;\n}` },
+  );
+  // the conversation before it gets nothing of the runbook's, nor a run of the same name as the included one
+  const before = [ask(-9), ev(-8, { type: "runbook", name: "outro", phase: "start" }, { runbook: "outro" }), ev(-7, { type: "runbook", name: "outro", phase: "end", ok: true }, { runbook: "outro" })];
+  const l = log([...before, ...events]);
+  expect(l.turns.map((t) => [t.steps.length, t.marks?.length])).toEqual([[0, undefined], [0, 0], [6, 7]]);
+  const marks = l.turns[2]!.marks!;
+  expect(marks.find((m) => m.kind === "vote")).toMatchObject({ place: "L6", what: "vale?", value: "yes", notes: ["2 of 3"], each: [{ who: "mac/o/a", said: "yes" }, { who: "mac/o/b", said: "yes" }, { who: "mac/o/c", said: "no" }] });
+  expect(marks.filter((m) => m.what === "$n?").map((m) => [m.line, m.place]).sort()).toEqual([["L7", "L7 [1]"], ["L7", "L7 [2]"]]);
+  expect(marks.at(-1)).toMatchObject({ place: "outro:L2", what: "dentro?", value: "yes" });
+  // three models, one answer
+  expect(askedLines(l.turns[2]!, Infinity)[0]).toMatchObject({ line: "L6", tally: [["yes", 1]], came: "yes · 2 of 3", marks: [{ kind: "vote" }, {}, {}, {}] });
+  // in the replay, a vote still going does not say how it ends
+  const vote = marks.find((m) => m.kind === "vote")!;
+  const going = askedLines({ ...l.turns[2]!, steps: [], marks: [{ ...vote, dur: 9 }] }, vote.start + 1)[0]!.marks[0]!;
+  expect([going.running, going.notes, going.each, going.value]).toEqual([true, [], undefined, undefined]);
+});
+
+test("a vote begins with the first model asked, not with the first to answer", () => {
+  const rb = { runbook: "r", line: 3 };
+  const said = (s: number, model: string, ms: number) => ev(s, { type: "decide", token: "bool", model, ms, value: true, retried: false, content: "<question>q?</question>" }, rb);
+  const t = log([
+    ev(0, { type: "runbook", name: "r", phase: "start" }, { runbook: "r" }),
+    said(3, "mac/o/b", 1000), // began at 2
+    said(4, "mac/o/a", 3000), // began at 1
+    ev(4, { type: "vote", models: ["mac/o/a", "mac/o/b"], answers: ["yes", "yes"], value: "yes", share: 1 }, rb),
+  ]).turns[0]!;
+  expect(t.marks!.find((m) => m.kind === "vote")).toMatchObject({ start: 1, dur: 3 });
+  expect(askedLines(t, Infinity)[0]!.marks.map((m) => m.kind)).toEqual(["vote", "question", "question"]);
+});
+
+test("a question with no answer yet shows as one, a stop ends it, and a runbook that died is not running in an old session", () => {
+  const rb = { runbook: "r", line: 3 };
+  const l = log([ev(0, { type: "runbook", name: "r", phase: "start" }, { runbook: "r" }), request(1, "a", rb)]);
+  expect(askedLines(l.turns[0]!, 2)[0]).toMatchObject({ line: "L3", marks: [{ running: true, model: "mac/o/a" }] });
+  l.add(ev(3, { type: "prompt", content: '<var name="x">1</var>\nfaça' }, { runbook: "r", line: 4 }));
+  expect(l.turns[0]!.marks).toMatchObject([{ kind: "task", what: "faça", given: "1", running: true }]);
+  l.idle();
+  expect(l.turns[0]!.status).toBe("running");
+  l.over();
+  expect(l.turns[0]).toMatchObject({ status: "interrupted", marks: [{ running: false, stopped: true }] });
+});
+
+test("the replay shows an answer only once it came, and a trace without content says no more than it has", async () => {
+  const q = (s: number, value: boolean) => [request(s, "a", { runbook: "r", line: 3 }), response(s + 1, 1000, "x", "a", { runbook: "r", line: 3 }), ev(s + 1, { type: "decide", token: "bool", model: "mac/o/a", ms: 1000, value, retried: false, content: "<question>q?</question>" }, { runbook: "r", line: 3 })];
+  const t = log([ev(0, { type: "runbook", name: "r", phase: "start" }, { runbook: "r" }), ...q(0, true), ...q(2, false)]).turns[0]!;
+  expect(askedLines(t, 0.5)[0]!.marks).toMatchObject([{ running: true, value: undefined }]);
+  // the third is being asked: it is one more of the same line
+  expect(askedLines({ ...t, steps: [...t.steps, { id: "s9", kind: "model", name: "mac/o/a", detail: "", place: "L3", start: 4, dur: 0, ok: true, running: true }] }, 5).map((l) => [l.what, l.marks.length])).toEqual([["q?", 3]]);
+  expect(askedLines(t, 2.5)[0]).toMatchObject({ tally: [["yes", 1]], marks: [{ value: "yes" }, { running: true }] });
+
+  const bare = log(await runbook(`text main() { return ?("um texto"); }`, () => "segredo", {}, false)).turns[0]!;
+  expect(bare.marks).toMatchObject([{ what: "", value: "7 characters", ok: true }]);
+  expect(JSON.stringify(bare)).not.toContain("segredo");
+});
+
 test("what a CLI agent says between its tools comes apart in the answer", () => {
   const l = log([ask(0), request(0), { ...response(1, 1000, "Vou ler.São dois."), cuts: [8] } as StoredEvent]);
   expect(l.turns[0]!.answers).toEqual([{ text: "Vou ler.\n\nSão dois." }]);
@@ -151,7 +272,7 @@ function open(more: Partial<Parameters<typeof startTracker>[1]> = {}) {
   const sessions = mkdtempSync(join(dir, "t-"));
   const live = new Live();
   const trace = new Trace(sessions, { user: "t", surface: "test" });
-  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, stop: () => false, ...more });
+  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, keys: () => undefined, stop: () => false, ...more });
   const url = tracker.url;
   const headers = { "x-kli-token": new URL(url).searchParams.get("t")!, "content-type": "application/json" };
   const call = (path: string, body?: unknown) => fetch(new URL(path, url), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
@@ -177,7 +298,7 @@ test("only the page, with its token and on this machine, reaches the session", a
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:/);
   expect(await (await fetch(url)).text()).toContain('<div id="root">');
   for (const path of ["/api/events", "/api/step?turn=1&step=s0"]) expect((await fetch(new URL(path, url))).status).toBe(403);
-  for (const path of ["/api/prompt", "/api/stop", "/api/answer"]) expect((await fetch(new URL(path, url), { method: "POST", body: "{}" })).status).toBe(403);
+  for (const path of ["/api/prompt", "/api/keys", "/api/width", "/api/stop", "/api/answer"]) expect((await fetch(new URL(path, url), { method: "POST", body: "{}" })).status).toBe(403);
   const token = new URL(url).searchParams.get("t")!;
   expect((await fetch(new URL("/api/stop", url), { method: "POST", headers: { "x-kli-token": token, host: "evil.example" } })).status).toBe(403);
   expect((await call("/api/stop", {})).status).toBe(409);
@@ -206,12 +327,59 @@ test("the page hears a turn as it happens: the text, the tool at work, the end; 
 
 test("a prompt goes to the session, or the page hears why not", async () => {
   const sent: string[] = [];
-  const { call } = open({ send: (t) => (t.startsWith("/") ? "stays in the terminal" : void sent.push(t)) });
+  const { call } = open({ send: (t) => (t === "/new" ? "still answering" : void sent.push(t)) });
   expect((await call("/api/prompt", { text: " oi \n" })).status).toBe(200);
   expect((await call("/api/prompt", { text: " " })).status).toBe(400);
   const no = await call("/api/prompt", { text: "/new" });
-  expect([no.status, await no.json()]).toEqual([409, { error: "stays in the terminal" }]);
-  expect(sent).toEqual(["oi"]);
+  expect([no.status, await no.json()]).toEqual([409, { error: "still answering" }]);
+  expect((await call("/api/prompt", { text: "/status" })).status).toBe(200);
+  expect((await call("/api/prompt", { text: "!ls" })).status).toBe(200);
+  expect(sent).toEqual(["oi", "/status", "!ls"]);
+});
+
+test("the page gets the terminal's menu and what Kli said, in its rows, and its keys go back", async () => {
+  const got: string[] = [];
+  const { live, call } = open({ keys: (k) => (live.terminal.menu ? void got.push(...k) : "that menu is closed") });
+  live.shows({ said: { id: 1, rows: ["› /status"] } });
+  const page = await listen(call);
+  expect(await page.next()).toMatchObject({ type: "hello", terminal: { said: { id: 1 } } });
+  expect((await call("/api/keys", { keys: ["\r"] })).status).toBe(409);
+  live.shows({ menu: { rows: [" Model"], cursor: [0, 2] } });
+  // the same frame again is no news
+  const same = live.terminal;
+  live.shows({ menu: { rows: [" Model"], cursor: [0, 2] } });
+  expect(live.terminal).toBe(same);
+  expect(await page.next()).toEqual({ type: "change", terminal: { menu: { rows: [" Model"], cursor: [0, 2] } } });
+  const keys = ["\x1b[A", "\x1b[Z", "\r", "\x1b", "\x7f", "text:ação", "paste:a\nb"];
+  expect((await call("/api/keys", { keys })).status).toBe(200);
+  expect(got).toEqual(keys);
+  for (const bad of [[], "\r", [1], ["text:a\r"], ["hello"], ["\x1b[A\r"], ["paste:\x1b[201~"]]) expect((await call("/api/keys", { keys: bad })).status).toBe(400);
+  expect(got).toEqual(keys);
+  let redrawn = 0;
+  live.onCols = () => redrawn++;
+  for (const cols of [60, 60, 5]) expect((await call("/api/width", { cols })).status).toBe(200);
+  expect([live.cols, redrawn, (await call("/api/width", { cols: "9" })).status]).toEqual([40, 2, 400]);
+  await page.close();
+});
+
+test("a terminal row on the page: its colors are the scheme's, the charts' too", () => {
+  expect(pieces("\x1b[2m a\x1b[0m b \x1b[1;32mc\x1b[0m")).toEqual([{ text: " a", dim: true }, { text: " b " }, { text: "c", bold: true, color: "var(--good)" }]);
+  expect(pieces(clay("x", true))[0]!.color).toBe("var(--accent)");
+  expect(pieces("\x1b[38;2;1;2;3mx\x1b[39my\x1b[K")).toEqual([{ text: "x", color: "rgb(1,2,3)" }, { text: "y", color: undefined }]);
+  for (const tokens of Object.values(TOKENS)) for (const rgb of Object.values(tokens)) expect(pieces(paint(rgb, "x", true))[0]!.color).toStartWith("var(");
+});
+
+test("a key or a click on the page is the terminal's key", () => {
+  const key = (key: string, more = {}) => terminalKey({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...more });
+  expect([key("Enter"), key("Tab", { shiftKey: true }), key("ArrowUp"), key("u", { ctrlKey: true })]).toEqual(["\r", "\x1b[Z", "\x1b[A", "\x15"]);
+  // text comes as text, with its accents; copy, paste and the browser's shortcuts stay the browser's
+  expect([key("a"), key("Dead"), key("c", { ctrlKey: true }), key("v", { ctrlKey: true }), key("Enter", { metaKey: true }), key("constructor")]).toEqual(Array(6).fill(undefined));
+  const rows = pickerRows({ title: "T", options: ["a", "b", "c"].map((v) => ({ label: v, value: v })), index: 1 }, 80, 20);
+  const row = (label: string) => rows.findIndex((r) => Bun.stripANSI(r).includes(`. ${label}`));
+  expect(clickKeys(rows, row("c"))).toEqual(["\x1b[B", "\r"]);
+  expect(clickKeys(rows, row("a"))).toEqual(["\x1b[A", "\r"]);
+  expect(clickKeys(rows, row("b"))).toEqual(["\r"]);
+  expect(clickKeys(rows, 0)).toBeUndefined();
 });
 
 test("a permission is answered once, by the page or the terminal, whichever comes first", async () => {

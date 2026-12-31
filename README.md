@@ -50,8 +50,9 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   (`kli runbookbuilder`) or in VS Code, where F5 debugs it.
 - **The session in the browser too.** `/tracker` opens a page beside the terminal: the turn as it happens, and each
   earlier one step by step, with what went into and came out of every tool. Use the terminal, the page or both at
-  once: it is one session, and a prompt, a stop or a permission answer given in either shows up in the other. The page
-  lives while the terminal is open, on `127.0.0.1` only. Its address can approve commands: keep it to yourself.
+  once: it is one session, and a prompt, a `/` or `!` command, a stop or a permission answer given in either shows up
+  in the other. The page
+  lives while the terminal is open, on `127.0.0.1` only. Its address can run commands: keep it to yourself.
 
 ## Install
 
@@ -395,7 +396,7 @@ servers by itself, here or over SSH.
 | `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon, this machine's generator and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
-| `/tracker [id]` | this session on a page beside the terminal: live, each turn step by step, and you can prompt, stop and answer permissions there; an id opens an older session, to read |
+| `/tracker [id]` | this session on a page beside the terminal: live, each turn step by step, a runbook's questions and tasks line by line, and what you type in the terminal works there too: prompts, `/` and `!` commands, menus, permissions; an id opens an older session, to read |
 | `/trackmode [on\|off]` | `on`: the `/tracker` page opens by itself with each session, from now on; `off`: only when you ask |
 | `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |

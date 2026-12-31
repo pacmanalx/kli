@@ -39,6 +39,16 @@ export interface LiveState {
   tools: LiveTool[];
 }
 
+/** What the terminal shows besides the turns, in its own rows (colors and all): the page draws them as they are. */
+export interface LiveTerminal {
+  /** What Kli said to the last / or ! command; the id changes with each command. */
+  said?: { id: number; rows: string[] };
+  /** The menu, form or question in the place of the prompt: the page's keys go to it. */
+  menu?: { rows: string[]; cursor?: [number, number] };
+  /** The command run with ! that has the terminal now. */
+  lent?: string;
+}
+
 /** The most of a diff the page gets. */
 const DIFF_LINES = 400;
 const diffText = (diff: DiffLine[]) =>
@@ -48,7 +58,12 @@ export class Live {
   readonly state: LiveState = { busy: false, tools: [] };
   /** What each node wrote in this turn ("" = the model). */
   texts: Record<string, string> = {};
+  terminal: LiveTerminal = {};
+  /** How many characters wide the page is: what Kli says is drawn for it (the last page that said so, of several). */
+  cols = 88;
+  onCols?: () => void;
   onChange?: () => void;
+  onTerminal?: () => void;
   onBegin?: () => void;
   onText?: (node: string, text: string) => void;
   private waiting?: (answer: Answer) => void;
@@ -92,6 +107,21 @@ export class Live {
     this.state.asking = asking;
     if (!busy) this.state.tools = [];
     this.onChange?.();
+  }
+
+  /** What the terminal shows besides the turns, said at each frame too. */
+  shows(next: LiveTerminal): void {
+    if (Bun.deepEquals(next, this.terminal)) return;
+    this.terminal = next;
+    this.onTerminal?.();
+  }
+
+  /** The page has another width. */
+  wide(cols: number): void {
+    const now = Math.max(40, Math.min(200, Math.floor(cols)));
+    if (now === this.cols) return;
+    this.cols = now;
+    this.onCols?.();
   }
 
   /** A permission is asked in the terminal; `end` takes the answer, from there or from the page: the first one counts. */

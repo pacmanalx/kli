@@ -65,6 +65,7 @@ import {
   type StoredEvent,
   type McpHub,
   type Mentioned,
+  itemLabel,
 } from "../core/index.ts";
 import { ArgsError, buildPrompt, helpText, parseArgs, type Args } from "./args.ts";
 import { statsReport } from "./charts.ts";
@@ -512,7 +513,7 @@ async function showCheck(core: Core, where: string | undefined, json: boolean): 
 function describeEvent(e: StoredEvent): string {
   // a stack's node: its name before what it did
   // an item of a parallel foreach: which (3; 3.2 for the second of a loop inside the third)
-  const item = e.item ? `  [item ${e.item.split("@").filter(Boolean).map((p) => p.split(":").at(-1)).join(".")}]` : "";
+  const item = e.item ? `  [item ${itemLabel(e.item)}]` : "";
   const time = new Date(e.ts).toTimeString().slice(0, 8) + (e.node ? `  [${e.node}]` : "") + item + (e.rescue ? "  [fallback]" : "");
   const short = (t?: string) => (t === undefined ? "" : JSON.stringify(t.length > 100 ? t.slice(0, 100) + "…" : t));
   const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;

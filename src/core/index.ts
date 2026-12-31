@@ -380,7 +380,7 @@ export { listModels, type ModelInfo } from "./providers/models.ts";
 export type { RoutedResponse } from "./router.ts";
 export { envFile, envFileWarning, masked, saveSecret, secret, secretSource, withSecret } from "./secrets.ts";
 export { collectStats, type ProviderStats, type Stats } from "./stats.ts";
-export { TurnLog, type Step as TurnStep, type Turn, type TurnStatus } from "./turns.ts";
+export { itemLabel, TurnLog, type Step as TurnStep, type Turn, type TurnStatus } from "./turns.ts";
 export { listSessions, readTrace, type GraphNode, type Trace, type NodeStatus, type RescueMode, type RescueOf, type StoredEvent, type TraceEvent } from "./trace.ts";
 export { isRunbookFile, looksLikeRunbook, markerSign, parseRunbook, RUNBOOK_EXTENSIONS, runbookName, RunbookError, type Ask, type Expr, type Program, type Span, type Stmt, type Task } from "./runbook/parser.ts";
 export { askedIn, BUILTINS, checkRunbook, STACK, type Checked, type CheckOptions, type DesignInfo, type Point, type RunbookLoader, type Skill, type Token } from "./runbook/check.ts";

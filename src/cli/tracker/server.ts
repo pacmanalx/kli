@@ -3,22 +3,25 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } from "../../core/index.ts";
 import { lite } from "../../core/turns.ts";
-import type { Live, LiveState } from "./live.ts";
+import type { Live, LiveState, LiveTerminal } from "./live.ts";
 import { heardOrLate } from "../goodbye.ts";
 import page from "./page/index.html";
 
 /**
  * The /tracker page and its API, on this machine only: the open session's turns, from its trace, and what the
- * terminal is doing now. The page can also write in the session, stop it and answer its permissions, so whoever has
- * the address, with its token, can do what the person at the terminal can.
+ * terminal is doing now. The page is another screen of the session: it writes in it, / and ! commands too, uses its
+ * menus, stops it and answers its permissions, so whoever has the address, with its token, can do what the person at
+ * the terminal can.
  */
 
 export interface TrackerOptions {
   version: string;
   root: string;
   live: Live;
-  /** Sends a prompt to the session, as if typed; a text says why it did not go. */
+  /** Sends a prompt or a command to the session, as if typed; a text says why it did not go. */
   send: (text: string) => string | undefined;
+  /** Keys for the menu open in the terminal, as its keyboard gives them; a text says why they did not go. */
+  keys: (keys: string[]) => string | undefined;
   /** Stops the turn, as Esc does; false when nothing runs. */
   stop: () => boolean;
 }
@@ -35,11 +38,15 @@ export interface Tracker {
 
 /** What the page gets, one line of JSON each. */
 export type TrackerMessage =
-  | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; texts: Record<string, string> }
-  | { type: "change"; turns?: Turn[]; live?: LiveState; text?: { node: string; text: string }[]; begin?: boolean }
+  | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; terminal: LiveTerminal; texts: Record<string, string> }
+  | { type: "change"; turns?: Turn[]; live?: LiveState; terminal?: LiveTerminal; text?: { node: string; text: string }[]; begin?: boolean }
   | { type: "tick" }
   /** Kli left: the page closes. A connection that just drops is a Kli that broke, and the page stays. */
   | { type: "bye" };
+
+/** A key as the terminal's keys() gives it: a text typed or pasted, a control character, an escape sequence. */
+const KEY = /^(?:text:[^\x00-\x1f\x7f]+|paste:[^\x1b]+|[\x01-\x1f\x7f]|\x1b(?:\[[0-9;]*[A-Za-z~]|\r))$/;
+const KEYS_MAX = 100_000;
 
 /** How often the page hears of changes. */
 const FLUSH_MS = 80;
@@ -65,6 +72,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
   let text: { node: string; text: string }[] = [];
   let began = false;
   let liveChanged = false;
+  let terminalChanged = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const line = (m: TrackerMessage) => encoder.encode(JSON.stringify(m) + "\n");
@@ -76,21 +84,22 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-    if (!changed.size && !text.length && !liveChanged) return;
+    if (!changed.size && !text.length && !liveChanged && !terminalChanged) return;
     send({
       type: "change",
       ...(changed.size && { turns: [...changed].map(lite) }),
       ...(liveChanged && { live: live.state }),
+      ...(terminalChanged && { terminal: live.terminal }),
       ...(began && { begin: true }),
       ...(text.length && { text }),
     });
     changed.clear();
     text = [];
-    began = liveChanged = false;
+    began = liveChanged = terminalChanged = false;
   };
   const soon = () => void (timer ??= setTimeout(flush, FLUSH_MS));
   const home = (path?: string) => path?.replace(homedir(), "~");
-  const hello = (): TrackerMessage => ({ type: "hello", session: trace.id, folder: home(options.root), version: options.version, past: false, turns: log.turns.map(lite), live: live.state, texts: live.texts });
+  const hello = (): TrackerMessage => ({ type: "hello", session: trace.id, folder: home(options.root), version: options.version, past: false, turns: log.turns.map(lite), live: live.state, terminal: live.terminal, texts: live.texts });
 
   const follow = (next: Trace) => {
     trace.onEvent = undefined;
@@ -115,6 +124,10 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
       if (t) changed.add(t);
     }
     liveChanged = true;
+    soon();
+  };
+  live.onTerminal = () => {
+    terminalChanged = true;
     soon();
   };
   // what the turn before wrote and did not go yet goes away with it
@@ -150,7 +163,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
   const past = (id: string): TurnLog | undefined => {
     if (id === trace.id || !listSessions(dir, Infinity).includes(id)) return undefined;
     const old = logOf(dir, id);
-    old.idle();
+    old.over();
     return old;
   };
 
@@ -184,7 +197,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
         };
         pages.add(bye);
         tick = setInterval(() => push(line({ type: "tick" })), TICK_MS);
-        if (old) return push(line({ type: "hello", session: id!, folder: home(old.root), version: options.version, past: true, turns: old.turns.map(lite), live: { busy: false, tools: [] }, texts: {} }));
+        if (old) return push(line({ type: "hello", session: id!, folder: home(old.root), version: options.version, past: true, turns: old.turns.map(lite), live: { busy: false, tools: [] }, terminal: {}, texts: {} }));
         // what waits to go is in the hello already
         flush();
         push(line(hello()));
@@ -206,7 +219,9 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
       "/api/step": {
         GET: api((_, params) => {
           const id = params.get("s");
-          const step = (id ? past(id) : log)?.turns[Number(params.get("turn")) - 1]?.steps.find((s) => s.id === params.get("step"));
+          const turn = (id ? past(id) : log)?.turns[Number(params.get("turn")) - 1];
+          // a step's id, or a runbook's mark's
+          const step = [...(turn?.steps ?? []), ...(turn?.marks ?? [])].find((s) => s.id === params.get("step"));
           return step ? json({ input: step.input, output: step.output }) : json({ error: "that step is gone" }, 404);
         }),
       },
@@ -216,6 +231,22 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
           if (typeof text !== "string" || !text.trim()) return json({ error: "write something to send" }, 400);
           const no = options.send(text.trim());
           return no ? json({ error: no }, 409) : json({ ok: true });
+        }),
+      },
+      "/api/keys": {
+        POST: api(async (req) => {
+          const { keys } = (await req.json()) as { keys?: unknown };
+          if (!Array.isArray(keys) || !keys.length || !keys.every((k) => typeof k === "string" && KEY.test(k)) || keys.join("").length > KEYS_MAX) return json({ error: "those are not keys" }, 400);
+          const no = options.keys(keys as string[]);
+          return no ? json({ error: no }, 409) : json({ ok: true });
+        }),
+      },
+      "/api/width": {
+        POST: api(async (req) => {
+          const { cols } = (await req.json()) as { cols?: unknown };
+          if (typeof cols !== "number" || !Number.isFinite(cols)) return json({ error: "how many characters wide?" }, 400);
+          live.wide(cols);
+          return json({ ok: true });
         }),
       },
       "/api/stop": { POST: api(() => (options.stop() ? json({ ok: true }) : json({ error: "nothing is running" }, 409))) },
@@ -240,7 +271,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
     stop: async () => {
       flush();
       trace.onEvent = undefined;
-      live.onChange = live.onBegin = live.onText = undefined;
+      live.onChange = live.onTerminal = live.onBegin = live.onText = undefined;
       if (pages.size) {
         for (const bye of [...pages]) bye();
         await heardOrLate(server.stop());

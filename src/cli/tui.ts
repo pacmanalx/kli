@@ -29,7 +29,7 @@ import { diffRows, permissionOverlay } from "./permission.ts";
 import { runYourself, shellNote } from "./shell-mode.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/server.ts";
-import { Live } from "./tracker/live.ts";
+import { Live, type LiveTerminal } from "./tracker/live.ts";
 import { startTracker, type Tracker } from "./tracker/server.ts";
 
 /**
@@ -94,7 +94,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
       ["/stackbuilder", "a page in the browser to draw the stacks as graphs, test them with a prompt and save them"],
       ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
-      ["/tracker [id]", "a page in the browser to keep beside the terminal: this session live, each turn step by step; it also sends prompts, stops and answers permissions (an id opens an older session, to read)"],
+      ["/tracker [id]", "a page in the browser to keep beside the terminal: this session live, each turn step by step; what you type here you can type there, / and ! commands too (an id opens an older session, to read)"],
       ["/trackmode [on|off]", "on: the /tracker page opens by itself with each session, from now on (saved in the config); off: only when you ask"],
       ["/mcp", "the MCP servers (the config's and this folder's .mcp.json): how each is, its tools; connect again, sign in, approve (kli mcp add adds one)"],
       ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
@@ -169,6 +169,8 @@ const TAIL_LINES = 5;
 const SHELL_LINES = 12;
 /** What is kept of a command's output for the screen (the model gets it all). */
 const KEPT_OUTPUT = 20_000;
+/** The most rows of what Kli says (and of a ! command) the /tracker page gets. */
+const PAGE_ROWS = 400;
 
 /** The permission mode under the input, as Claude Code shows it. */
 const MODE_LINE: Record<string, string> = { acceptEdits: "⏵⏵ accept edits on", plan: "⏸ plan mode on" };
@@ -275,6 +277,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   // the /tracker page, the same way, and what it hears of the screen
   let tracker: Tracker | undefined;
   const feed = new Live();
+  feed.onCols = () => {
+    pageDrawn = new WeakMap();
+    schedule();
+  };
   let entries: Entry[] = [];
   let status: Status = { kind: "ready" };
   let last: RoutedResponse | undefined;
@@ -307,6 +313,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let paths: { list?: string[]; at: number; going: boolean } = { at: 0, going: false };
   /** Pickers and forms over the input line; the last one gets the keys. */
   let overlays: Overlay[] = [];
+  /** The one on screen, as it was drawn: the /tracker page shows the same rows. */
+  let menuShown: LiveTerminal["menu"];
+  /** The permissions among them: the page has its own card for those. */
+  const permissions = new WeakSet<Overlay>();
   // KLI_ANIMATION=off keeps the golem still (less motion on screen, or a slow terminal over SSH)
   const animator = new Animator(Date.now(), process.env.KLI_ANIMATION !== "off");
   let animation: ReturnType<typeof setTimeout> | undefined;
@@ -319,6 +329,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let working: (Entry & { kind: "tool" }) | undefined;
   /** The terminal is lent to a command run with !: nothing is drawn. */
   let suspended = false;
+  /** That command, and what stops it from the /tracker page (here, Ctrl+C is its own). */
+  let lent: { command: string; stop: AbortController } | undefined;
   /** The runbook running on screen: Ctrl+B sends it to the background. */
   let foreground: { toBackground: () => void } | undefined;
   /** A CLI agent at work on an answer: Ctrl+B sends it to the background, and the rest of its turn comes later. */
@@ -400,9 +412,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /**
    * One entry's rows; a user's prompt and a ! command get a blank row before them. `room`: the rows the screen has
-   * for the live part (a running stack keeps its tree in sight within it).
+   * for the live part (a running stack keeps its tree in sight within it). `printed`: the most lines of a ! command.
    */
-  function entryRows(e: Entry, i: number, cols: number, room?: number): string[] {
+  function entryRows(e: Entry, i: number, cols: number, room?: number, printed = SHELL_LINES): string[] {
     const w = cols - 2;
     const lines: string[] = [];
     if (e.kind === "chart") return ["", ...e.draw(w), ""];
@@ -412,7 +424,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (e.kind !== "info" && e.kind !== "error" && e.kind !== "meta" && i > 0) lines.push("");
     if (e.kind === "shell") {
       lines.push(clip(` ${yellow("!", true)} ${bold(e.command, true)}`, cols));
-      for (const l of e.output.replace(/\t/g, "    ").split("\n").filter(Boolean).slice(-SHELL_LINES)) lines.push(clip(`   ${dim(`│ ${l}`, true)}`, cols));
+      for (const l of e.output.replace(/\t/g, "    ").split("\n").filter(Boolean).slice(-printed)) lines.push(clip(`   ${dim(`│ ${l}`, true)}`, cols));
       lines.push(clip(`   ${(e.ok ? dim : red)(`⎿ ${e.summary}`, true)}`, cols));
       return lines;
     }
@@ -522,6 +534,33 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     return { rows: shown, cursor: [caret[0] - top, 4 + caret[1]] };
   }
 
+  /** What Kli said to the last command, drawn once for the page's width: these entries do not change after they come. */
+  let pageDrawn = new WeakMap<Entry, string[]>();
+  const commandIds = new WeakMap<Entry, number>();
+  let commands = 0;
+  function forPage(): LiveTerminal {
+    const menu = menuShown && { menu: menuShown };
+    // a prompt after the command takes its answer off the page, as it goes up the terminal
+    const at = entries.findLastIndex((e) => e.kind === "command" || e.kind === "shell" || e.kind === "user");
+    const first = entries[at];
+    if (!first || first.kind === "user") return { ...menu };
+    const rows: string[] = [];
+    let said = first.kind === "shell";
+    for (let i = at; i < entries.length; i++) {
+      const e = entries[i]!;
+      if (e.kind !== "command" && e.kind !== "shell" && e.kind !== "info" && e.kind !== "error" && e.kind !== "chart") continue;
+      if (i > at) said = true;
+      if (!pageDrawn.has(e)) pageDrawn.set(e, entryRows(e, i, feed.cols, undefined, PAGE_ROWS));
+      rows.push(...pageDrawn.get(e)!);
+    }
+    // the command alone says nothing: its turn or its menu is on the page
+    if (!said) return { ...menu };
+    if (!commandIds.has(first)) commandIds.set(first, ++commands);
+    while (rows.length && !rows[0]!.trim()) rows.shift();
+    const cut = rows.length - PAGE_ROWS;
+    return { ...menu, said: { id: commandIds.get(first)!, rows: cut > 0 ? [dim(`   … ${cut} more rows in the terminal`, true), ...rows.slice(cut)] : rows } };
+  }
+
   /** What settled since the last frame: its rows go to the scrollback, once. */
   function settle(cols: number): string[] {
     const rows: string[] = [];
@@ -559,6 +598,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const rule = dim("─".repeat(cols), true);
     // an open picker or form takes the place of the input line and the hints (cut from the top when too tall)
     const overlay = overlays.at(-1);
+    menuShown = undefined;
     const mode = MODE_LINE[workspace.mode];
     const behind = [...workspace.jobs.values(), ...workspace.agents.values()].filter((j) => j.running).length;
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
@@ -570,6 +610,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (overlay) {
       const room = rows - top.length - 4;
       const drawn = overlay.rows(cols, room);
+      if (!permissions.has(overlay)) menuShown = { rows: drawn.rows, ...(drawn.cursor && { cursor: drawn.cursor }) };
       const cut = Math.max(0, drawn.rows.length - room);
       bottom = drawn.rows.slice(cut).map((r, i, all) => (i === all.length - 1 ? clip(r, cols - 1) : r));
       bottomCursor = drawn.cursor && drawn.cursor[0] >= cut ? [drawn.cursor[0] - cut, drawn.cursor[1] + 1] : undefined;
@@ -590,11 +631,13 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function render(): void {
     pending = false;
     feed.screen(turns > 0 || !!controller, status.kind === "asking" ? status.what : undefined);
+    if (suspended && lent) feed.shows({ lent: lent.command });
     // a frame asked for just before leaving would draw over the shell and arm the golem's timer again
     if (closed || suspended) return;
     const { rows, cols } = size();
     const done = settle(cols);
     const { rows: live, cursor, next } = frame(cols, rows);
+    if (tracker) feed.shows(forPage());
     // back to the top of the live part, clear it, add what settled to the scrollback, then the live part again
     let buf = "\x1b[?2026h\x1b[?25l\r" + (liveRow > 0 ? `\x1b[${liveRow}A` : "") + "\x1b[J";
     for (const row of done) buf += row + "\x1b[0m\r\n";
@@ -1221,7 +1264,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
   // an edit opens in the linked editor too, and an answer there takes the question off the screen, as a stop of what
   // asked does (`signal`: an item of a runbook's parallel foreach, when another one fails)
-  workspace.ask = (request, signal) => question<Answer>(request.title, (end) => permissionOverlay(request, feed.permission(request, end), request.file && link ? link.name : undefined), "no", signal).finally(() => feed.asked());
+  workspace.ask = (request, signal) => question<Answer>(request.title, (end) => {
+    const overlay = permissionOverlay(request, feed.permission(request, end), request.file && link ? link.name : undefined);
+    permissions.add(overlay);
+    return overlay;
+  }, "no", signal).finally(() => feed.asked());
 
   // what an MCP server asks in the middle of a call comes here too, in the same line as the permissions
   if (workspace.mcp) {
@@ -1347,6 +1394,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   async function yourself(command: string): Promise<void> {
     render(); // what settled goes to the scrollback first
     suspended = true;
+    const stop = new AbortController();
+    lent = { command, stop };
+    feed.shows({ lent: command });
     input.off("data", onData);
     input.pause();
     if (input.isTTY) input.setRawMode(false);
@@ -1358,7 +1408,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     process.on("SIGINT", ignore);
     let r: Awaited<ReturnType<typeof runYourself>>;
     try {
-      r = await runYourself(command, workspace.root);
+      r = await runYourself(command, workspace.root, stop.signal);
     } catch (e) {
       r = { code: null, ms: 0, output: `could not run it: ${(e as Error).message}` };
     } finally {
@@ -1375,6 +1425,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     input.on("data", onData);
     input.resume();
     suspended = false;
+    lent = undefined;
     const lineCount = r.output ? r.output.split("\n").length : 0;
     const exit = r.code === null ? "stopped" : `exit ${r.code}`;
     entries.push({
@@ -1864,7 +1915,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    */
   function openTracker(id?: string): void {
     try {
-      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, stop: stopFromPage });
+      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, keys: keysFromPage, stop: stopFromPage });
     } catch (e) {
       entries.push({ kind: "error", text: `the tracker did not start: ${(e as Error).message}` });
       return;
@@ -1875,7 +1926,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return;
     }
     const opened = openInBrowser(url);
-    entries.push({ kind: "info", text: `tracker ${opened ? "opened in your browser" : "is up"}: ${url}\n${id ? "an older session, to read" : "this session, live · the page also sends prompts, stops and answers permissions: keep the address to yourself"} · it stays up while this session is open` });
+    entries.push({ kind: "info", text: `tracker ${opened ? "opened in your browser" : "is up"}: ${url}\n${id ? "an older session, to read" : "this session, live · what you type here you can type there, commands too: keep the address to yourself"} · it stays up while this session is open` });
   }
 
   /** /trackmode on|off: the /tracker page opens with each session, saved in the config; alone, says how it is. */
@@ -1902,18 +1953,46 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     } else entries.push({ kind: "info", text: `trackmode off: the /tracker page opens when you ask · saved in the config${tracker ? " · this session's page stays up until it ends" : ""}` });
   }
 
-  /** A prompt written on the page: it goes as if typed here, when nothing else is going on; else, why not. */
+  /** What the person wrote, here or on the page: a word to leave, a ! or / command, or a message. */
+  function enter(text: string): void {
+    // as in Claude Code: the word alone leaves too, without the slash (a sentence with it goes to the model)
+    if (/^(exit|quit)$/i.test(text)) return finish(0);
+    if (text.startsWith("!")) {
+      const cmd = text.slice(1).trim();
+      if (cmd) void yourself(cmd);
+      else entries.push({ kind: "info", text: "!command runs it yourself, in this terminal: !git push, !sudo systemctl restart app, !gcloud auth login" });
+    } else if (text.startsWith("/")) command(text);
+    else void send(text);
+  }
+
+  /** A prompt or a command written on the page: it goes as if typed here, when nothing else is going on; else, why not. */
   function fromPage(text: string): string | undefined {
-    if (/^[!/]/.test(text)) return "commands with / and ! stay in the terminal";
     if (closed || suspended) return "the terminal is busy with a command";
-    if (turns || controller) return "still answering: one turn at a time";
-    if (overlays.length) return "a menu or a question is open in the terminal: close it first";
-    void send(text);
+    if (overlays.length) return "a menu or a question is open: answer it or close it first";
+    // the page can be opened to look at what is going on, as here
+    if ((turns || controller) && text !== "/tracker") return "still answering: one turn at a time";
+    animator.input(Date.now());
+    enter(text);
+    schedule();
+    return undefined;
+  }
+
+  /** The page's keys, for the menu on screen only: never the prompt typed here, nor a permission, which has its card. */
+  function keysFromPage(keys: string[]): string | undefined {
+    for (const key of keys) {
+      const overlay = overlays.at(-1);
+      if (closed || suspended || !overlay || permissions.has(overlay)) return "that menu is closed";
+      onKey(key);
+    }
     return undefined;
   }
 
   /** Esc, from the page: an open permission is refused, and the turn stops. */
   function stopFromPage(): boolean {
+    if (lent) {
+      lent.stop.abort();
+      return true;
+    }
     if (!controller) return false;
     const stopping = controller;
     if (feed.state.ask) feed.answer(feed.state.ask.id, "no");
@@ -2360,14 +2439,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           }
           const text = editor.submit().trim();
           if (!text) break;
-          // as in Claude Code: the word alone leaves too, without the slash (a sentence with it goes to the model)
-          if (/^(exit|quit)$/i.test(text)) return finish(0);
-          if (text.startsWith("!")) {
-            const cmd = text.slice(1).trim();
-            if (cmd) void yourself(cmd);
-            else entries.push({ kind: "info", text: "!command runs it yourself, in this terminal: !git push, !sudo systemctl restart app, !gcloud auth login" });
-          } else if (text.startsWith("/")) command(text);
-          else void send(text);
+          enter(text);
           break;
         }
         case "\x03": // Ctrl+C: Ctrl+_ brings back a prompt it cleared

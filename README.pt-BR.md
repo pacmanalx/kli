@@ -52,8 +52,8 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   no navegador (`kli runbookbuilder`) ou no VS Code, onde o F5 o depura.
 - **A sessão também no navegador.** O `/tracker` abre uma página ao lado do terminal: o turno enquanto acontece, e cada
   um dos anteriores passo a passo, com o que entrou e o que saiu de cada ferramenta. Use o terminal, a página ou os
-  dois ao mesmo tempo: a sessão é uma só, e um prompt, uma parada ou a resposta a uma permissão dada num lado aparece
-  no outro. A página vive enquanto o terminal estiver aberto, só em `127.0.0.1`. Quem tiver o endereço pode aprovar
+  dois ao mesmo tempo: a sessão é uma só, e um prompt, um comando `/` ou `!`, uma parada ou a resposta a uma permissão
+  dada num lado aparece no outro. A página vive enquanto o terminal estiver aberto, só em `127.0.0.1`. Quem tiver o endereço pode rodar
   comandos: não o passe adiante.
 
 ## Instalar
@@ -402,7 +402,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
-| `/tracker [id]` | esta sessão numa página ao lado do terminal: ao vivo, cada turno passo a passo, e dá para mandar prompt, parar e responder permissões por lá; com um id, abre uma sessão antiga, só para ler |
+| `/tracker [id]` | esta sessão numa página ao lado do terminal: ao vivo, cada turno passo a passo, as perguntas e tarefas de um runbook linha por linha, e o que se digita no terminal vale lá também: prompts, comandos `/` e `!`, menus, permissões; com um id, abre uma sessão antiga, só para ler |
 | `/trackmode [on\|off]` | `on`: a página do `/tracker` abre sozinha em cada sessão, daí em diante; `off`: só quando você pede |
 | `/jobs [id]` | os comandos, os CLIs e os runbooks em segundo plano; `/jobs b1` acompanha um ao vivo, com a saída inteira (`/jobs stop b1`, `/jobs stop all`) |
 | `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
