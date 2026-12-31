@@ -708,6 +708,8 @@ Decisões do desenho que já valem para as próximas (medidas no lab):
 - **Rodar** (`/api/run`) é o `RunbookRunner` com o texto do editor, o `Workspace` da pasta e o modo da página; sem
   ninguém para perguntar (`alone`), como o `kli run`. Vai em NDJSON, com `tick` a cada 5 s; parar é abortar o fetch.
   O rastro é `surface: builder`, um por página.
+- **O adeus** (Kli 1.8.1): o mesmo do stackbuilder (skill `kli-stacks`, seção 3b): salvo, a página se fecha com o Kli; com
+  mudanças, fica e oferece copiar o texto. Dentro de um quadro (`embedded`) ela não escuta: a extensão fecha o painel.
 - **No VS Code** (Kli 0.26.0): a mesma página num painel, uma interface só em dois lugares. Regras:
   - **`kli runbookbuilder --json`** é o modo de quem abre por programa: o endereço numa linha de JSON (`{"url",
     "root"}`), sem navegador, e o servidor para quando a entrada fecha (e com SIGINT/SIGTERM), como o `kli lsp`. A

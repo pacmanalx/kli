@@ -1298,6 +1298,9 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
     stack com um nó só que grava edita a pasta também no teste da página, como no `/stack`.
   - **Salvar, renomear, apagar e "Answer with it":** este último faz a stack responder no Kli, como o `/stack`.
     A sessão aberta na tela cheia acompanha: avisa o que a página fez e recomeça a stack que responde.
+  - **Fecha com o Kli** (Kli 1.8.1): ao sair do `kli`, ou no Ctrl+C do `kli stackbuilder`, a página se fecha se não há o
+    que perder (uma stack nova em que ninguém mexeu não conta). Com uma stack ou uma fonte de dados não salva, ela fica,
+    avisa, e **Copy** copia o que falta em JSON, como a configuração o escreve: sem o `kli`, ela já não consegue salvar.
 
   A página escuta só em `127.0.0.1`, numa porta livre, e cada chamada leva o token que vai no endereço aberto; outra
   página do navegador não alcança a sua configuração. Ela fica de pé enquanto a sessão estiver aberta.
@@ -2599,6 +2602,9 @@ da página do `/stackbuilder`: só em `127.0.0.1`, com o token no endereço e a 
   `acceptEdits` deixa a edição de arquivos passar. As linhas acendem no editor enquanto rodam, e o fim mostra o retorno,
   o tempo, as inferências e o custo. O que a página experimenta e roda vai para o rastro como `surface: builder`, e as
   lentes já mostram a rodada dela.
+- **Fecha com o Kli** (Kli 1.8.1): ao sair do `kli`, ou no Ctrl+C do `kli runbookbuilder`, a página se fecha se o runbook
+  está salvo. Se não está, ela fica, avisa, e **Copy the text** copia o texto do editor: sem o `kli`, ela já não consegue
+  salvar. No painel do VS Code quem fecha é a extensão, como antes.
 - **Dependências da página** (aprovadas em 29/11, com o React e o React Flow do stackbuilder): o CodeMirror 6
   (`@codemirror/*`) e o Lezer (`@lezer/lr`, `@lezer/highlight`, `@lezer/common`), todos MIT, empacotados no binário
   como a página do stackbuilder. A gramática fica em `src/cli/runbookbuilder/page/runbook.grammar`, e o parser gerado
@@ -2792,6 +2798,10 @@ sessions`). Funciona também com uma resposta em andamento.
   `/trackmode off` volta a abrir só com o `/tracker` (a página já aberta fica até a sessão terminar), e `/trackmode`
   sozinho diz como está. Fica na configuração (`"trackmode": true`), então vale para todas as pastas que usam essa
   configuração. O `/new` não abre outra: a mesma página passa para a sessão nova. O `kli -p` e o `kli run` não abrem.
+- **Fecha com o Kli:** ao sair (`/exit`, `/quit`, Ctrl+D ou Ctrl+C na linha vazia), as abas do `/tracker` daquela sessão
+  se fecham, com a janela **Turns** e as de sessões antigas abertas por ela (Kli 1.8.1). Se o navegador não deixar a
+  página se fechar, ela avisa que a sessão terminou. Se o Kli cair, ou o terminal for fechado à força, a aba fica e diz
+  que ele não responde. As páginas do `/stackbuilder` e do `/runbookbuilder` também se fecham, quando está tudo salvo.
 - **O que mostra:** os instrumentos (tokens, tokens por segundo, tempo, custo), a trilha dos turnos, o palco (o modelo
   ou os nós da stack, com as ferramentas), a resposta e a cascata dos passos. Clicar num passo mostra o que entrou e o
   que saiu. Num turno que acabou, **Replay** repassa o que houve; as setas trocam de turno.

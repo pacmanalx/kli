@@ -689,7 +689,7 @@ async function serveBuilder(core: Core): Promise<number> {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
   });
-  builder.stop();
+  await builder.stop();
   return EXIT.ok;
 }
 
@@ -721,7 +721,7 @@ async function serveRunbookBuilder(core: Core, file: string | undefined, json: b
   });
   // stopped by a signal: the input read would keep kli up
   if (json) process.stdin.destroy();
-  builder.stop();
+  await builder.stop();
   return EXIT.ok;
 }
 

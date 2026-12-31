@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isMachine, stackProblems, type Core, type SourceConfig, type StackConfig, type StackEvent } from "../../core/index.ts";
+import { Goodbye } from "../goodbye.ts";
 import { cleanStack } from "./graph.ts";
 import page from "./page/index.html";
 
@@ -22,7 +23,8 @@ export interface BuilderOptions {
 export interface Builder {
   /** The page's address, with its token. */
   url: string;
-  stop(): void;
+  /** Kli is leaving: the pages hear it, to close themselves when all is saved, and the server goes. */
+  stop(): Promise<void>;
 }
 
 /** What the page needs to start: the stacks, the one answering, and the models it can offer. */
@@ -75,10 +77,10 @@ export function startBuilder(core: Core, options: BuilderOptions = {}): Builder 
   const state = () => builderState(core, options.root);
 
   // every call must come from the page: the token, and an address on this machine (a site renamed to 127.0.0.1 is not)
-  const guard = (req: Request): Response | undefined => {
+  const guard = (req: Request, key = req.headers.get("x-kli-token")): Response | undefined => {
     const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
     if (host !== "127.0.0.1" && host !== "localhost") return json({ error: "this page answers on 127.0.0.1 only" }, 403);
-    if (req.headers.get("x-kli-token") !== token) return json({ error: "open the address kli printed: it carries the page's key" }, 403);
+    if (key !== token) return json({ error: "open the address kli printed: it carries the page's key" }, 403);
   };
   const api =
     (handler: (req: Request & { params: Record<string, string> }) => Response | Promise<Response>) =>
@@ -145,14 +147,22 @@ export function startBuilder(core: Core, options: BuilderOptions = {}): Builder 
     return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
   };
 
+  const goodbye = new Goodbye();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
     development: false,
     // a run streams for as long as its models take; the ticks keep it alive
     idleTimeout: 60,
+    websocket: goodbye.websocket,
     routes: {
       "/": page,
+      // open while the page is; a browser sends no headers of ours with it, so the key goes in the address
+      "/api/alive": (req, server) => {
+        const refused = guard(req, new URL(req.url).searchParams.get("t"));
+        if (refused) return refused;
+        return server.upgrade(req) ? undefined : json({ error: "a WebSocket goes here" }, 400);
+      },
       // the page opens on what the file has now: another kli may have saved since
       "/api/state": { GET: api(() => (core.refresh(), json(state()))) },
       "/api/check": {
@@ -261,9 +271,10 @@ export function startBuilder(core: Core, options: BuilderOptions = {}): Builder 
   });
   return {
     url: `http://127.0.0.1:${server.port}/?t=${token}`,
-    stop: () => {
+    stop: async () => {
       for (const resolve of waiting.values()) resolve(undefined);
-      server.stop(true);
+      await goodbye.say();
+      await server.stop(true);
     },
   };
 }

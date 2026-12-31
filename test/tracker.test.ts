@@ -249,6 +249,23 @@ test("/new shows the new session, and an older one opens by the start of its id,
   expect((await call(`/api/events?s=${encodeURIComponent("../x")}`)).status).toBe(404);
 });
 
+test("leaving kli says goodbye to every page, an older session's too, and does not wait for one that is not there", async () => {
+  const { sessions, trace, tracker, call } = open();
+  trace.record({ type: "prompt", content: "oi" });
+  tracker.follow(new Trace(sessions, { user: "t", surface: "test" }, true, "20990101-000000-bbbb"));
+  const page = await listen(call);
+  const old = await listen(call, `?s=${encodeURIComponent(trace.id)}`);
+  await page.next();
+  await old.next();
+  const before = performance.now();
+  const stopped = tracker.stop();
+  expect(await page.next()).toEqual({ type: "bye" });
+  expect(await old.next()).toEqual({ type: "bye" });
+  await stopped;
+  expect(performance.now() - before).toBeLessThan(1000);
+  expect(call("/")).rejects.toThrow();
+});
+
 test("the page reads an edit as a diff, and the speed from the last second's text", () => {
   expect(readInput("Edit", '{"path":"a.ts","old_string":"x","new_string":"y"}')).toEqual({ text: "a.ts\n-x\n+y", diff: true });
   expect(readInput("Bash", '{"command":"ls\\npwd"}')).toEqual({ text: "ls\npwd", diff: false });

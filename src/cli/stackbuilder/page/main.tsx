@@ -21,7 +21,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { stackProblems } from "../../../core/stack.ts";
 import { CHOOSERS, GROUND_MODES, GROUND_QUERIES, MASKS, NODE_ROLES, type Chooser, type GroundMode, type GroundQuery, type Mask, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "../../../core/types.ts";
-import { addGround, addNode, cleanStack, connect, disconnect, layout, outputsOf, parseRefs, removeNode, renameNode, updateNode } from "../graph.ts";
+import { addGround, addNode, blankOf, cleanStack, connect, disconnect, hasChanges, layout, outputsOf, parseRefs, removeNode, renameNode, updateNode } from "../graph.ts";
+import { goodbyeText, onGoodbye } from "./goodbye.ts";
 
 /** The stack builder: draws the config's stacks as graphs, edits them, tests them with a prompt and saves them. */
 
@@ -231,13 +232,16 @@ interface Draft {
   stack: StackConfig;
   /** The name it is saved under; none = not saved yet. */
   saved?: string;
+  /** What a new one started as (blankOf). */
+  blank?: string;
   positions: Record<string, { x: number; y: number }>;
 }
 
 function newDraft(names: string[], model: string): Draft {
   let name = "stack";
   for (let i = 2; names.includes(name); i++) name = `stack${i}`;
-  return { name, stack: { nodes: { first: { model } } }, positions: {} };
+  const stack: StackConfig = { nodes: { first: { model } } };
+  return { name, stack, blank: blankOf(name, stack), positions: {} };
 }
 
 function Builder() {
@@ -292,7 +296,39 @@ function Builder() {
     [draft, setDraft, say],
   );
 
-  const dirty = (d: Draft) => !d.saved || d.saved !== d.name || JSON.stringify(cleanStack(d.stack)) !== JSON.stringify(cleanStack(state?.stacks[d.saved] ?? { nodes: {} }));
+  const changed = (d: Draft) => hasChanges(d, state?.stacks ?? {});
+  /** Can be saved: a new stack can, even as it was made. */
+  const dirty = (d: Draft) => !d.saved || changed(d);
+
+  // kli left: the page closes when nothing would be lost, and stays with what was not saved
+  const [ended, setEnded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState<{ name: string; source: SourceConfig }>();
+  const unsaved = drafts.filter(changed);
+  const losing = unsaved.length > 0 || !!sourceDraft;
+  const losingNow = useRef(losing);
+  losingNow.current = losing;
+  useEffect(
+    () =>
+      onGoodbye(token, () => {
+        setEnded(true);
+        if (!losingNow.current) window.close();
+      }),
+    [],
+  );
+  /** What was not saved, as the config writes it. */
+  const copy = async () => {
+    const what = {
+      ...(unsaved.length && { stacks: Object.fromEntries(unsaved.map((d) => [d.name, cleanStack(d.stack)])) }),
+      ...(sourceDraft && { sources: { [sourceDraft.name]: sourceDraft.source } }),
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(what, null, 2));
+      setCopied(true);
+    } catch (e) {
+      say((e as Error).message, true);
+    }
+  };
   const cleaned = useMemo(() => (draft ? cleanStack(draft.stack) : undefined), [draft]);
   const shapeProblems = useMemo(() => {
     if (!draft || !cleaned) return [];
@@ -544,7 +580,7 @@ function Builder() {
 
   // ---------- drawing ----------
 
-  if (!state || !draft) return <div className="empty" style={{ padding: 24 }}>{toast?.text ?? "Loading the stacks…"}</div>;
+  if (!state || !draft) return <div className="empty" style={{ padding: 24 }}>{ended ? goodbyeText(false) : toast?.text ?? "Loading the stacks…"}</div>;
   const node = selected ? draft.stack.nodes[selected] : undefined;
   const isActive = !!draft.saved && state.active === draft.saved;
 
@@ -555,7 +591,7 @@ function Builder() {
           kli <span>· stack builder</span>
         </div>
         <div className="row">
-          <button className="btn primary" disabled={!!problems.length || !dirty(draft)} onClick={save} title={problems.length ? "fix the problems first" : "write this stack to the config"}>
+          <button className="btn primary" disabled={ended || !!problems.length || !dirty(draft)} onClick={save} title={problems.length ? "fix the problems first" : "write this stack to the config"}>
             Save
           </button>
           <button className="btn" disabled={!draft.saved || !dirty(draft)} onClick={revert}>
@@ -612,6 +648,16 @@ function Builder() {
         </aside>
 
         <section className="canvas">
+          {ended && (
+            <div className="toast ended" role="status">
+              {goodbyeText(losing)}
+              {losing && (
+                <button className="btn small" onClick={copy} title="as JSON, the way the config writes it">
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              )}
+            </div>
+          )}
           {toast && <div className={`toast ${toast.error ? "error" : ""}`}>{toast.text}</div>}
           <div className="flow" ref={flowBox}>
           <ReactFlow
@@ -732,7 +778,7 @@ function Builder() {
                   </label>
                 </div>
               )}
-              <SourcesPanel state={state} setState={setState} say={say} />
+              <SourcesPanel state={state} setState={setState} say={say} onDraft={setSourceDraft} />
               <div className="row" style={{ marginBottom: 12 }}>
                 <button className="btn" onClick={add}>
                   + Add node
@@ -856,13 +902,21 @@ function GroundFields(props: { node: StackNode; state: State; onChange: (patch: 
 }
 
 /** The config's data sources: add a folder, change one, take one out, and try a search before using it. */
-function SourcesPanel(props: { state: State; setState: (s: State) => void; say: (text: string, error?: boolean) => void }) {
+function SourcesPanel(props: { state: State; setState: (s: State) => void; say: (text: string, error?: boolean) => void; onDraft: (d?: { name: string; source: SourceConfig }) => void }) {
   const { state } = props;
   const [editing, setEditing] = useState<{ name: string; paths: string; previous?: string }>();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ excerpts: Excerpt[]; ms: number }>();
   const [busy, setBusy] = useState(false);
   const source = (paths: string): SourceConfig => ({ type: "files", paths: paths.split("\n").map((p) => p.trim()).filter(Boolean) });
+  // what is in the form and not saved, for the page to know when kli leaves
+  const { onDraft } = props;
+  useEffect(() => {
+    const was = editing?.previous ? state.dataSources[editing.previous]?.paths.join("\n") : "";
+    const changed = editing && (editing.paths.trim() !== was || (editing.previous && editing.name !== editing.previous));
+    onDraft(changed ? { name: editing.name, source: source(editing.paths) } : undefined);
+    return () => onDraft(undefined);
+  }, [editing, state.dataSources, onDraft]);
   const save = async () => {
     if (!editing) return;
     try {
