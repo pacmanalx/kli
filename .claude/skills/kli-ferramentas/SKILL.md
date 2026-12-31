@@ -227,6 +227,9 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Passos na tela:** cada passo de um CLI vira um passo do Kli na tela e no rastro (`agent: true`). O nome vem do
   Claude Code (`TOOL_NAMES`: `run_command` vira Bash, `view_file` vira Read...). Os caminhos aparecem relativos à
   pasta.
+- **Um passo que falhou diz o porquê** (`stepWhy`, Kli 1.8.2): a linha que diz o que deu errado, entre as 10 últimas da
+  saída, ou a única linha dela. Sem nenhuma, nada: a última linha não serve de reserva (um `grep` sem resultado depois
+  de um `cat` mostraria o arquivo como erro). O `Exit code N` do Claude Code sai do texto e vira o `exit N`.
 - **CLI novo:**
   - confira as flags de verdade com `--help` antes de usar, porque o Kimi, por exemplo, recusa `--auto` com `-p`;
   - o preset leva `{prompt}`, `{model}` e `{mode}`;
