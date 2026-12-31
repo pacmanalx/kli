@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { Step, Turn } from "../../../core/turns.ts";
-import type { LiveAsk, LiveState } from "../live.ts";
+import type { Mark as Asked, Step, Turn } from "../../../core/turns.ts";
+import type { LiveAsk, LiveState, LiveTerminal } from "../live.ts";
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { at, average, brief, color, count, paint, readInput, secs, seen, short, themeCookie, themeIn, THEMES, tint, toolName, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, secs, seen, short, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -35,6 +35,7 @@ interface Session {
   past: boolean;
   turns: Turn[];
   live: LiveState;
+  terminal: LiveTerminal;
   texts: Record<string, string>;
 }
 /** ended: Kli left and said so; lost: it stopped answering. */
@@ -45,7 +46,7 @@ const samples = new Map<number, Sample[]>();
 function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
   if (m.type === "hello") {
     paint(m.turns);
-    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, texts: m.texts };
+    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, terminal: m.terminal, texts: m.texts };
   }
   if (m.type === "tick" || m.type === "bye" || !s) return s;
   const next = { ...s };
@@ -55,6 +56,7 @@ function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
     paint(next.turns);
   }
   if (m.live) next.live = m.live;
+  if (m.terminal) next.terminal = m.terminal;
   if (m.begin) next.texts = {};
   if (m.text) {
     next.texts = { ...next.texts };
@@ -275,7 +277,6 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (e.key === "Escape" && live.busy && !e.isComposing) return void post("/api/stop");
       if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowLeft" && turn.id > 1) pick(turn.id - 1);
       else if (e.key === "ArrowRight" && turn.id < newest.id) pick(turn.id + 1);
@@ -333,6 +334,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
                 )}
               </div>
             </div>
+            {turn.marks && <Questions key={`q${turn.at}`} turn={turn} t={t} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} onStep={setOpen} />}
             <Waterfall key={turn.id} turn={turn} steps={steps} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} t={t} open={open} onOpen={setOpen} />
           </div>
           <section className="a">
@@ -549,7 +551,7 @@ function Waterfall({ turn, steps, total, t, open, onOpen }: { turn: Turn; steps:
           <div key={s.id}>
             <button className={`step ${open === s.id ? "open" : ""} ${grouped.has(s.id) ? "in" : ""}`} aria-expanded={open === s.id} onClick={() => onOpen(open === s.id ? null : s.id)}>
               <Mark ok={s.ok} running={s.running} stopped={s.stopped} />
-              <span className="what">{s.node && turn.stack ? `${s.node} · ` : ""}{s.kind === "model" ? short(s.name) : toolName(s.name)} <em>{s.detail}</em></span>
+              <span className="what">{s.place ? `${s.place} · ` : ""}{s.node ? `${s.node} · ` : ""}{s.kind === "model" ? short(s.name) : toolName(s.name)} <em>{s.detail}</em></span>
               <span className="track">{bar(s)}{head}</span>
               <span className="secs">{secs(s.dur)}</span>
             </button>
@@ -561,23 +563,107 @@ function Waterfall({ turn, steps, total, t, open, onOpen }: { turn: Turn; steps:
   );
 }
 
-function Detail({ turn, step: s }: { turn: Turn; step: Shown }) {
+/** What went in and out of a step or a mark: it can be long, so it comes when it is opened, and once it is kept; `running`: it comes again at the end. */
+function useWhole(turn: Turn, id: string, settled: boolean, running = false) {
   const [got, setGot] = useState<{ input?: string; output?: string; error?: string }>();
-  // what went in and out can be long: it comes when the step is opened
-  const settled = !turn.steps.find((x) => x.id === s.id)?.running && !s.id.startsWith("live");
   useEffect(() => {
     if (!settled) return;
     let on = true;
-    fetch(`/api/step?turn=${turn.id}&step=${s.id}${past ? `&s=${encodeURIComponent(past)}` : ""}`, { headers })
+    fetch(`/api/step?turn=${turn.id}&step=${id}${past ? `&s=${encodeURIComponent(past)}` : ""}`, { headers })
       .then((r) => r.json())
       .then((x) => on && setGot(x as typeof got), () => on && setGot({ error: "kli is not answering" }));
     return () => void (on = false);
-  }, [turn.at, s.id, settled]);
+  }, [turn.at, id, settled, running]);
   // it opened below the edge: once it has its size, it comes into view
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (got) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [got]);
+  return [got, box] as const;
+}
+
+const signed = (m: { kind: Asked["kind"]; what: string }) => (m.kind === "task" ? `!("${m.what || "…"}")` : `?("${m.what || "…"}")`);
+const percent = (x: number) => `${Math.round(x * 100)}%`;
+
+/** A runbook's questions and tasks, line by line: what was asked, what came back, and when. */
+function Questions({ turn, t, total, onStep }: { turn: Turn; t: number; total: number; onStep: (id: string) => void }) {
+  const [wide, setWide] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<string | null>(null);
+  const flip = (id: string) => setWide((w) => { const n = new Set(w); if (!n.delete(id)) n.add(id); return n; });
+  const paintOf = (m: Asked) => (m.stopped ? "var(--warn)" : !m.ok ? "var(--bad)" : m.model ? color(m.model) : "var(--ink-3)");
+  const bar = (m: Asked) => <i key={m.id} style={{ left: `${(m.start / total) * 100}%`, width: `calc(${(m.dur / total) * 100}% - 1px)`, background: paintOf(m) }} />;
+  const head = <i className="head" style={{ left: `${Math.min(100, (t / total) * 100)}%` }} />;
+  const answer = (m: Asked) => (m.running ? "…" : m.stopped ? "stopped" : (m.value ?? (m.ok ? m.notes.at(-1) : "no answer")));
+  const lines = askedLines(turn, t);
+  return (
+    <section className="asked">
+      <h2>Questions and tasks <span>line by line; click one to see it whole</span></h2>
+      {!lines.length && <p className="muted">{t < turn.dur || turn.status === "running" ? "None yet." : "This run asked nothing of a model."}</p>}
+      {lines.map((l) => {
+        const many = l.marks.length > 1;
+        const shown = many && wide.has(l.id);
+        return (
+          <div key={l.id}>
+            {many && (
+              <button className="step" aria-expanded={shown} title={l.what} onClick={() => flip(l.id)}>
+                <Mark ok={l.marks.every((m) => m.ok)} running={l.marks.some((m) => m.running)} stopped={l.marks.some((m) => m.stopped)} />
+                <span className="what">{shown ? "▾" : "▸"} <b>{l.line}</b> {signed(l)}</span>
+                <span className="came">{l.came}</span>
+                <span className="track">{l.marks.map(bar)}{head}</span>
+                <span className="secs">{secs(l.marks.reduce((a, m) => (m.kind === "vote" || m.kind === "orders" ? a : a + m.dur), 0))}</span>
+              </button>
+            )}
+            {shown && l.tally.length > 1 && <Shares rows={l.tally.map(([a, n]) => [a, n / l.tally.reduce((s, x) => s + x[1], 0), String(n)])} />}
+            {(!many || shown) && l.marks.map((m) => (
+              <div key={m.id}>
+                <button className={`step ${open === m.id ? "open" : ""} ${many ? "in" : ""}`} aria-expanded={open === m.id} title={[m.what, m.given].filter(Boolean).join("\n")} onClick={() => setOpen(open === m.id ? null : m.id)}>
+                  <Mark ok={m.ok} running={!!m.running} stopped={m.stopped} />
+                  <span className="what"><b>{m.place}</b> {many ? <>{m.given} <em>{[m.kind === "vote" ? "the vote" : m.kind === "orders" ? "the orders" : short(m.model), ...m.notes].filter(Boolean).join(" · ")}</em></> : signed(m)}</span>
+                  <span className={`came ${!m.ok ? "s-bad" : ""}`}>{answer(m)}</span>
+                  <span className="track">{bar(m)}{head}</span>
+                  <span className="secs">{secs(m.dur)}</span>
+                </button>
+                {open === m.id && <Asking turn={turn} mark={m} onStep={onStep} />}
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/** How much each answer had, as bars. */
+const Shares = ({ rows }: { rows: [string, number, string][] }) => (
+  <div className="shares">
+    {rows.map(([name, share, text]) => (
+      <div key={name}><span title={name}>{name}</span><i><b style={{ width: percent(share) }} /></i><small>{text}</small></div>
+    ))}
+  </div>
+);
+
+function Asking({ turn, mark: m, onStep }: { turn: Turn; mark: Asked; onStep: (id: string) => void }) {
+  // a question being answered is not in the trace yet
+  const kept = !m.id.startsWith("open");
+  const [got, box] = useWhole(turn, m.id, kept, m.running);
+  const steps = m.steps.flatMap((id) => turn.steps.find((s) => s.id === id) ?? []);
+  return (
+    <div className="detail" ref={box}>
+      <span className="muted">{[m.kind === "vote" ? "what the models of the vote said" : m.kind === "orders" ? "the same question, in several orders" : m.model, m.token, ...m.notes].filter(Boolean).join(" · ")}</span>
+      {m.error && <p className={m.ok ? "s-warn" : "s-bad"}>{m.error}</p>}
+      {m.each && <div><small>Each answer</small><table><tbody>{m.each.map((x, i) => <tr key={i}><td>{x.who}</td><td>{x.said ?? <span className="s-bad">no answer</span>}</td></tr>)}</tbody></table></div>}
+      {m.spread && !m.running && <div><small>How likely each answer was</small><Shares rows={Object.entries(m.spread).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([a, p]) => [a, p, percent(p)])} /></div>}
+      {!m.each && kept && <div><small>{m.kind === "task" ? "The task, as the model got it" : "The question, as the model got it"}</small>{!got ? <pre>…</pre> : got.input ? <Code text={got.input} /> : <p className="muted">{got.error ?? "Not kept in the trace."}</p>}</div>}
+      {!m.running && (got?.output ?? m.value) !== undefined && !m.each && <div><small>{m.kind === "task" ? "It ended saying" : "The runbook got"}</small><pre>{got?.output ?? m.value}</pre></div>}
+      {!!m.changed?.length && <div><small>Files it changed</small><pre>{m.changed.join("\n")}</pre></div>}
+      {!!steps.length && <div className="its"><small>Its steps</small>{steps.map((s) => <button key={s.id} className="btn" onClick={() => onStep(s.id)}>{s.kind === "model" ? short(s.name) : toolName(s.name)} {secs(s.dur)}</button>)}</div>}
+    </div>
+  );
+}
+
+function Detail({ turn, step: s }: { turn: Turn; step: Shown }) {
+  const settled = !turn.steps.find((x) => x.id === s.id)?.running && !s.id.startsWith("live");
+  const [got, box] = useWhole(turn, s.id, settled);
   const input = got?.input !== undefined ? readInput(s.name, got.input) : { text: s.detail, diff: false };
   const rate = s.outTokens && s.dur > 0 ? `, ${Math.round(s.outTokens / s.dur)}/s` : "";
   return (
@@ -624,14 +710,129 @@ function Answer({ turn, texts, early }: { turn: Turn; texts: Record<string, stri
 
 // ---------- writing in the session ----------
 
-function Foot({ session: { live } }: { session: Session }) {
-  const [note, setNote] = useState("");
-  useEffect(() => setNote(""), [live.busy]);
+/** Keys go one call at a time: two in the air could arrive out of order. */
+let pressing: Promise<unknown> = Promise.resolve();
+const waitingKeys: string[] = [];
+function press(keys: string[]): void {
+  waitingKeys.push(...keys);
+  pressing = pressing.then(() => {
+    const now = waitingKeys.splice(0);
+    // a menu that closed meanwhile takes no more keys, and the page sees it go
+    if (now.length) return post("/api/keys", { keys: now });
+  });
+}
+
+/** Rows as the terminal drew them. */
+const Rows = memo(function Rows({ rows, onRow }: { rows: string[]; onRow?: (row: number) => void }) {
+  return rows.map((r, i) => (
+    <div key={i} className={onRow && clickKeys(rows, i) ? "pickable" : undefined} onClick={onRow && (() => onRow(i))}>
+      {pieces(r).map((p, j) => (
+        <span key={j} style={{ color: p.color ?? (p.dim ? "var(--ink-3)" : undefined), background: p.back, fontWeight: p.bold ? 650 : undefined, fontStyle: p.italic ? "italic" : undefined, textDecoration: [p.underline && "underline", p.strike && "line-through"].filter(Boolean).join(" ") || undefined }}>{p.text}</span>
+      ))}
+    </div>
+  ));
+});
+
+/** The menu open in the terminal, here too: the keys and the clicks go to it. */
+function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
+  const keys = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    // it does not take the focus from who is writing here
+    const at = document.activeElement;
+    if (!(at instanceof HTMLTextAreaElement && at.value)) keys.current?.focus();
+    return () => document.querySelector<HTMLTextAreaElement>(".compose textarea")?.focus();
+  }, []);
+  const type = (el: HTMLTextAreaElement) => {
+    const text = el.value.replace(/[\x00-\x1f\x7f]+/g, " ");
+    el.value = "";
+    if (text) press([`text:${text}`]);
+  };
   return (
-    <footer className="bottom">
+    <div className="term menu" role="dialog" aria-label="Menu" onClick={() => getSelection()?.isCollapsed !== false && keys.current?.focus()}>
+      <div className="rows">
+        <Rows rows={menu.rows} onRow={(i) => { const k = clickKeys(menu.rows, i); if (k && getSelection()?.isCollapsed !== false) press(k); }} />
+        {menu.cursor && <i className="caret" style={{ left: `${menu.cursor[1]}ch`, top: `calc(${menu.cursor[0]} * var(--row))` }} />}
+        <textarea ref={keys} className="keys" aria-label="Keys for the menu" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const k = terminalKey(e);
+            if (k === undefined) return;
+            e.preventDefault();
+            e.stopPropagation();
+            press([k]);
+          }}
+          onInput={(e) => { if (!(e.nativeEvent as InputEvent).isComposing) type(e.currentTarget); }}
+          onCompositionEnd={(e) => type(e.currentTarget)}
+          onPaste={(e) => {
+            e.preventDefault();
+            const text = e.clipboardData.getData("text").replaceAll("\x1b", "");
+            if (text) press([`paste:${text}`]);
+          }}
+        />
+      </div>
+      <div className="acts">
+        {([["↑", "\x1b[A", "Up"], ["↓", "\x1b[B", "Down"], ["Tab", "\t", "Tab"], ["Enter", "\r", "Enter"], ["Esc", "\x1b", "Escape"]] as const).map(([name, key, label]) => (
+          <button key={name} className="btn" aria-label={label} onClick={() => press([key])}>{name}</button>
+        ))}
+        <span className="muted">Also open in the terminal</span>
+      </div>
+    </div>
+  );
+}
+
+/** Tells Kli how many characters fit in a row here: at the start, when it answers again, and when the page changes. */
+function useWidth(session: string): React.RefObject<HTMLElement | null> {
+  const foot = useRef<HTMLElement>(null);
+  useEffect(() => {
+    let said = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tell = () => {
+      const pen = document.createElement("canvas").getContext("2d")!;
+      pen.font = `12px ${getComputedStyle(document.documentElement).getPropertyValue("--mono")}`;
+      // the box's borders and margins, and the button that closes it
+      const cols = Math.floor((foot.current!.clientWidth - 24 - 18 - 30) / pen.measureText("0").width);
+      if (cols !== said) void post("/api/width", { cols: (said = cols) });
+    };
+    const watch = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(tell, 150);
+    });
+    watch.observe(foot.current!);
+    tell();
+    return () => (clearTimeout(timer), watch.disconnect());
+  }, [session]);
+  return foot;
+}
+
+function Foot({ session: { id, live, terminal } }: { session: Session }) {
+  const foot = useWidth(id);
+  const [note, setNote] = useState("");
+  /** What Kli said, closed here: the next command's opens again. */
+  const [closed, setClosed] = useState<number>();
+  const { said, menu, lent } = terminal;
+  useEffect(() => setNote(""), [live.busy, said?.id, !menu, lent]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      // a menu gets the Esc, as in the terminal, wherever the page's focus is
+      if (menu) press(["\x1b"]);
+      else if (live.busy || lent !== undefined) void post("/api/stop");
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  });
+  return (
+    <footer className="bottom" ref={foot}>
       {live.ask && <Permit key={live.ask.id} ask={live.ask} onNote={setNote} />}
-      {!live.ask && live.asking && <div className="permit"><b>The terminal asks: {live.asking}</b><div className="muted">This one is answered there.</div></div>}
-      <Compose busy={live.busy} onNote={setNote} />
+      {said && said.id !== closed && !menu && (
+        <section className="term" aria-label="What Kli said">
+          <button className="btn shut" aria-label="Close" onClick={() => setClosed(said.id)}>✕</button>
+          <div className="rows" key={said.id} role="log"><Rows rows={said.rows} /></div>
+        </section>
+      )}
+      {menu && <Menu menu={menu} />}
+      {lent !== undefined && <div className="permit" role="status"><b className="mono">! {lent}</b><div className="muted">Running in the terminal. A password or a question of its own is answered there; what it prints comes here when it ends.</div></div>}
+      <Compose busy={live.busy || lent !== undefined} onNote={setNote} />
       <div className="hint" role="status">{note}</div>
     </footer>
   );
@@ -671,11 +872,12 @@ function Compose({ busy, onNote }: { busy: boolean; onNote: (n: string) => void 
     setSending(false);
     // what was not taken stays, to be sent again
     if (no) onNote(no);
-    else setText("");
+    // nor does what was typed meanwhile go
+    else setText((now) => (now === text ? "" : now));
   };
   return (
     <div className="compose">
-      <textarea aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask in this session"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
+      <textarea aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
       {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
     </div>
   );

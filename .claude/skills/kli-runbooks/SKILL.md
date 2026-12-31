@@ -586,6 +586,12 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `achar-codigo:L7`. O `Trace.tagged()` devolve um rastro que se marca de novo, e é ele que a stack recebe.
 - **Evento novo** entra no `TraceEvent` e no `describeEvent` do `kli sessions` (o typecheck cobra).
 
+- **A página do `/tracker` lê esses eventos** (`src/core/turns.ts`, `Mark`; Kli 1.9.0): o `decide`, o `task`, o `vote`,
+  o `orders` e o `prompt` de uma tarefa viram as perguntas e tarefas de cada linha. O texto da pergunta e os valores
+  saem da mensagem exata (`<var>`, `<question>`): mudou o formato do pedido no `ask.ts`, mude o `questionIn`, o
+  `givenIn` e o `taskIn` junto. Um runbook incluído marca com o nome dele e não tem evento de começo: o turno é o da
+  rodada em andamento (`runOf`).
+
 ## 6. Fatias
 
 Feitas: a primeira (núcleo, `kli run`, `--dry`; Kli 0.4.0), a segunda (tarefas `!("…")`, skills, JSON, `think` e a

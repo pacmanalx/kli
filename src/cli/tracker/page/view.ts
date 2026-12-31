@@ -1,4 +1,4 @@
-import type { Step, Turn } from "../../../core/turns.ts";
+import type { Mark, Step, Turn } from "../../../core/turns.ts";
 
 /** What the page works out of a turn: it at a moment, its colors, its speed, its columns. No React here. */
 
@@ -52,6 +52,52 @@ export function at(steps: Step[], t: number): Shown[] {
     .sort((a, b) => a.start - b.start || (a.kind === b.kind ? 0 : a.kind === "model" ? -1 : 1));
 }
 
+/** A runbook's questions and tasks at one line, in the order they began; `tally`: how many times each answer came; `came`: that in a few words. */
+export interface AskedLine { id: string; line: string; kind: Mark["kind"]; what: string; marks: Mark[]; tally: [string, number][]; came: string }
+
+/** What a vote or several orders came to, over the answers it is made of. */
+const whole = (m: Mark) => m.kind === "vote" || m.kind === "orders";
+
+/**
+ * A runbook's questions and tasks begun by t, line by line, the ones not ended by then with no answer yet. A model
+ * call no mark has taken is a question being answered, or one the run stopped in.
+ */
+export function askedLines(turn: Turn, t: number): AskedLine[] {
+  const taken = new Set(turn.marks?.flatMap((m) => m.steps));
+  // a task at work has its calls to itself
+  const working = new Set(turn.marks?.filter((m) => m.kind === "task" && (m.running || m.stopped)).map((m) => m.place));
+  const open = new Map<string, Mark>();
+  for (const s of turn.steps) {
+    if (s.kind !== "model" || !s.place || taken.has(s.id) || working.has(s.place)) continue;
+    const m = open.get(s.place);
+    if (m) Object.assign(m, { dur: s.start + s.dur - m.start, running: s.running, stopped: s.stopped, steps: [...m.steps, s.id] });
+    else open.set(s.place, { id: `open${s.id}`, kind: "question", place: s.place, line: s.place.replace(/ \[.*$/, ""), what: "", model: s.name, start: s.start, dur: s.dur, ok: true, running: s.running, stopped: s.stopped, notes: [], steps: [s.id] });
+  }
+  const lines = new Map<string, AskedLine>();
+  for (const m of [...(turn.marks ?? []), ...open.values()].sort((a, b) => a.start - b.start || Number(whole(b)) - Number(whole(a)))) {
+    if (m.start > t) continue;
+    const early = t < m.start + m.dur || m.running;
+    const shown: Mark = early ? { ...m, running: true, dur: Math.max(0, t - m.start), value: undefined, stopped: false, error: undefined, ok: true, each: undefined, spread: undefined, changed: undefined, notes: whole(m) ? [] : m.notes.filter((n) => /^(sample|order|vote|in) /.test(n)) } : m;
+    // its words come with the answer: until then it goes with the line's last question
+    const asking = m.id.startsWith("open") && [...lines.values()].findLast((l) => l.line === m.line && l.kind !== "task");
+    const id = asking ? asking.id : `${m.line}|${m.kind === "task"}|${m.what}`;
+    if (!lines.has(id)) lines.set(id, { id, line: m.line, kind: m.kind, what: m.what, marks: [], tally: [], came: "" });
+    lines.get(id)!.marks.push(shown);
+  }
+  for (const l of lines.values()) {
+    const ended = l.marks.filter((m) => !m.running && !m.stopped);
+    // a vote is one answer, not one for each model
+    const wholes = ended.filter(whole);
+    const count = new Map<string, number>();
+    // texts are each its own: only what repeats is worth counting
+    for (const m of wholes.length ? wholes : ended) if (m.kind !== "task" && m.token !== "text") count.set(m.value ?? "✕", (count.get(m.value ?? "✕") ?? 0) + 1);
+    l.tally = [...count].sort((a, b) => b[1] - a[1]);
+    const said = l.tally.slice(0, 4).map(([a, n]) => `${a} ${n}`).join(", ") + (l.tally.length > 4 ? "…" : "");
+    l.came = wholes.length === 1 ? `${wholes[0]!.value ?? "no answer"} · ${wholes[0]!.notes[0]}` : [`×${wholes.length || l.marks.length}`, said].filter(Boolean).join(" · ");
+  }
+  return [...lines.values()];
+}
+
 /** Tokens per second from the trace, which has only each call's total: its average, for as long as it took. */
 export function average(steps: Step[], t: number): number {
   return steps.reduce((sum, s) => (s.kind === "model" && s.outTokens && s.dur > 0 && t >= s.start && t < s.start + s.dur ? sum + s.outTokens / s.dur : sum), 0);
@@ -86,6 +132,73 @@ export function columns(nodes: { id: string; from?: string[] }[]): Map<string, n
   };
   for (const n of nodes) depth(n.id, []);
   return out;
+}
+
+/** A piece of a terminal row and how it is drawn. */
+export interface Piece { text: string; color?: string; back?: string; bold?: boolean; dim?: boolean; italic?: boolean; underline?: boolean; strike?: boolean }
+
+/** The terminal's colors in the page's scheme: its own ones, Kli's clay and the charts' (theme.ts), dark and light. */
+const INK: Record<string, string> = {
+  "31": "var(--bad)", "32": "var(--good)", "33": "var(--warn)", "34": "var(--m1)", "35": "var(--m2)", "36": "var(--m3)", "90": "var(--ink-3)",
+  "196;122;74": "var(--accent)",
+  "57;135;229": "var(--m1)", "42;120;214": "var(--m1)", "195;194;183": "var(--ink-2)", "82;81;78": "var(--ink-2)", "137;135;129": "var(--ink-3)",
+  "56;56;53": "var(--ink-3)", "12;163;12": "var(--good)", "250;178;25": "var(--warn)", "208;59;59": "var(--bad)",
+};
+
+/** A row as the terminal draws it, in pieces. What is not a color or a weight goes: the page has no cursor to move. */
+export function pieces(row: string): Piece[] {
+  const out: Piece[] = [];
+  let now: Omit<Piece, "text"> = {};
+  for (const part of row.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+    if (!part) continue;
+    if (!part.startsWith("\x1b[")) {
+      out.push({ text: part, ...now });
+      continue;
+    }
+    if (!part.endsWith("m")) continue;
+    const codes = part.slice(2, -1).split(";");
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i]!;
+      if (c === "" || c === "0") now = {};
+      else if (c === "1") now = { ...now, bold: true };
+      else if (c === "2") now = { ...now, dim: true };
+      else if (c === "3") now = { ...now, italic: true };
+      else if (c === "4") now = { ...now, underline: true };
+      else if (c === "9") now = { ...now, strike: true };
+      else if (c === "22") now = { ...now, bold: false, dim: false };
+      else if (c === "39") now = { ...now, color: undefined };
+      else if (c === "49") now = { ...now, back: undefined };
+      else if ((c === "38" || c === "48") && codes[i + 1] === "2") {
+        const rgb = codes.slice(i + 2, i + 5).join(";");
+        now = { ...now, [c === "38" ? "color" : "back"]: INK[rgb] ?? `rgb(${rgb.replaceAll(";", ",")})` };
+        i += 4;
+      } else if (INK[c]) now = { ...now, color: INK[c] };
+    }
+  }
+  return out;
+}
+
+/** A key pressed on the page as the terminal's keyboard gives it; undefined: the browser's own, or text being typed. */
+export function terminalKey(e: { key: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; shiftKey: boolean }): string | undefined {
+  if (e.metaKey) return undefined;
+  // Ctrl+C and Ctrl+V are the browser's copy and paste
+  if (e.ctrlKey) return /^[abdekuwy]$/.test(e.key) ? String.fromCharCode(e.key.charCodeAt(0) - 96) : undefined;
+  if (e.key === "Tab") return e.shiftKey ? "\x1b[Z" : "\t";
+  if (e.key === "Enter") return e.altKey ? "\x1b\r" : "\r";
+  const keys: Record<string, string> = { ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~", Delete: "\x1b[3~", Backspace: "\x7f", Escape: "\x1b" };
+  return Object.hasOwn(keys, e.key) ? keys[e.key] : undefined;
+}
+
+/** The keys that choose the option in the row clicked, from the one marked with ❯; undefined when it is not an option. */
+export function clickKeys(rows: string[], row: number): string[] | undefined {
+  const options = rows.flatMap((r, i) => {
+    const m = /^ (❯| ) +\d+\. /.exec(pieces(r).map((p) => p.text).join(""));
+    return m ? [{ i, on: m[1] === "❯" }] : [];
+  });
+  const from = options.findIndex((o) => o.on);
+  const to = options.findIndex((o) => o.i === row);
+  if (from < 0 || to < 0) return undefined;
+  return [...Array<string>(Math.abs(to - from)).fill(to > from ? "\x1b[B" : "\x1b[A"), "\r"];
 }
 
 /** A tool's input for reading: an edit as what goes and what comes, the rest field by field. */

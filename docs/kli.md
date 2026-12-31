@@ -2812,6 +2812,19 @@ sessions`). Funciona também com uma resposta em andamento.
 - **O que mostra:** os instrumentos (tokens, tokens por segundo, tempo, custo), a trilha dos turnos, o palco (o modelo
   ou os nós da stack, com as ferramentas), a resposta e a cascata dos passos. Clicar num passo mostra o que entrou e o
   que saiu. Num turno que acabou, **Replay** repassa o que houve; as setas trocam de turno.
+- **Um runbook, linha por linha** (Kli 1.9.0): o turno de um `/runbook` (ou a sessão de um `kli run`, com `/tracker
+  <id>`) tem a seção **Questions and tasks**, com cada pergunta `?("…")` e cada tarefa `!("…")` na linha do programa:
+  o que se perguntou, a resposta, quem respondeu e quando.
+  - Uma linha que perguntou várias vezes (um laço, um `sample()`) é uma só, com a conta das respostas (`×5 · yes 3, no
+    2`). Ela se abre em cada vez, com o valor de cada uma. Num `parallel foreach`, `L7 [3]` é o terceiro item; num
+    runbook incluído, `outro:L2` é a linha 2 dele.
+  - Um voto ou uma pergunta em várias ordens conta como uma resposta, e mostra o que cada modelo ou cada ordem disse.
+  - Clicar mostra a mensagem exata que o modelo recebeu, com os valores, a resposta inteira, a probabilidade de cada
+    resposta (quando o runbook usa o `p()`), os arquivos que uma tarefa mudou e os passos que ela deu.
+  - O **Replay** vale aqui também: cada resposta só aparece quando chegou. Com `"content": false` no rastro, ficam a
+    linha, o tipo, o modelo e as respostas curtas, sem os textos.
+  - Dois runbooks ao mesmo tempo (um em segundo plano) que chamam outros: o rastro não diz de qual dos dois é o
+    chamado, e a página o põe no que começou por último.
 - **A lista dos turnos:** o botão **Turns** abre uma janela separada só com os prompts, a hora, a duração e se o turno
   falhou ou foi parado. Clicar num prompt (ou as setas, nela) troca o turno na página. É para as sessões longas, em que
   a trilha fica apertada. Ela é desenhada pela página, sem outra ligação com o Kli, e fecha junto. Se o navegador
@@ -2820,15 +2833,28 @@ sessions`). Funciona também com uma resposta em andamento.
   palco tem só a altura que as ferramentas ou os nós pedem. O espaço vai para os passos e a resposta, que a partir de
   1000 px ficam lado a lado.
 - **Escrever na página:** o prompt vai para a **mesma sessão** do terminal, um turno por vez, e aparece nos dois. Esc ou
-  **Stop** param. Os comandos com `/` e `!` ficam no terminal, e um prompt da página é recusado, com o motivo,
-  enquanto o terminal responde ou tem um menu aberto.
+  **Stop** param. Um prompt da página é recusado, com o motivo, enquanto o terminal responde ou tem um menu aberto.
+- **Todo comando do terminal vale na página** (Kli 1.9.0; até a 1.8.2, os com `/` e `!` ficavam no terminal). A página
+  é uma casca: quem executa é o mesmo código, e ela mostra as linhas que o terminal desenha, nas cores do esquema dela.
+  Um comando novo já nasce valendo nos dois.
+  - **O que o Kli responde** (`/status`, `/help`, `/stats`, um erro) aparece acima do prompt, na largura da página, até
+    o próximo prompt ou o ✕.
+  - **Os menus, os formulários e as perguntas** (`/model`, `/stack`, `/mcp`, `/jobs b1`, a escolha numa stack, um
+    servidor MCP) aparecem como estão no terminal, abertos de um lado ou do outro, e aceitam o teclado, o clique numa
+    opção e os botões ↑ ↓ Tab Enter Esc.
+  - **`!comando`** roda no terminal, sem pedir permissão, como quando se digita lá, e o que ele imprimiu vem para a
+    página no fim. Uma senha ou uma pergunta do próprio comando se responde no terminal; **Stop** o encerra.
+  - **`/exit`** (ou `exit`, `quit`) encerra o Kli e fecha a página; `/new` passa a página para a sessão nova.
+  - **Só no terminal, por ora:** as teclas do prompt de lá, que são o Ctrl+B (mandar para o segundo plano), o Shift+Tab
+    (o modo de permissão), o menu do `@` (o `@arquivo` escrito inteiro funciona) e o ↑ dos prompts anteriores.
 - **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
   ou respondido no outro, e um rascunho no prompt do terminal fica lá quando a página manda o dela. Se os dois mandam
   no mesmo instante, entra um só, e o texto recusado da página continua no campo. O terminal precisa ficar aberto.
 - **Permissões:** a pergunta aparece nos dois lugares, e vale a primeira resposta. As outras perguntas (a escolha numa
-  stack, um servidor MCP) a página só avisa: respondem-se no terminal.
+  stack, um servidor MCP) aparecem como menu, e também se respondem de qualquer lado.
 - **Segurança:** só em `127.0.0.1`, com o token no endereço e a conferência do `Host`. **Quem tiver esse endereço, nesta
-  máquina, pode mandar prompts e aprovar comandos** enquanto a sessão estiver aberta: não o passe adiante.
+  máquina, pode mandar prompts, aprovar comandos e rodar um `!comando`, que não pede permissão**, enquanto a sessão
+  estiver aberta: não o passe adiante.
 - **As cores:** as três que se distinguem também com daltonismo vão para os modelos mais usados da sessão; os outros
   ficam em cinza, sempre com o nome escrito.
 - **Os esquemas de cor:** a lista no topo tem System (claro ou escuro, como o computador), Light, Dark, Matrix (verde e

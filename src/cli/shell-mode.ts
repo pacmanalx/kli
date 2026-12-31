@@ -39,13 +39,17 @@ export interface ShellResult {
   output?: string;
 }
 
-/** Runs it in this terminal (the caller has given the terminal up) and waits for it to end. */
-export async function runYourself(command: string, cwd: string): Promise<ShellResult> {
+/** Runs it in this terminal (the caller has given the terminal up) and waits for it to end; `signal` stops it. */
+export async function runYourself(command: string, cwd: string, signal?: AbortSignal): Promise<ShellResult> {
   const file = join(tmpdir(), `kli-shell-${process.pid}-${Date.now()}.txt`);
   const argv = scriptArgs(command, file) ?? ["bash", "-c", command];
   const started = performance.now();
   const proc = Bun.spawn(argv, { cwd, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+  // under script the command has a terminal of its own, which goes with it: it hears the hang-up
+  const stop = () => proc.kill("SIGTERM");
+  signal?.addEventListener("abort", stop, { once: true });
   const code = await proc.exited;
+  signal?.removeEventListener("abort", stop);
   const ms = Math.round(performance.now() - started);
   let output: string | undefined;
   if (argv[0] === "script")
