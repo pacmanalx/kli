@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Mark as Asked, Step, Turn } from "../../../core/turns.ts";
 import type { LiveAsk, LiveState, LiveTerminal } from "../live.ts";
+import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../search.ts";
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
@@ -231,10 +232,18 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
   const [picked, setPicked] = useState<number | null>(null);
   const [replay, setReplay] = useState<Replay | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  /** The question or task open, in a runbook's turn. */
+  const [asked, setAsked] = useState<string | null>(null);
+  /** What is searched for; null: the search is closed. */
+  const [query, setQuery] = useState<string | null>(null);
+  const [hit, setHit] = useState<Hit | null>(null);
   useEffect(() => {
     setPicked(null);
     setReplay(null);
     setOpen(null);
+    setAsked(null);
+    setQuery(null);
+    setHit(null);
   }, [session.id]);
 
   const newest = turns.at(-1)!;
@@ -260,7 +269,24 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
     setPicked(id === newest.id ? null : id);
     setReplay(null);
     setOpen(null);
+    setAsked(null);
+    setHit(null);
   };
+  /** Shows where a hit is. The newest turn stays too: the next one does not take the page from who is reading. */
+  const go = (h: Hit) => {
+    setPicked(h.turn);
+    setReplay(null);
+    setOpen(h.kind === "step" ? h.id! : null);
+    setAsked(h.kind === "mark" ? h.id! : null);
+    setHit({ ...h });
+  };
+  const seek = () => {
+    if (query === null) setQuery("");
+    else document.querySelector<HTMLInputElement>(".find input")?.select();
+  };
+  const unseek = () => (setQuery(null), setHit(null));
+  const main = useRef<HTMLElement>(null);
+  useFound(main, query, hit);
   const play = () => setReplay((r) => (r?.playing ? { ...r, playing: false } : { t: !r || r.t >= turn.dur ? 0 : r.t, playing: true, speed: r?.speed ?? 4 }));
   useEffect(() => {
     if (!replay?.playing) return;
@@ -276,6 +302,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (searchKey(e)) return e.preventDefault(), seek();
       const tag = (e.target as HTMLElement).tagName;
       if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowLeft" && turn.id > 1) pick(turn.id - 1);
@@ -293,6 +320,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
         <b>kli tracker</b>
         <span className="grow muted" title={`session ${session.id}`}>{session.folder ?? "folder not kept"} · {session.id}</span>
         {side.blocked && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
+        <button className="btn" aria-expanded={query !== null} onClick={() => (query === null ? seek() : unseek())} title={`Search the whole session (${MAC ? "⌘K" : "Ctrl+K"})`}>Search</button>
         <button className="btn" onClick={side.open} title="Every prompt of the session, in a window of its own">Turns</button>
         <select className="btn" aria-label="Colors" title="Colors" value={theme} onChange={(e) => onTheme(e.target.value as Theme)}>
           {Object.entries(THEMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -311,11 +339,14 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
         )}
       </header>
       <Gauges turn={turn} t={t} steps={steps} turns={turns} />
-      <Trail turns={turns} current={turn.id} now={now} onPick={pick} />
-      <main className="scroll" key={session.id}>
+      <div>
+        <Trail turns={turns} current={turn.id} now={now} onPick={pick} />
+        {query !== null && <Search key={session.id} query={query} rev={`${turns.length} ${turns.filter((x) => x.status === "running").length}`} onQuery={setQuery} onGo={go} onClose={unseek} />}
+      </div>
+      <main className="scroll" key={session.id} ref={main}>
         <div className="col">
           <section className="q">
-            <Prompt turn={turn} />
+            <Prompt turn={turn} whole={hit?.kind === "prompt" && hit.turn === turn.id} />
             <Byline turn={turn} />
           </section>
           <div className="work">
@@ -334,7 +365,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
                 )}
               </div>
             </div>
-            {turn.marks && <Questions key={`q${turn.at}`} turn={turn} t={t} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} onStep={setOpen} />}
+            {turn.marks && <Questions key={`q${turn.at}`} turn={turn} t={t} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} open={asked} onOpen={setAsked} onStep={setOpen} />}
             <Waterfall key={turn.id} turn={turn} steps={steps} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} t={t} open={open} onOpen={setOpen} />
           </div>
           <section className="a">
@@ -347,6 +378,165 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
       {side.body && createPortal(<TurnList key={session.id} turns={turns} current={turn.id} now={now} onPick={pick} />, side.body)}
     </div>
   );
+}
+
+// ---------- the search ----------
+
+const MAC = /Mac/.test(navigator.platform);
+/** Ctrl+K erases to the end of the line in a Mac's text fields: there it is Command. */
+const searchKey = (e: KeyboardEvent) => e.key.toLowerCase() === "k" && !e.altKey && !e.shiftKey && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
+/** Searches every text of the session, in Kli: what went in and out of the steps is not on the page. `rev`: it searches again when it changes. */
+function Search({ query, rev, onQuery, onGo, onClose }: { query: string; rev: string; onQuery: (q: string) => void; onGo: (h: Hit) => void; onClose: () => void }) {
+  const [found, setFound] = useState<Found & { q: string }>();
+  const [error, setError] = useState("");
+  const [on, setOn] = useState(-1);
+  const box = useRef<HTMLElement>(null);
+  const q = query.trim();
+  const enough = q.length >= QUERY_MIN;
+  useEffect(() => setOn(-1), [q]);
+  useEffect(() => {
+    setError("");
+    if (!enough) return setFound(undefined);
+    const stop = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/search?q=${encodeURIComponent(q)}${past ? `&s=${encodeURIComponent(past)}` : ""}`, { headers, signal: stop.signal });
+        const got = (await r.json()) as Found & { error?: string };
+        if (stop.signal.aborted) return;
+        if (r.ok) setFound({ ...got, q });
+        else setError(got.error ?? "the search failed");
+      } catch {
+        if (!stop.signal.aborted) setError("kli is not answering");
+      }
+    }, 150);
+    return () => (clearTimeout(timer), stop.abort());
+  }, [q, enough, rev]);
+  useEffect(() => {
+    box.current?.querySelector(".hits .on")?.scrollIntoView({ block: "nearest" });
+  }, [on]);
+  // the hits of what was typed before are not this query's
+  const hits = found?.q === q ? found.hits : [];
+  const go = (i: number) => {
+    const h = hits[i];
+    if (h) (setOn(i), onGo(h));
+  };
+  const said = error || (!enough ? "" : found?.q !== q ? "…" : !found.total ? "Nothing found" : `${found.total > hits.length ? `the newest ${hits.length} of ` : ""}${found.total} ${found.total === 1 ? "place" : "places"} in ${found.turns} ${found.turns === 1 ? "turn" : "turns"}`);
+  return (
+    <section className="find" role="search" ref={box} onKeyDown={(e) => {
+      if (e.nativeEvent.isComposing) return;
+      // Esc closes the search, and stops nothing in the session
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowDown") go(Math.min(on + 1, hits.length - 1));
+      else if (e.key === "ArrowUp") go(Math.max(on - 1, 0));
+      else if (e.key === "Enter" && e.target instanceof HTMLInputElement) go(Math.max(on, 0));
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }}>
+      <div className="line">
+        <input type="search" autoFocus aria-label="Search the session" placeholder="Search prompts, answers, and what went in and out of each step" maxLength={QUERY_MAX} spellCheck={false} value={query} onChange={(e) => onQuery(e.target.value)} />
+        <span className={error ? "s-bad" : "muted"} role="status">{said}</span>
+        <button className="btn" aria-label="Close the search" onClick={onClose}>✕</button>
+      </div>
+      {!!hits.length && (
+        <div className="hits">
+          {hits.map((h, i) => (
+            <button key={`${h.turn} ${h.kind} ${h.id ?? i}`} className={i === on ? "on" : ""} aria-current={i === on} onClick={() => go(i)}>
+              <b>{h.turn}</b>
+              <span className="where" title={h.title}>{h.title}</span>
+              <span className="text">{h.before}<mark>{h.match}</mark>{h.after}</span>
+              <small>{h.times > 1 ? `×${h.times}` : ""}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Bun's bundler does not know ::highlight, so this rule is not in style.css
+if ("highlights" in CSS) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync("::highlight(found) { background-color: color-mix(in srgb, var(--warn) 38%, transparent); }");
+  document.adoptedStyleSheets.push(sheet);
+}
+
+/** Where a hit is on the page. */
+const SPOT: Record<Hit["kind"], string> = { prompt: ".q .ask", answer: ".a .answer", error: ".a .error", step: ".steps .detail", mark: ".asked .detail" };
+
+/** Paints what is searched for in the turn on the page, and brings the hit into view, in a long output too. */
+function useFound(main: React.RefObject<HTMLElement | null>, query: string | null, hit: Hit | null): void {
+  const wanted = useRef<{ hit: Hit; until: number }>(undefined);
+  useEffect(() => {
+    // what went in and out comes after the step opens
+    wanted.current = hit ? { hit, until: Date.now() + 3000 } : undefined;
+  }, [hit]);
+  useEffect(() => {
+    const q = fold((query ?? "").normalize("NFC").trim());
+    const el = main.current;
+    // a browser without it (Firefox before 140) still goes to the place
+    const paints = "highlights" in CSS;
+    if (!el || q.length < QUERY_MIN) return;
+    const draw = () => {
+      const all: Range[] = [];
+      for (const box of el.querySelectorAll(".q .ask, .answer, .error, .detail")) {
+        const ranges = rangesIn(box, q);
+        all.push(...ranges);
+        const w = wanted.current;
+        if (!w || !ranges.length || !box.matches(SPOT[w.hit.kind])) continue;
+        wanted.current = undefined;
+        if (Date.now() < w.until) show(ranges[0]!, el);
+      }
+      if (paints) CSS.highlights.set("found", new Highlight(...all));
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => void (timer ??= setTimeout(() => ((timer = undefined), draw()), 120));
+    const watch = new MutationObserver(soon);
+    watch.observe(el, { childList: true, subtree: true, characterData: true });
+    soon();
+    return () => {
+      clearTimeout(timer);
+      watch.disconnect();
+      if (paints) CSS.highlights.delete("found");
+    };
+  }, [query, hit]);
+}
+
+/** The query in what an element says, even when it is cut in pieces by its colors. */
+function rangesIn(box: Element, q: string): Range[] {
+  const nodes: { node: Text; from: number }[] = [];
+  let text = "";
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+    nodes.push({ node: n, from: text.length });
+    text += n.data;
+  }
+  let k = 0;
+  /** The node an index is in; they come in order. */
+  const find = (i: number) => {
+    while (k + 1 < nodes.length && nodes[k + 1]!.from <= i) k++;
+    return nodes[k]!;
+  };
+  return places(text, q).map((i) => {
+    const range = document.createRange();
+    const a = find(i);
+    range.setStart(a.node, i - a.from);
+    const b = find(i + q.length - 1);
+    range.setEnd(b.node, i + q.length - b.from);
+    return range;
+  });
+}
+
+/** Scrolls to a range: first the box of its own it is in, then the page. */
+function show(range: Range, page: HTMLElement): void {
+  const center = (box: HTMLElement) => {
+    const [r, b] = [range.getBoundingClientRect(), box.getBoundingClientRect()];
+    if (r.top < b.top + 8 || r.bottom > b.bottom - 8) box.scrollTo({ top: box.scrollTop + r.top - b.top - b.height / 2, behavior: "instant" });
+  };
+  const pre = range.startContainer.parentElement?.closest("pre");
+  if (pre) center(pre);
+  center(page);
 }
 
 /** What the turns' window has: each prompt, to click; the page shows the turn. */
@@ -470,12 +660,13 @@ const Block = memo(({ turn: x, selected, t, onPick }: { turn: Turn; selected: bo
 const promptOf = (turn: Turn) => (turn.kind === "later" ? "It went on in the background after its answer" : turn.prompt || "(the prompt was not kept)");
 
 /** A long prompt opens in part: three lines. */
-function Prompt({ turn }: { turn: Turn }) {
+function Prompt({ turn, whole }: { turn: Turn; whole: boolean }) {
   const [all, setAll] = useState(false);
   const [over, setOver] = useState(false);
   const box = useRef<HTMLParagraphElement>(null);
   const text = promptOf(turn);
-  useEffect(() => setAll(false), [turn.at]);
+  // a search that found it here shows it all
+  useEffect(() => setAll(whole), [turn.at, whole]);
   // whether something is hidden depends on the width
   useEffect(() => {
     if (all) return;
@@ -586,9 +777,8 @@ const signed = (m: { kind: Asked["kind"]; what: string }) => (m.kind === "task" 
 const percent = (x: number) => `${Math.round(x * 100)}%`;
 
 /** A runbook's questions and tasks, line by line: what was asked, what came back, and when. */
-function Questions({ turn, t, total, onStep }: { turn: Turn; t: number; total: number; onStep: (id: string) => void }) {
+function Questions({ turn, t, total, open, onOpen, onStep }: { turn: Turn; t: number; total: number; open: string | null; onOpen: (id: string | null) => void; onStep: (id: string) => void }) {
   const [wide, setWide] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState<string | null>(null);
   const flip = (id: string) => setWide((w) => { const n = new Set(w); if (!n.delete(id)) n.add(id); return n; });
   const paintOf = (m: Asked) => (m.stopped ? "var(--warn)" : !m.ok ? "var(--bad)" : m.model ? color(m.model) : "var(--ink-3)");
   const bar = (m: Asked) => <i key={m.id} style={{ left: `${(m.start / total) * 100}%`, width: `calc(${(m.dur / total) * 100}% - 1px)`, background: paintOf(m) }} />;
@@ -601,11 +791,16 @@ function Questions({ turn, t, total, onStep }: { turn: Turn; t: number; total: n
       {!lines.length && <p className="muted">{t < turn.dur || turn.status === "running" ? "None yet." : "This run asked nothing of a model."}</p>}
       {lines.map((l) => {
         const many = l.marks.length > 1;
-        const shown = many && wide.has(l.id);
+        const shown = many && (wide.has(l.id) || l.marks.some((m) => m.id === open));
         return (
           <div key={l.id}>
             {many && (
-              <button className="step" aria-expanded={shown} title={l.what} onClick={() => flip(l.id)}>
+              <button className="step" aria-expanded={shown} title={l.what} onClick={() => {
+                // one open from a search holds its line open: closing the line closes it
+                if (shown !== wide.has(l.id)) return onOpen(null);
+                onOpen(null);
+                flip(l.id);
+              }}>
                 <Mark ok={l.marks.every((m) => m.ok)} running={l.marks.some((m) => m.running)} stopped={l.marks.some((m) => m.stopped)} />
                 <span className="what">{shown ? "▾" : "▸"} <b>{l.line}</b> {signed(l)}</span>
                 <span className="came">{l.came}</span>
@@ -616,7 +811,7 @@ function Questions({ turn, t, total, onStep }: { turn: Turn; t: number; total: n
             {shown && l.tally.length > 1 && <Shares rows={l.tally.map(([a, n]) => [a, n / l.tally.reduce((s, x) => s + x[1], 0), String(n)])} />}
             {(!many || shown) && l.marks.map((m) => (
               <div key={m.id}>
-                <button className={`step ${open === m.id ? "open" : ""} ${many ? "in" : ""}`} aria-expanded={open === m.id} title={[m.what, m.given].filter(Boolean).join("\n")} onClick={() => setOpen(open === m.id ? null : m.id)}>
+                <button className={`step ${open === m.id ? "open" : ""} ${many ? "in" : ""}`} aria-expanded={open === m.id} title={[m.what, m.given].filter(Boolean).join("\n")} onClick={() => onOpen(open === m.id ? null : m.id)}>
                   <Mark ok={m.ok} running={!!m.running} stopped={m.stopped} />
                   <span className="what"><b>{m.place}</b> {many ? <>{m.given} <em>{[m.kind === "vote" ? "the vote" : m.kind === "orders" ? "the orders" : short(m.model), ...m.notes].filter(Boolean).join(" · ")}</em></> : signed(m)}</span>
                   <span className={`came ${!m.ok ? "s-bad" : ""}`}>{answer(m)}</span>
@@ -739,7 +934,7 @@ function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
   useEffect(() => {
     // it does not take the focus from who is writing here
     const at = document.activeElement;
-    if (!(at instanceof HTMLTextAreaElement && at.value)) keys.current?.focus();
+    if (!((at instanceof HTMLTextAreaElement && at.value) || at?.closest(".find"))) keys.current?.focus();
     return () => document.querySelector<HTMLTextAreaElement>(".compose textarea")?.focus();
   }, []);
   const type = (el: HTMLTextAreaElement) => {

@@ -126,6 +126,22 @@ select.btn { height: 22px; padding: 0 4px; cursor: pointer; }
 .mark { font-weight: 700; }
 .s-ok { color: var(--good); } .s-bad { color: var(--bad); } .s-warn { color: var(--warn); }
 
+/* the search: it stays open while its places are looked at, so it takes little */
+.find { background: var(--panel); border-bottom: 1px solid var(--line); padding: 5px 12px; }
+.find .line { display: flex; gap: 8px; align-items: center; }
+.find input { flex: 1; min-width: 0; height: 26px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; padding: 0 8px; font: inherit; }
+.find input:focus-visible { outline-offset: 0; }
+.find input::-webkit-search-cancel-button { display: none; }
+.find .line span { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hits { max-height: 26vh; overflow-y: auto; margin-top: 4px; }
+.hits button { display: grid; grid-template-columns: 26px minmax(70px, 26%) minmax(0, 1fr) auto; gap: 8px; width: 100%; border: 0; background: none; padding: 1px 4px; border-radius: 4px; text-align: left; font-size: 12px; line-height: 19px; }
+.hits button:hover, .hits .on { background: var(--chip); }
+.hits .on { box-shadow: inset 3px 0 var(--accent); }
+.hits b { text-align: right; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.hits .where { color: var(--ink-2); } .hits small { color: var(--ink-3); }
+.hits .where, .hits .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hits mark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inherit; border-radius: 2px; }
+
 /* the turns, in their own window */
 .turns { height: 100%; overflow-y: auto; padding: 6px; }
 .turns button { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 1px 8px; width: 100%; padding: 7px 8px; border: 0; border-left: 3px solid transparent; border-radius: 4px; background: none; text-align: left; }

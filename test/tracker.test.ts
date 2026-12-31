@@ -7,6 +7,7 @@ import { askedLines, clickKeys, columns, pieces, readInput, seen, terminalKey, t
 import { clay } from "../src/cli/output.ts";
 import { pickerRows } from "../src/cli/picker.ts";
 import { paint, TOKENS } from "../src/cli/theme.ts";
+import { fold, search } from "../src/cli/tracker/search.ts";
 import { startTracker, type Tracker, type TrackerMessage } from "../src/cli/tracker/server.ts";
 import { Core, TurnLog, Workspace, type StoredEvent, type TraceEvent } from "../src/core/index.ts";
 import { Router } from "../src/core/router.ts";
@@ -297,7 +298,7 @@ test("only the page, with its token and on this machine, reaches the session", a
   const { url, call } = open();
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:/);
   expect(await (await fetch(url)).text()).toContain('<div id="root">');
-  for (const path of ["/api/events", "/api/step?turn=1&step=s0"]) expect((await fetch(new URL(path, url))).status).toBe(403);
+  for (const path of ["/api/events", "/api/step?turn=1&step=s0", "/api/search?q=oi"]) expect((await fetch(new URL(path, url))).status).toBe(403);
   for (const path of ["/api/prompt", "/api/keys", "/api/width", "/api/stop", "/api/answer"]) expect((await fetch(new URL(path, url), { method: "POST", body: "{}" })).status).toBe(403);
   const token = new URL(url).searchParams.get("t")!;
   expect((await fetch(new URL("/api/stop", url), { method: "POST", headers: { "x-kli-token": token, host: "evil.example" } })).status).toBe(403);
@@ -449,4 +450,68 @@ test("every color scheme on the list is in the page's style", async () => {
   const css = await Bun.file(new URL("../src/cli/tracker/page/style.css", import.meta.url)).text();
   // system and light are the style's own colors
   for (const id of Object.keys(THEMES)) if (id !== "system" && id !== "light") expect(css).toContain(`:root[data-theme="${id}"]`);
+});
+
+// ---------- the search ----------
+
+const find = (l: TurnLog, q: string) => search(l.turns, q).hits.map((h) => [h.turn, h.kind, h.id, h.before + "[" + h.match + "]" + h.after]);
+
+test("the search finds a text wherever a turn keeps it, the newest turn first, without case or accents", () => {
+  const l = log([
+    ask(0, "Leia a CONFIGURAÇÃO"),
+    request(0),
+    response(1, 1000, "vou ler"),
+    ev(2, { type: "tool", name: "Read", detail: "Read(a.ts)", ok: true, ms: 1, summary: "", content: '{"path":"a.ts","note":"diga \\"oi\\""}', output: "x\n  configuracao = 1\nconfiguração = 2" }),
+    request(3),
+    response(4, 1000, "A **configuração** está certa"),
+    ask(10, "outra"),
+    request(10),
+    response(11, 1000, "Configuração nova"),
+  ]);
+  l.idle();
+  expect(find(l, " configuração ")).toEqual([
+    [2, "answer", undefined, "[Configuração] nova"],
+    [1, "prompt", undefined, "Leia a [CONFIGURAÇÃO]"],
+    [1, "answer", undefined, "A **[configuração]** está certa"],
+    [1, "step", "s1", "x [configuracao] = 1 configuração = 2"],
+  ]);
+  expect(search(l.turns, "configuracao")).toMatchObject({ total: 4, turns: 2 });
+  expect(search(l.turns, "configuracao").hits.at(-1)).toMatchObject({ times: 2, title: "Read a.ts" });
+  // an input as the page shows it, not its JSON; an answer as it is read
+  expect(find(l, 'diga "oi"')).toMatchObject([[1, "step", "s1", expect.any(String)]]);
+  expect(find(l, "a configuração está")).toMatchObject([[1, "answer", undefined, expect.any(String)]]);
+  // what a call said before the answer is its own; the answer does not come twice
+  expect(find(l, "vou ler")).toEqual([[1, "step", "s0", "[vou ler]"]]);
+  expect(search(l.turns, "nada disso")).toEqual({ hits: [], total: 0, turns: 0 });
+  expect(search(l.turns, " ").total).toBe(0);
+});
+
+test("the search folds each character in its place, and accents apart are found too", () => {
+  for (const s of ["AÇÃO İstanbul ß 🎉 É", "ﬁm Ω"]) expect(fold(s)).toHaveLength(s.length);
+  expect(find(log([ask(0, "abra o relato\u0301rio.pdf")]), "relatório")).toEqual([[1, "prompt", undefined, "abra o [relatório].pdf"]]);
+});
+
+test("the search goes in a runbook's questions, and says how many places there are past the ones it shows", async () => {
+  const l = log([
+    ev(0, { type: "runbook", name: "r", phase: "start" }, { runbook: "r" }),
+    ev(2, { type: "decide", token: "bool", provider: "mac/o", model: "a", ms: 1000, value: true, content: '<var name="n">coruja</var>\n<question>é uma ave?</question>' } as unknown as TraceEvent, { runbook: "r", line: 7 }),
+  ]);
+  expect(search(l.turns, "coruja").hits).toMatchObject([{ kind: "mark", id: "m0", title: 'L7 ?("é uma ave?")' }]);
+  const many = search(log(Array.from({ length: 300 }, (_, i) => ask(i, `eco ${i}`))).turns, "eco");
+  expect(many).toMatchObject({ total: 300, turns: 300 });
+  expect(many.hits).toHaveLength(200);
+  expect(many.hits[0]!.turn).toBe(300);
+});
+
+test("the page searches the open session, or the older one it shows", async () => {
+  const { sessions, trace, tracker, call } = open();
+  trace.record({ type: "prompt", content: "primeira" });
+  trace.record({ type: "tool", name: "Bash", detail: "Bash(ls)", ok: true, ms: 1, summary: "", content: '{"command":"ls"}', output: "agulha.txt" });
+  const get = async (q: string) => (await call(`/api/search?${q}`)).json();
+  expect(await get("q=agulha")).toMatchObject({ total: 1, hits: [{ turn: 1, kind: "step", id: "s0", match: "agulha" }] });
+  tracker.follow(new Trace(sessions, { user: "t", surface: "test" }, true, "20990101-000000-cccc"));
+  expect(await get("q=agulha")).toMatchObject({ total: 0 });
+  expect(await get(`q=agulha&s=${encodeURIComponent(trace.id)}`)).toMatchObject({ total: 1 });
+  for (const q of ["", "q=a", `q=${"a".repeat(201)}`]) expect((await call(`/api/search?${q}`)).status).toBe(400);
+  expect((await call(`/api/search?q=oi&s=${encodeURIComponent("../x")}`)).status).toBe(404);
 });
