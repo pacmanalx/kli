@@ -48,6 +48,10 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   and a model only answers each marker: a small local model can take the yes-or-no questions and a stronger one the
   writing. `kli run` runs it, `--dry` shows where it would ask a model without asking, and you write it in the browser
   (`kli runbookbuilder`) or in VS Code, where F5 debugs it.
+- **The session in the browser too.** `/tracker` opens a page beside the terminal: the turn as it happens, and each
+  earlier one step by step, with what went into and came out of every tool. Use the terminal, the page or both at
+  once: it is one session, and a prompt, a stop or a permission answer given in either shows up in the other. The page
+  lives while the terminal is open, on `127.0.0.1` only. Its address can approve commands: keep it to yourself.
 
 ## Install
 
@@ -391,6 +395,8 @@ servers by itself, here or over SSH.
 | `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon, this machine's generator and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |
 | `/stackbuilder` · `/runbookbuilder` | the two pages in the browser |
+| `/tracker [id]` | this session on a page beside the terminal: live, each turn step by step, and you can prompt, stop and answer permissions there; an id opens an older session, to read |
+| `/trackmode [on\|off]` | `on`: the `/tracker` page opens by itself with each session, from now on; `off`: only when you ask |
 | `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
@@ -434,8 +440,8 @@ The docs that describe every behavior and the reasons behind it are in Portugues
 
 ## Development
 
-TypeScript on Bun, with no runtime dependencies except those of the two pages, bundled into the binary: React and
-React Flow for the stack builder, and CodeMirror and Lezer for the runbookbuilder's editor. Providers are spoken to
+TypeScript on Bun, with no runtime dependencies except those of the pages, bundled into the binary: React, React
+Flow for the stack builder, and CodeMirror and Lezer for the runbookbuilder's editor. Providers are spoken to
 over plain HTTP (no SDKs); the agent loop and the terminal UI are Kli's own.
 
 ```sh

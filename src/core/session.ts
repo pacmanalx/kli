@@ -3,7 +3,8 @@ import type { AgentToolEvent, LaterTurn } from "./providers/provider.ts";
 import { withoutAt, type Mentioned } from "./mentions.ts";
 import type { ChatOptions, RoutedResponse, Router } from "./router.ts";
 import type { ToolResult, Workspace } from "./tools.ts";
-import type { RescueMode, TraceSink } from "./trace.ts";
+import { cutMiddle } from "./jobs.ts";
+import { TOOL_OUTPUT, type RescueMode, type TraceSink } from "./trace.ts";
 import type { Message, ToolCall } from "./types.ts";
 
 /**
@@ -116,7 +117,7 @@ export class Session {
       if (e.output) onTool?.({ phase: "output", call, label: e.label, output: e.output, agent: true });
       const result: ToolResult = { ok: e.ok ?? true, output: e.output ?? "", summary: e.summary ?? "", ...(e.refused && { denied: true }) };
       const ms = Math.round(performance.now() - (started.get(e.id) ?? performance.now()));
-      trace.record({ type: "tool", name: e.name, detail: e.label, ok: result.ok, ms, summary: result.summary, ...(e.output && { content: e.output.slice(0, 2000) }) });
+      trace.record({ type: "tool", name: e.name, detail: e.label, ok: result.ok, ms, summary: result.summary, agent: true, ...(e.output && { output: cutMiddle(e.output, TOOL_OUTPUT) }) });
       onTool?.({ phase: "end", call, label: e.label, result, agent: true });
     };
   }
@@ -131,7 +132,7 @@ export class Session {
    * model hears it with the next prompt (the next run of a CLI starts from the conversation, not from that process).
    */
   later(provider: string, turn: LaterTurn): void {
-    for (const t of turn.tools) this.trace.record({ type: "tool", name: t.name, detail: t.label, ok: t.ok ?? true, ms: 0, summary: t.summary ?? "", ...(t.output && { content: t.output.slice(0, 2000) }) });
+    for (const t of turn.tools) this.trace.record({ type: "tool", name: t.name, detail: t.label, ok: t.ok ?? true, ms: 0, summary: t.summary ?? "", agent: true, ...(t.output && { output: cutMiddle(t.output, TOOL_OUTPUT) }) });
     this.trace.record({ type: "later", provider, content: turn.text, ...(turn.error && { error: turn.error }) });
     const did = turn.tools.length ? ` It used ${turn.tools.map((t) => t.label).join(", ")}.` : "";
     this.note(`After its answer, ${provider} went on with work it had left running (a background command or a schedule of its own).${did} It said:\n${turn.text || turn.error || "(nothing)"}`);
@@ -206,7 +207,7 @@ export class Session {
           onTool?.({ phase: "start", call, label });
           const t0 = performance.now();
           const result = await this.workspace.run(call, chat.signal, onTool && ((output) => onTool({ phase: "output", call, label, output })));
-          trace.record({ type: "tool", name: call.name, detail: label, ok: result.ok, ms: Math.round(performance.now() - t0), summary: result.summary, content: JSON.stringify(call.input) });
+          trace.record({ type: "tool", name: call.name, detail: label, ok: result.ok, ms: Math.round(performance.now() - t0), summary: result.summary, content: JSON.stringify(call.input), ...(result.output && { output: cutMiddle(result.output, TOOL_OUTPUT) }) });
           onTool?.({ phase: "end", call, label, result });
           this.messages.push({ role: "tool", content: result.output, toolCallId: call.id, toolName: call.name });
           if (result.refused) refused = true;

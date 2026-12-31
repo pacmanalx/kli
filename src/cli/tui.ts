@@ -29,6 +29,8 @@ import { diffRows, permissionOverlay } from "./permission.ts";
 import { runYourself, shellNote } from "./shell-mode.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/server.ts";
+import { Live } from "./tracker/live.ts";
+import { startTracker, type Tracker } from "./tracker/server.ts";
 
 /**
  * The session on the full terminal, like Claude Code: the conversation goes into the terminal's own scrollback, so
@@ -92,6 +94,8 @@ const SESSION_HELP: readonly Block[] = [
       ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
       ["/stackbuilder", "a page in the browser to draw the stacks as graphs, test them with a prompt and save them"],
       ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
+      ["/tracker [id]", "a page in the browser to keep beside the terminal: this session live, each turn step by step; it also sends prompts, stops and answers permissions (an id opens an older session, to read)"],
+      ["/trackmode [on|off]", "on: the /tracker page opens by itself with each session, from now on (saved in the config); off: only when you ask"],
       ["/mcp", "the MCP servers (the config's and this folder's .mcp.json): how each is, its tools; connect again, sign in, approve (kli mcp add adds one)"],
       ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
       ["/jobs [id]", "the commands, CLI agents and runbooks in the background; /jobs b1 follows one live, with its whole output (/jobs stop b1, /jobs stop all)"],
@@ -268,6 +272,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let builder: Builder | undefined;
   // the /runbookbuilder page, the same way
   let runbookBuilder: RunbookBuilder | undefined;
+  // the /tracker page, the same way, and what it hears of the screen
+  let tracker: Tracker | undefined;
+  const feed = new Live();
   let entries: Entry[] = [];
   let status: Status = { kind: "ready" };
   let last: RoutedResponse | undefined;
@@ -580,6 +587,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   function render(): void {
     pending = false;
+    feed.screen(turns > 0 || !!controller, status.kind === "asking" ? status.what : undefined);
     // a frame asked for just before leaving would draw over the shell and arm the golem's timer again
     if (closed || suspended) return;
     const { rows, cols } = size();
@@ -709,7 +717,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /** A turn of the conversation: no wake-up starts while it runs, and what waited for it comes when it ends. */
   async function turn(answer: () => Promise<void>): Promise<void> {
-    turns++;
+    if (!turns++) feed.begin();
     try {
       await answer();
     } finally {
@@ -805,6 +813,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           schedule();
         },
         onDelta: (t) => {
+          feed.text(t);
           if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           if (!answer) {
             answer = { kind: "assistant", text: "" };
@@ -815,6 +824,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           schedule();
         },
         onTool: (e) => {
+          feed.tool(e);
           if (e.phase === "start") {
             if (answer) answer.text = answer.text.trimEnd();
             answer = undefined; // what the model says after the tool goes below it
@@ -893,6 +903,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         signal: controller.signal,
         failed,
         onDelta: (t) => {
+          feed.text(t);
           if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           if (!answer.text) {
             entries.push(answer);
@@ -935,6 +946,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           schedule();
         },
         onDelta: (t) => {
+          feed.text(t);
           if (status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           if (!answer) {
             answer = { kind: "assistant", text: "" };
@@ -945,6 +957,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           schedule();
         },
         onTool: (e) => {
+          feed.tool(e);
           if (e.phase === "start") {
             if (answer) answer.text = answer.text.trimEnd();
             answer = undefined;
@@ -1061,6 +1074,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         signal: controller.signal,
         onEvent: (e) => {
           applyStackEvent(view, e, Date.now());
+          if (e.type === "delta") feed.text(e.text, e.node);
+          else if (e.type === "tool") feed.tool(e.event, e.node);
           if (e.type === "delta" && status.kind === "waiting") status = { kind: "streaming", provider: status.provider, since: status.since };
           schedule();
         },
@@ -1204,7 +1219,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   // a tool that writes or runs asks here, over the input line, and the answer goes back to the loop
   // an edit opens in the linked editor too, and an answer there takes the question off the screen, as a stop of what
   // asked does (`signal`: an item of a runbook's parallel foreach, when another one fails)
-  workspace.ask = (request, signal) => question<Answer>(request.title, (end) => permissionOverlay(request, end, request.file && link ? link.name : undefined), "no", signal);
+  workspace.ask = (request, signal) => question<Answer>(request.title, (end) => permissionOverlay(request, feed.permission(request, end), request.file && link ? link.name : undefined), "no", signal).finally(() => feed.asked());
 
   // what an MCP server asks in the middle of a call comes here too, in the same line as the permissions
   if (workspace.mcp) {
@@ -1841,6 +1856,69 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     entries.push({ kind: "info", text: `runbook builder ${opened ? "opened in your browser" : "is up"}: ${url}\nthe .runbook and .rb files of this folder · what you save there, /runbook runs · it stays up while this session is open` });
   }
 
+  /**
+   * /tracker: this session on a page beside the terminal, up until the session ends; with an older session's id (or
+   * its start), that one, to read.
+   */
+  function openTracker(id?: string): void {
+    try {
+      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, stop: stopFromPage });
+    } catch (e) {
+      entries.push({ kind: "error", text: `the tracker did not start: ${(e as Error).message}` });
+      return;
+    }
+    const url = id ? tracker.older(id) : tracker.url;
+    if (!url) {
+      entries.push({ kind: "error", text: `no session starts with ${id} · kli sessions lists them` });
+      return;
+    }
+    const opened = openInBrowser(url);
+    entries.push({ kind: "info", text: `tracker ${opened ? "opened in your browser" : "is up"}: ${url}\n${id ? "an older session, to read" : "this session, live · the page also sends prompts, stops and answers permissions: keep the address to yourself"} · it stays up while this session is open` });
+  }
+
+  /** /trackmode on|off: the /tracker page opens with each session, saved in the config; alone, says how it is. */
+  function trackmodeCommand(words: string[]): void {
+    const wanted = words[0]?.toLowerCase();
+    if (!words.length) {
+      entries.push({ kind: "info", text: `trackmode ${core.config.trackmode ? "on: the /tracker page opens with each session · /trackmode off" : "off: the /tracker page opens when you ask · /trackmode on"}` });
+      return;
+    }
+    if (words.length > 1 || (wanted !== "on" && wanted !== "off")) {
+      entries.push({ kind: "error", text: "/trackmode on or /trackmode off" });
+      return;
+    }
+    try {
+      core.setTrackmode(wanted === "on");
+    } catch (e) {
+      entries.push({ kind: "error", text: `trackmode: ${(e as Error).message}` });
+      return;
+    }
+    if (wanted === "on") {
+      entries.push({ kind: "info", text: "trackmode on: the /tracker page opens with each session · saved in the config" });
+      // on is for this session too, unless its page is up already
+      if (!tracker) openTracker();
+    } else entries.push({ kind: "info", text: `trackmode off: the /tracker page opens when you ask · saved in the config${tracker ? " · this session's page stays up until it ends" : ""}` });
+  }
+
+  /** A prompt written on the page: it goes as if typed here, when nothing else is going on; else, why not. */
+  function fromPage(text: string): string | undefined {
+    if (/^[!/]/.test(text)) return "commands with / and ! stay in the terminal";
+    if (closed || suspended) return "the terminal is busy with a command";
+    if (turns || controller) return "still answering: one turn at a time";
+    if (overlays.length) return "a menu or a question is open in the terminal: close it first";
+    void send(text);
+    return undefined;
+  }
+
+  /** Esc, from the page: an open permission is refused, and the turn stops. */
+  function stopFromPage(): boolean {
+    if (!controller) return false;
+    const stopping = controller;
+    if (feed.state.ask) feed.answer(feed.state.ask.id, "no");
+    stopping.abort();
+    return true;
+  }
+
   /** The page saved, renamed, deleted or chose a stack: this session follows the config, and its stack starts again. */
   function builderChanged(change: { saved?: string; previous?: string; deleted?: string; active?: string | null }): void {
     const before = stackName;
@@ -2069,6 +2147,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     entries.push({ kind: "command", text: line });
     if (name === "/stackbuilder") return openBuilder();
     if (name === "/runbookbuilder") return openRunbookBuilder(line.split(/\s+/)[1]);
+    if (name === "/tracker") return openTracker(line.split(/\s+/)[1]);
+    if (name === "/trackmode") return trackmodeCommand(line.split(/\s+/).slice(1).filter(Boolean));
     if (name === "/model") {
       const wanted = line.split(/\s+/)[1];
       if (wanted) switchTo(wanted);
@@ -2092,6 +2172,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const chosen = session.model;
       workspace.forget();
       trace = core.trace("tui");
+      feed.begin(false);
+      tracker?.follow(trace);
       session = core.session("tui", workspace, trace);
       if (chosen) session.model = chosen;
       // the stack's nodes start their conversations again too
@@ -2146,6 +2228,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
               ["editor", link ? `${link.name}${link.version ? ` ${link.version}` : ""} · edits open there too, its problems are a tool (/ide off unlinks)` : "none · /ide links VS Code, with Kli's extension"],
               ["entropy", entropyLine()],
               ["mcp", mcpLine()],
+              ["trackmode", core.config.trackmode ? "on · the /tracker page opens with each session" : "off · /trackmode on opens the /tracker page with each session"],
             ],
           },
           {
@@ -2268,7 +2351,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         case "\r": {
           // a backslash before Enter makes a new line, also while an answer comes
           if (editor.continued()) break;
-          if (busy) {
+          // the page can be opened to look at what is going on
+          if (busy && editor.text.trim() !== "/tracker") {
             entries.push({ kind: "info", text: "still answering · Esc or Ctrl+C stops it" });
             break;
           }
@@ -2361,6 +2445,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (hub.projectError) entries.push({ kind: "error", text: hub.projectError });
     askApproval(hub, overlayHost);
   }
+  if (core.config.trackmode) openTracker();
   schedule();
   warmTriage();
   void linkHere();
@@ -2378,6 +2463,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   await runner?.close();
   builder?.stop();
   runbookBuilder?.stop();
+  tracker?.stop();
   clearInterval(ticker);
   if (following) clearInterval(following.refresh);
   clearTimeout(animation);

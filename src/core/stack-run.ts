@@ -10,7 +10,7 @@ import { parseCommand } from "./shell.ts";
 import { heardNote, triage, type Exchange, type TriageResult } from "./triage.ts";
 import { aggregatePrompt, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, stackOrder, stackOutputs, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
 import { Workspace, type Passage } from "./tools.ts";
-import type { NodeStatus, TaggedTrace } from "./trace.ts";
+import type { GraphNode, NodeStatus, TaggedTrace } from "./trace.ts";
 import { ProviderError, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
 
 /** A text written in less time than this gives no speed worth showing. */
@@ -300,7 +300,7 @@ export class StackRunner {
     await this.discard();
     const order = stackOrder(this.stack);
     this.trace.record({ type: "prompt", content: text, ...(options.mentions?.items.length && { mentions: options.mentions.items }) });
-    this.trace.record({ type: "stack", name: this.name, phase: "start", nodes: order });
+    this.trace.record({ type: "stack", name: this.name, phase: "start", nodes: order, graph: this.graph(order) });
     const started = performance.now();
     const results = new Map<string, Promise<NodeResult>>();
     const run = (id: string): Promise<NodeResult> => {
@@ -314,6 +314,15 @@ export class StackRunner {
     this.trace.record({ type: "stack", name: this.name, phase: "end", ms, ok: result.outputs.some((o) => o.status === "ok"), ...(signal?.aborted && { interrupted: true }) });
     if (signal?.aborted) throw Object.assign(new Error("interrupted"), { name: "AbortError", result });
     return result;
+  }
+
+  /** The stack's shape for the trace: whoever reads it later may not have this config. */
+  private graph(order: string[]): GraphNode[] {
+    const outputs = new Set(stackOutputs(this.stack));
+    return order.map((id) => {
+      const n = this.stack.nodes[id]!;
+      return { id, model: nodeModel(n), ...(n.role && { role: n.role }), ...(n.from?.length && { from: n.from }), ...(outputs.has(id) && { output: true }) };
+    });
   }
 
   /** The stack's result: its nodes, its outputs, and their measures added up. */

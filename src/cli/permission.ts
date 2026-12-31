@@ -25,6 +25,22 @@ function wrapCommand(command: string, cols: number): string[] {
   return out;
 }
 
+/** What "don't ask again" says it covers; undefined when the question comes every time. */
+export function alwaysLabel({ scope, links }: PermissionRequest): string | undefined {
+  const passes = links?.length ? links : undefined;
+  switch (scope.kind) {
+    case "edits":
+      return "Yes, allow all edits during this session";
+    case "command":
+      return `Yes, and don't ask again this session for ${describeRules(scope.rules)}${passes ? ` and ${describePasses(passes, true)}` : ""}`;
+    case "links":
+      return `Yes, and don't ask again this session for ${describePasses(passes ?? [])}`;
+    case "mcp":
+      return `Yes, and don't ask again this session for ${scope.tool === READ_RESOURCE ? `the resources of ${scope.server}` : `${scope.server} - ${scope.tool}`}`;
+  }
+  return undefined;
+}
+
 /**
  * The question before a tool writes or runs, as in Claude Code: what would change, then yes, yes for the rest of
  * the session, or no (and the person says what to do instead). Esc is no. `elsewhere`: the editor that shows the
@@ -34,16 +50,7 @@ export function permissionOverlay(request: PermissionRequest, done: (answer: Ans
   const links = request.links?.length ? request.links : undefined;
   // where a link leads is the question: it is wrapped, not cut
   const leads = (cols: number) => (links ? wrap(describeLinks(links), Math.max(20, cols - 6)).map((l) => "   " + yellow(l, true)) : []);
-  const always =
-    request.scope.kind === "edits"
-      ? "Yes, allow all edits during this session"
-      : request.scope.kind === "command"
-        ? `Yes, and don't ask again this session for ${describeRules(request.scope.rules)}${links ? ` and ${describePasses(links, true)}` : ""}`
-        : request.scope.kind === "links"
-          ? `Yes, and don't ask again this session for ${describePasses(links ?? [])}`
-        : request.scope.kind === "mcp"
-          ? `Yes, and don't ask again this session for ${request.scope.tool === READ_RESOURCE ? `the resources of ${request.scope.server}` : `${request.scope.server} - ${request.scope.tool}`}`
-          : undefined;
+  const always = alwaysLabel(request);
   const answers: Answer[] = always ? ["yes", "always", "no"] : ["yes", "no"];
   const picker: Picker = {
     title: "Do you want to go ahead?",

@@ -1,0 +1,667 @@
+import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { Step, Turn } from "../../../core/turns.ts";
+import type { LiveAsk, LiveState } from "../live.ts";
+import type { TrackerMessage } from "../server.ts";
+import { Code, Markdown } from "./markdown.tsx";
+import { Stage } from "./stage.tsx";
+import { at, average, brief, color, count, paint, readInput, secs, seen, short, themeCookie, themeIn, THEMES, tint, toolName, type Sample, type Shown, type Theme } from "./view.ts";
+
+/** The tracker: the open session beside its terminal, live, and each turn to look into. */
+
+const query = new URLSearchParams(location.search);
+const token = query.get("t") ?? "";
+/** An older session, to read. */
+const past = query.get("s");
+const headers = { "content-type": "application/json", "x-kli-token": token };
+
+/** Posts to the session; gives why it was not taken, if so. */
+async function post(path: string, body: unknown = {}): Promise<string | undefined> {
+  try {
+    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
+    return r.ok ? undefined : ((await r.json()) as { error: string }).error;
+  } catch {
+    return "kli is not answering: is the session still open?";
+  }
+}
+
+// ---------- the session, as its server tells it ----------
+
+interface Session {
+  id: string;
+  folder?: string;
+  version: string;
+  past: boolean;
+  turns: Turn[];
+  live: LiveState;
+  texts: Record<string, string>;
+}
+type Link = { state: "connecting" | "open" | "lost"; error?: string };
+/** What was seen arriving in each turn, by its start: the trace keeps only each call's total. */
+const samples = new Map<number, Sample[]>();
+
+function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
+  if (m.type === "hello") {
+    paint(m.turns);
+    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, texts: m.texts };
+  }
+  if (m.type === "tick" || !s) return s;
+  const next = { ...s };
+  if (m.turns) {
+    next.turns = [...s.turns];
+    for (const t of m.turns) next.turns[t.id - 1] = t;
+    paint(next.turns);
+  }
+  if (m.live) next.live = m.live;
+  if (m.begin) next.texts = {};
+  if (m.text) {
+    next.texts = { ...next.texts };
+    for (const { node, text } of m.text) next.texts[node] = (next.texts[node] ?? "") + text;
+  }
+  return next;
+}
+
+function useSession(): [Session | undefined, Link] {
+  const [session, dispatch] = useReducer(take, undefined);
+  const [link, setLink] = useState<Link>({ state: "connecting" });
+  useEffect(() => {
+    const stop = new AbortController();
+    let last: Turn | undefined;
+    const hear = (m: TrackerMessage) => {
+      if (m.type === "hello") last = m.turns.at(-1);
+      if (m.type === "change") {
+        for (const t of m.turns ?? []) if (!last || t.id >= last.id) last = t;
+        const chars = m.text?.reduce((n, x) => n + x.text.length, 0);
+        if (chars && last?.status === "running") {
+          if (!samples.has(last.at)) samples.set(last.at, []);
+          samples.get(last.at)!.push({ t: (Date.now() - last.at) / 1000, chars });
+        }
+      }
+      dispatch(m);
+    };
+    void (async () => {
+      while (!stop.signal.aborted) {
+        try {
+          const r = await fetch(`/api/events${past ? `?s=${encodeURIComponent(past)}` : ""}`, { headers, signal: stop.signal });
+          if (!r.ok) return setLink({ state: "lost", error: ((await r.json()) as { error: string }).error });
+          setLink({ state: "open" });
+          const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+          let rest = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const lines = (rest + value).split("\n");
+            rest = lines.pop()!;
+            for (const l of lines) hear(JSON.parse(l) as TrackerMessage);
+          }
+        } catch {}
+        if (stop.signal.aborted) return;
+        setLink({ state: "lost" });
+        await new Promise((ok) => setTimeout(ok, 2000));
+      }
+    })();
+    return () => stop.abort();
+  }, []);
+  return [session, link];
+}
+
+/** The same function at every draw, that calls the newest: what is memoized does not draw again for it. */
+function useSteady<A extends unknown[]>(f: (...args: A) => void): (...args: A) => void {
+  const last = useRef(f);
+  last.current = f;
+  return useMemo(() => (...args: A) => last.current(...args), []);
+}
+
+/** The time, again every so often while `on`. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(id);
+  }, [on]);
+  return on ? Math.max(now, Date.now()) : now;
+}
+
+// ---------- the page ----------
+
+function dress(doc: Document, theme: Theme): void {
+  if (theme === "system") delete doc.documentElement.dataset.theme;
+  else doc.documentElement.dataset.theme = theme;
+}
+
+/** The turns' own window: a page of this one, drawn from here, so it knows what this one knows. */
+interface Side { body?: HTMLElement; blocked: boolean; open: () => Promise<void> }
+
+function useSide(theme: Theme): Side {
+  const [body, setBody] = useState<HTMLElement>();
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (body) dress(body.ownerDocument, theme);
+  }, [body, theme]);
+  useEffect(() => {
+    const win = body?.ownerDocument.defaultView;
+    if (!win) return;
+    const close = () => win.close();
+    const closed = () => setBody(undefined);
+    // without this page it would be a list that does nothing
+    addEventListener("pagehide", close);
+    win.addEventListener("pagehide", closed);
+    return () => {
+      removeEventListener("pagehide", close);
+      win.removeEventListener("pagehide", closed);
+    };
+  }, [body]);
+  const open = async () => {
+    const before = body?.ownerDocument.defaultView;
+    if (before && !before.closed) return before.focus();
+    const win = window.open("", "_blank", `popup,width=440,height=${Math.min(820, screen.availHeight)},left=${screenX + outerWidth},top=${screenY}`);
+    setBlocked(!win);
+    if (!win) return;
+    const doc = win.document;
+    doc.title = "Turns · kli";
+    doc.documentElement.lang = "en";
+    const styles: Promise<unknown>[] = [];
+    for (const node of document.querySelectorAll<HTMLElement>("link[rel=stylesheet], style")) {
+      const copy = doc.importNode(node, true);
+      if (node instanceof HTMLLinkElement) {
+        copy.setAttribute("href", node.href);
+        styles.push(new Promise((ok) => (copy.onload = copy.onerror = ok)));
+      }
+      doc.head.append(copy);
+    }
+    // drawn before its style, the list would scroll to the wrong place
+    await Promise.all(styles);
+    if (!win.closed) setBody(doc.body);
+  };
+  return { body, blocked, open };
+}
+
+function App() {
+  const [session, link] = useSession();
+  const [theme, setTheme] = useState(() => themeIn(document.cookie));
+  const side = useSide(theme);
+  const wear = (t: Theme) => {
+    document.cookie = themeCookie(t);
+    dress(document, t);
+    setTheme(t);
+  };
+  if (session?.turns.length) return <Tracker session={session} link={link} theme={theme} onTheme={wear} side={side} />;
+  return (
+    <div className="empty">
+      {side.body && createPortal(<p className="none muted">No turns yet.</p>, side.body)}
+      <b>kli tracker</b>
+      {!session || (link.state === "lost" && !session.past) ? (
+        <p>{link.state === "lost" ? (link.error ?? "Kli is not answering. This page lives while the session is open in the terminal: type /tracker there again.") : "Connecting to the session…"}</p>
+      ) : (
+        <>
+          <p>This session has no turns yet. Ask something in the terminal or here, and it shows up.</p>
+          {!session.past && <Foot session={session} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+type Replay = { t: number; playing: boolean; speed: number };
+
+function Tracker({ session, link, theme, onTheme, side }: { session: Session; link: Link; theme: Theme; onTheme: (t: Theme) => void; side: Side }) {
+  const { turns, live, texts } = session;
+  /** null: follow what runs. */
+  const [picked, setPicked] = useState<number | null>(null);
+  const [replay, setReplay] = useState<Replay | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    setPicked(null);
+    setReplay(null);
+    setOpen(null);
+  }, [session.id]);
+
+  const newest = turns.at(-1)!;
+  const following = picked === null;
+  const turn = turns[(picked ?? newest.id) - 1] ?? newest;
+  const running = turn.status === "running";
+  const now = useNow(turns.some((t) => t.status === "running") && link.state === "open");
+  const t = running ? Math.max(turn.dur, (now - turn.at) / 1000) : (replay?.t ?? turn.dur);
+  // the tools at work are not in the trace until they end
+  const whole = useMemo<Step[]>(() => {
+    if (!running || turn.kind === "runbook") return turn.steps;
+    return [...turn.steps, ...live.tools.map((x): Step => ({ id: `live${x.id}`, kind: "tool", name: x.name, detail: x.detail, ...(x.node && { node: x.node }), start: Math.max(0, (x.started - turn.at) / 1000), dur: 0, ok: true, running: true }))];
+  }, [turn, running, live.tools]);
+  const steps = useMemo(() => at(whole, t), [whole, t]);
+  const waiting = turn === newest && live.busy && live.asking !== undefined;
+  const lastTool = turn.steps.reduce((m, s) => (s.kind === "tool" ? Math.max(m, s.start) : m), -1);
+  const toolNow = steps.some((s) => s.running && s.kind === "tool");
+  const answering = running
+    ? !toolNow && seen(samples.get(turn.at) ?? [], t) > 0
+    : t < turn.dur && !toolNow && t > lastTool && steps.some((s) => s.running && s.kind === "model");
+
+  const pick = (id: number | null) => {
+    setPicked(id === newest.id ? null : id);
+    setReplay(null);
+    setOpen(null);
+  };
+  const play = () => setReplay((r) => (r?.playing ? { ...r, playing: false } : { t: !r || r.t >= turn.dur ? 0 : r.t, playing: true, speed: r?.speed ?? 4 }));
+  useEffect(() => {
+    if (!replay?.playing) return;
+    let last = performance.now();
+    const id = setInterval(() => {
+      const n = performance.now();
+      const dt = (n - last) / 1000;
+      last = n;
+      setReplay((r) => r && (r.t + dt * r.speed >= turn.dur ? { ...r, t: turn.dur, playing: false } : { ...r, t: r.t + dt * r.speed }));
+    }, 40);
+    return () => clearInterval(id);
+  }, [replay?.playing, turn.dur]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (e.key === "Escape" && live.busy && !e.isComposing) return void post("/api/stop");
+      if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowLeft" && turn.id > 1) pick(turn.id - 1);
+      else if (e.key === "ArrowRight" && turn.id < newest.id) pick(turn.id + 1);
+      else if (e.key === " " && tag !== "BUTTON" && !running) (e.preventDefault(), play());
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  });
+
+  const moving = (running && !waiting && link.state === "open") || !!replay?.playing;
+  return (
+    <div className="app">
+      <header className="top">
+        <b>kli tracker</b>
+        <span className="grow muted" title={`session ${session.id}`}>{session.folder ?? "folder not kept"} · {session.id}</span>
+        {side.blocked && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
+        <button className="btn" onClick={side.open} title="Every prompt of the session, in a window of its own">Turns</button>
+        <select className="btn" aria-label="Colors" title="Colors" value={theme} onChange={(e) => onTheme(e.target.value as Theme)}>
+          {Object.entries(THEMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        {session.past ? (
+          <span className="muted">older session</span>
+        ) : link.state !== "open" ? (
+          <span className="s-bad" role="status">✕ kli is not answering</span>
+        ) : (
+          <button className={`btn live ${following ? "on" : ""} ${live.busy ? "busy" : ""}`} aria-pressed={following} onClick={() => pick(null)} title="Follow the terminal">
+            <i />
+            {following ? "Following" : live.busy ? "Back to live" : "Latest"}
+          </button>
+        )}
+      </header>
+      <Gauges turn={turn} t={t} steps={steps} turns={turns} />
+      <Trail turns={turns} current={turn.id} now={now} onPick={pick} />
+      <main className="scroll" key={session.id}>
+        <div className="col">
+          <section className="q">
+            <Prompt turn={turn} />
+            <Byline turn={turn} />
+          </section>
+          <div className="work">
+            <div className="stage">
+              <Stage turn={turn} t={t} steps={steps} moving={moving} waiting={waiting} answering={answering} onPick={setOpen} />
+              <div className="player">
+                {running ? (
+                  <span className="time">{waiting ? `Waiting for you: ${live.asking}` : `Live, ${secs(t)}`}</span>
+                ) : (
+                  <>
+                    <button className="btn" disabled={turn.dur <= 0} onClick={play}>{replay?.playing ? "Pause" : "Replay"}</button>
+                    <input type="range" aria-label="Time in the turn" min={0} max={Math.max(turn.dur, 0.05)} step="any" value={t} onChange={(e) => setReplay({ t: Number(e.target.value), playing: false, speed: replay?.speed ?? 4 })} />
+                    <span className="time">{secs(t)} / {secs(turn.dur)}</span>
+                    <button className="btn" title="Replay speed" onClick={() => setReplay({ t, playing: replay?.playing ?? false, speed: ({ 1: 4, 4: 16, 16: 60 } as Record<number, number>)[replay?.speed ?? 4] ?? 1 })}>{replay?.speed ?? 4}×</button>
+                  </>
+                )}
+              </div>
+            </div>
+            <Waterfall key={turn.id} turn={turn} steps={steps} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} t={t} open={open} onOpen={setOpen} />
+          </div>
+          <section className="a">
+            <h2>Answer</h2>
+            <Answer turn={turn} texts={turn === newest ? texts : {}} early={!running && t < turn.dur} />
+          </section>
+        </div>
+      </main>
+      {!session.past && <Foot session={session} />}
+      {side.body && createPortal(<TurnList key={session.id} turns={turns} current={turn.id} now={now} onPick={pick} />, side.body)}
+    </div>
+  );
+}
+
+/** What the turns' window has: each prompt, to click; the page shows the turn. */
+function TurnList({ turns, current, now, onPick }: { turns: Turn[]; current: number; now: number; onPick: (id: number) => void }) {
+  const box = useRef<HTMLElement>(null);
+  const pick = useSteady(onPick);
+  const place = useSteady((by: number) => current + by >= 1 && current + by <= turns.length && onPick(current + by));
+  useEffect(() => {
+    const sel = box.current!.querySelector<HTMLElement>(".sel");
+    sel?.scrollIntoView({ block: "nearest" });
+    // the focus goes along with the arrows
+    if (box.current!.contains(box.current!.ownerDocument.activeElement)) sel?.focus();
+  }, [current, turns.length]);
+  useEffect(() => {
+    const doc = box.current!.ownerDocument;
+    const key = (e: KeyboardEvent) => {
+      const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+      if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      place(by);
+    };
+    doc.addEventListener("keydown", key);
+    return () => doc.removeEventListener("keydown", key);
+  }, []);
+  return (
+    <nav className="turns" ref={box} aria-label="Turns">
+      {turns.map((x) => <Line key={x.id} turn={x} selected={x.id === current} t={x.status === "running" ? Math.max(x.dur, (now - x.at) / 1000) : x.dur} onPick={pick} />)}
+    </nav>
+  );
+}
+
+const Line = memo(({ turn: x, selected, t, onPick }: { turn: Turn; selected: boolean; t: number; onPick: (id: number) => void }) => {
+  const mark = MARK[x.status];
+  return (
+    <button className={selected ? "sel" : ""} aria-current={selected} title={x.prompt.slice(0, 1000)} onClick={() => onPick(x.id)}>
+      <b>{x.id}</b>
+      <span className="said">{promptOf(x)}</span>
+      <span className="when">
+        {new Date(x.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {brief(t)}
+        {x.status === "running" && <span className="s-ok"> ● running</span>}
+        {mark && <span className={mark[1]}> {mark[0]} {x.status === "failed" ? "failed" : "stopped"}</span>}
+      </span>
+    </button>
+  );
+});
+
+function Gauges({ turn, t, steps, turns }: { turn: Turn; t: number; steps: Shown[]; turns: Turn[] }) {
+  const running = turn.status === "running";
+  const arrived = samples.get(turn.at);
+  const span = running ? Math.max(t, 4) : Math.max(turn.dur, 0.1);
+  const n = 90;
+  const rate = (x: number) => (arrived?.length ? seen(arrived, x) : average(turn.steps, x));
+  const points = Array.from({ length: n + 1 }, (_, i) => (i / n) * span).filter((x) => x <= t).map((x) => ({ x, y: rate(x) }));
+  const top = Math.max(20, ...points.map((p) => p.y)) * 1.1;
+  const path = points.map((p, i) => `${i ? "L" : "M"}${((p.x / span) * 300).toFixed(1)},${(42 - (p.y / top) * 38).toFixed(1)}`).join("");
+  const spoken = steps.filter((s) => s.kind === "model" && s.outTokens && !s.running);
+  const outTokens = spoken.reduce((a, s) => a + s.outTokens!, 0);
+  const mean = outTokens / (spoken.reduce((a, s) => a + s.dur, 0) || 1);
+  const inTokens = steps.reduce((a, s) => a + (s.running ? 0 : (s.inTokens ?? 0)), 0);
+  const cost = turns.reduce((a, x) => a + (x.costUsd ?? 0), 0);
+  const ended = !running && t >= turn.dur;
+  const rated = arrived?.length ? "About how many tokens arrived each second, from the text seen here" : "Each call's average, from the trace (a CLI agent's has its tools' time in it)";
+  return (
+    <section className="gauges" aria-label="Instruments">
+      <span className="tile" title="What the providers counted, when each call ends">
+        <small>Tokens</small> <strong>{inTokens ? count(inTokens) : "–"}</strong> <small>{inTokens || outTokens ? `in, ${count(outTokens)} out` : running ? "when it ends" : "not counted"}</small>
+      </span>
+      <span className="tile" title={rated}><strong>{ended && !outTokens ? "–" : Math.round(ended ? mean : rate(t))}</strong> <small>{!ended && arrived?.length ? "tokens/s, about" : "tokens/s"}</small></span>
+      <svg viewBox="0 0 300 44" preserveAspectRatio="none" role="img" aria-label="Tokens per second along the turn">
+        <title>{rated}</title>
+        <line x1="0" x2="300" y1="42.5" y2="42.5" stroke="var(--line)" />
+        {path && <path d={`${path}L${((points.at(-1)!.x / span) * 300).toFixed(1)},42L0,42Z`} fill={color(turn.model)} opacity=".16" />}
+        <path d={path} fill="none" stroke={color(turn.model)} strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      </svg>
+      <span className="tile"><small>Turn</small> <strong>{secs(t)}</strong> <small>{steps.length} {steps.length === 1 ? "step" : "steps"}</small></span>
+      <span className="tile"><small>Session</small> <strong>{cost ? `$${cost.toFixed(2)}` : "–"}</strong> <small>{turns.length} {turns.length === 1 ? "turn" : "turns"}</small></span>
+    </section>
+  );
+}
+
+const MARK: Partial<Record<Turn["status"], [string, string]>> = { interrupted: ["■", "s-warn"], failed: ["✕", "s-bad"] };
+
+function Trail({ turns, current, now, onPick }: { turns: Turn[]; current: number; now: number; onPick: (id: number) => void }) {
+  const box = useRef<HTMLElement>(null);
+  const pick = useSteady(onPick);
+  useEffect(() => {
+    box.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current, turns.length]);
+  return (
+    <nav className="trail" ref={box} aria-label="Turns">
+      {turns.map((x) => <Block key={x.id} turn={x} selected={x.id === current} t={x.status === "running" ? Math.max(x.dur, (now - x.at) / 1000) : x.dur} onPick={pick} />)}
+    </nav>
+  );
+}
+
+const Block = memo(({ turn: x, selected, t, onPick }: { turn: Turn; selected: boolean; t: number; onPick: (id: number) => void }) => {
+  const running = x.status === "running";
+  const dur = Math.max(t, running ? 1 : 0.1);
+  const mark = MARK[x.status];
+  const lanes = x.stack?.nodes.map((n) => n.id) ?? [];
+  return (
+    <button className={`block ${selected ? "sel" : ""} ${running ? "running" : ""} ${mark || x.fallback ? "marked" : ""}`} style={{ flexGrow: dur }} aria-current={selected} onClick={() => onPick(x.id)}
+      title={`${x.prompt.slice(0, 300)}\n${x.stack ? `stack ${x.stack.name}` : x.model}, ${secs(t)}${mark ? `, ${x.status}` : ""}${x.fallback ? `, fallback from ${x.fallback.from}` : ""}`}>
+      <div className="bar">
+        {at(x.steps, t).map((s) => {
+          const lane = s.node ? lanes.indexOf(s.node) : -1;
+          const n = lane < 0 ? 1 : lanes.length;
+          return <i key={s.id} style={{ left: `${(s.start / dur) * 100}%`, width: `max(1px, calc(${(s.dur / dur) * 100}% - 1px))`, height: `${(s.kind === "model" ? 100 : 45) / n}%`, bottom: `${(Math.max(0, lane) * 100) / n}%`, background: tint(s) }} />;
+        })}
+      </div>
+      <div className="cap">
+        {x.id}
+        {mark && <span className={`mark ${mark[1]}`}>{mark[0]}</span>}
+        {x.fallback && <span className="mark s-warn">↪</span>}
+        <span>{brief(t)}</span>
+      </div>
+    </button>
+  );
+});
+
+const promptOf = (turn: Turn) => (turn.kind === "later" ? "It went on in the background after its answer" : turn.prompt || "(the prompt was not kept)");
+
+/** A long prompt opens in part: three lines. */
+function Prompt({ turn }: { turn: Turn }) {
+  const [all, setAll] = useState(false);
+  const [over, setOver] = useState(false);
+  const box = useRef<HTMLParagraphElement>(null);
+  const text = promptOf(turn);
+  useEffect(() => setAll(false), [turn.at]);
+  // whether something is hidden depends on the width
+  useEffect(() => {
+    if (all) return;
+    const watch = new ResizeObserver(() => box.current && setOver(box.current.scrollHeight > box.current.clientHeight + 2));
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, [all, text]);
+  return (
+    <>
+      <p ref={box} className={`ask ${all ? "" : "cut"}`}>{text}</p>
+      {(over || all) && <button className="more" onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
+    </>
+  );
+}
+
+function Byline({ turn }: { turn: Turn }) {
+  const models = [...new Set(turn.stack ? turn.stack.nodes.map((n) => n.model).filter(Boolean) : [turn.model].filter(Boolean))];
+  return (
+    <div className="by">
+      <span>Turn {turn.id}{turn.stack ? `, stack ${turn.stack.name}` : ""}, {new Date(turn.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+      {models.map((m) => <span className="key" key={m}><i style={{ background: color(m) }} />{m}</span>)}
+      {turn.status === "interrupted" && <span className="s-warn">■ stopped</span>}
+      {turn.status === "failed" && <span className="s-bad">✕ failed</span>}
+      {turn.fallback && <span className="s-warn">↪ {short(turn.fallback.from)} failed: {turn.fallback.reason}</span>}
+      {turn.status !== "running" && <span>{turn.costUsd ? `$${turn.costUsd.toFixed(3)}` : "no cost reported"}</span>}
+    </div>
+  );
+}
+
+type Row = { step: Shown; group?: undefined } | { group: Shown[]; id: string };
+
+function Waterfall({ turn, steps, total, t, open, onOpen }: { turn: Turn; steps: Shown[]; total: number; t: number; open: string | null; onOpen: (id: string | null) => void }) {
+  const [wide, setWide] = useState<Set<string>>(new Set());
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open) box.current?.querySelector(".step.open")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [open]);
+  // four or more of the same tool in a row are one line, that opens
+  const rows: Row[] = [];
+  for (let i = 0; i < steps.length; ) {
+    let j = i;
+    while (j < steps.length && steps[j]!.kind === "tool" && steps[j]!.name === steps[i]!.name && steps[j]!.node === steps[i]!.node) j++;
+    if (j - i >= 4) {
+      const group = steps.slice(i, j);
+      const id = `g${group[0]!.id}`;
+      rows.push({ group, id });
+      if (wide.has(id) || group.some((s) => s.id === open)) for (const step of group) rows.push({ step });
+      i = j;
+    } else rows.push({ step: steps[i++]! });
+  }
+  const grouped = new Set(rows.flatMap((r) => r.group?.map((s) => s.id) ?? []));
+  const bar = (s: Shown) => <i key={s.id} style={{ left: `${(s.start / total) * 100}%`, width: `calc(${(s.dur / total) * 100}% - 1px)`, background: tint(s) }} />;
+  const head = <i className="head" style={{ left: `${Math.min(100, (t / total) * 100)}%` }} />;
+  return (
+    <section ref={box} className="steps">
+      <h2>Steps <span>click one to see what went in and out</span></h2>
+      {!steps.length && <p className="muted">None yet.</p>}
+      {rows.map((row) => {
+        if (row.group) {
+          const g = row.group;
+          const shown = wide.has(row.id);
+          return (
+            <button key={row.id} className="step" aria-expanded={shown} onClick={() => (onOpen(null), setWide((w) => { const n = new Set(w); if (!n.delete(row.id)) n.add(row.id); return n; }))}>
+              <Mark ok={g.every((s) => s.ok)} running={g.some((s) => s.running)} />
+              <span className="what">{shown ? "▾" : "▸"} {toolName(g[0]!.name)} <em>×{g.length}</em></span>
+              <span className="track">{g.map(bar)}{head}</span>
+              <span className="secs">{secs(g.reduce((a, s) => a + s.dur, 0))}</span>
+            </button>
+          );
+        }
+        const s = row.step;
+        return (
+          <div key={s.id}>
+            <button className={`step ${open === s.id ? "open" : ""} ${grouped.has(s.id) ? "in" : ""}`} aria-expanded={open === s.id} onClick={() => onOpen(open === s.id ? null : s.id)}>
+              <Mark ok={s.ok} running={s.running} stopped={s.stopped} />
+              <span className="what">{s.node && turn.stack ? `${s.node} · ` : ""}{s.kind === "model" ? short(s.name) : toolName(s.name)} <em>{s.detail}</em></span>
+              <span className="track">{bar(s)}{head}</span>
+              <span className="secs">{secs(s.dur)}</span>
+            </button>
+            {open === s.id && <Detail turn={turn} step={s} />}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function Detail({ turn, step: s }: { turn: Turn; step: Shown }) {
+  const [got, setGot] = useState<{ input?: string; output?: string; error?: string }>();
+  // what went in and out can be long: it comes when the step is opened
+  const settled = !turn.steps.find((x) => x.id === s.id)?.running && !s.id.startsWith("live");
+  useEffect(() => {
+    if (!settled) return;
+    let on = true;
+    fetch(`/api/step?turn=${turn.id}&step=${s.id}${past ? `&s=${encodeURIComponent(past)}` : ""}`, { headers })
+      .then((r) => r.json())
+      .then((x) => on && setGot(x as typeof got), () => on && setGot({ error: "kli is not answering" }));
+    return () => void (on = false);
+  }, [turn.at, s.id, settled]);
+  // it opened below the edge: once it has its size, it comes into view
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (got) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [got]);
+  const input = got?.input !== undefined ? readInput(s.name, got.input) : { text: s.detail, diff: false };
+  const rate = s.outTokens && s.dur > 0 ? `, ${Math.round(s.outTokens / s.dur)}/s` : "";
+  return (
+    <div className="detail" ref={box}>
+      {s.kind === "tool" ? (
+        <>
+          <span className="muted">{[toolName(s.name) !== s.name && s.name, s.summary].filter(Boolean).join(" · ")}</span>
+          <div><small>Went in</small><Code text={input.text || "–"} diff={input.diff} /></div>
+          <div><small>Came out</small>{!settled || !got ? <pre>…</pre> : got.output !== undefined ? <Code text={got.output} /> : <p className="muted">{got.error ?? "Not kept in the trace."}</p>}</div>
+        </>
+      ) : (
+        <>
+          <span className="muted">{s.name}{s.inTokens ? `, ${count(s.inTokens)} tokens in` : ""}{s.outTokens ? `, ${count(s.outTokens)} out${rate}` : ""}</span>
+          {got?.output && <div><small>{s.ok ? "It said" : "Error"}</small><pre>{got.output}</pre></div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+const Mark = ({ ok, running, stopped }: { ok: boolean; running: boolean; stopped?: boolean }) =>
+  stopped ? <span className="s-warn" aria-label="stopped">■</span> : running ? <span aria-label="running">●</span> : ok ? <span className="s-ok" aria-label="ok">✓</span> : <span className="s-bad" aria-label="failed">✕</span>;
+
+/** The answer; while it comes, what the terminal has so far. `early`: the replay is before the turn's end. */
+function Answer({ turn, texts, early }: { turn: Turn; texts: Record<string, string>; early: boolean }) {
+  if (early) return <p className="muted">Not yet, at this point of the turn.</p>;
+  const running = turn.status === "running";
+  const coming = Object.entries(texts).filter(([, x]) => x.trim()).map(([node, text]) => ({ node: node || undefined, text }));
+  // what was written before a stop is not in the trace: the page still has it
+  const answers = running || (!turn.answers.length && coming.length) ? coming : turn.answers;
+  return (
+    <>
+      {turn.error && turn.status !== "done" && <p className="s-bad error">{turn.error}</p>}
+      {!answers.length && !turn.error && <p className="muted">{running ? "Not yet: the model is still working." : turn.status === "interrupted" ? "Stopped before the answer." : "No answer was kept."}</p>}
+      {answers.map((a, i) => (
+        <div key={a.node ?? i} className={`answer ${running ? "coming" : ""}`}>
+          {a.node && (answers.length > 1 || running) && <h3 className="node">{a.node}</h3>}
+          <Markdown text={a.text} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+// ---------- writing in the session ----------
+
+function Foot({ session: { live } }: { session: Session }) {
+  const [note, setNote] = useState("");
+  useEffect(() => setNote(""), [live.busy]);
+  return (
+    <footer className="bottom">
+      {live.ask && <Permit key={live.ask.id} ask={live.ask} onNote={setNote} />}
+      {!live.ask && live.asking && <div className="permit"><b>The terminal asks: {live.asking}</b><div className="muted">This one is answered there.</div></div>}
+      <Compose busy={live.busy} onNote={setNote} />
+      <div className="hint" role="status">{note}</div>
+    </footer>
+  );
+}
+
+function Permit({ ask, onNote }: { ask: LiveAsk; onNote: (n: string) => void }) {
+  const [sent, setSent] = useState(false);
+  const answer = async (a: "yes" | "always" | "no") => {
+    setSent(true);
+    const no = await post("/api/answer", { id: ask.id, answer: a });
+    if (no) onNote(no);
+  };
+  return (
+    <div className="permit" role="alertdialog" aria-label="Permission">
+      <b>{ask.title}</b> <span className="muted">{ask.tool} needs your permission</span>
+      {ask.command && <Code text={ask.command} />}
+      {ask.input && <Code text={ask.input} />}
+      {ask.diff && <Code text={ask.diff} diff />}
+      {ask.why && <div className="muted">Asks every time: {ask.why}</div>}
+      <div className="acts">
+        <button className="btn primary" disabled={sent} onClick={() => answer("yes")}>Yes</button>
+        {ask.always && <button className="btn wrap" disabled={sent} onClick={() => answer("always")}>{ask.always}</button>}
+        <button className="btn" disabled={sent} onClick={() => answer("no")}>No</button>
+        <span className="muted">Also open in the terminal: the first answer counts</span>
+      </div>
+    </div>
+  );
+}
+
+function Compose({ busy, onNote }: { busy: boolean; onNote: (n: string) => void }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    if (busy || sending || !text.trim()) return;
+    setSending(true);
+    const no = await post("/api/prompt", { text });
+    setSending(false);
+    // what was not taken stays, to be sent again
+    if (no) onNote(no);
+    else setText("");
+  };
+  return (
+    <div className="compose">
+      <textarea aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask in this session"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
+      {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
+    </div>
+  );
+}
+
+dress(document, themeIn(document.cookie));
+createRoot(document.getElementById("root")!).render(<App />);

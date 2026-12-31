@@ -1,0 +1,267 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Live } from "../src/cli/tracker/live.ts";
+import { columns, readInput, seen, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { startTracker, type Tracker, type TrackerMessage } from "../src/cli/tracker/server.ts";
+import { Core, TurnLog, Workspace, type StoredEvent, type TraceEvent } from "../src/core/index.ts";
+import type { ProviderFactory } from "../src/core/providers/index.ts";
+import { Trace, TOOL_OUTPUT, type EventTags } from "../src/core/trace.ts";
+import type { Config } from "../src/core/types.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "kli-tracker-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const T0 = Date.parse("2026-12-31T12:00:00.000Z");
+/** An event `s` seconds after the start. */
+const ev = (s: number, e: TraceEvent, tags: EventTags = {}): StoredEvent => ({ ts: new Date(T0 + s * 1000).toISOString(), session: "s", ...tags, ...e });
+const log = (events: StoredEvent[]) => {
+  const l = new TurnLog();
+  for (const e of events) l.add(e);
+  return l;
+};
+const ask = (s: number, content = "oi") => ev(s, { type: "prompt", content });
+const request = (s: number, model = "a", tags?: EventTags) => ev(s, { type: "request", provider: "mac/o", model, messages: 1 }, tags);
+const response = (s: number, ms: number, content: string, model = "a", tags?: EventTags) => ev(s, { type: "response", provider: "mac/o", model, ms, inputTokens: 10, outputTokens: 5, content }, tags);
+
+// ---------- the turns, from the trace ----------
+
+test("a turn has its calls and tools on its own clock, and the last answer is the turn's", () => {
+  const l = log([
+    ask(10),
+    request(10),
+    response(12, 2000, "I'll look"),
+    ev(13, { type: "tool", name: "Read", detail: "Read(a.ts)", ok: true, ms: 1000, summary: "Read 1 line", content: '{"path":"a.ts"}', output: "x" }),
+    request(13),
+  ]);
+  expect(l.turns[0]).toMatchObject({ status: "running", model: "mac/o/a" });
+  expect(l.turns[0]!.steps.at(-1)).toMatchObject({ running: true, start: 3 });
+  l.add(response(15, 2000, "done"));
+  l.idle();
+  const t = l.turns[0]!;
+  expect(t).toMatchObject({ status: "done", dur: 5, answers: [{ text: "done" }] });
+  expect(t.steps.map((s) => [s.kind, s.name, s.detail, s.start, s.dur])).toEqual([
+    ["model", "mac/o/a", "I'll look", 0, 2],
+    ["tool", "Read", "a.ts", 2, 1],
+    ["model", "mac/o/a", "done", 3, 2],
+  ]);
+  expect(t.steps[1]).toMatchObject({ input: '{"path":"a.ts"}', output: "x" });
+});
+
+test("a turn stopped in a call or at a tool is interrupted, and one that failed says why", () => {
+  const l = log([
+    ask(0), request(0), ev(1, { type: "interrupted", provider: "mac/o", model: "a", ms: 1000, afterText: true }),
+    ask(2), request(2), response(3, 1000, ""), ev(4, { type: "tool", name: "Bash", detail: "Bash(ls)", ok: false, ms: 1, summary: "refused" }),
+    ask(5), request(5), ev(6, { type: "failure", provider: "mac/o", model: "a", ms: 1000, error: "refused", afterText: false }),
+    // kli closed in the middle: nothing ended
+    ask(7), request(7),
+  ]);
+  l.idle();
+  expect(l.turns.map((t) => t.status)).toEqual(["interrupted", "interrupted", "failed", "interrupted"]);
+  expect(l.turns[2]!.error).toBe("refused");
+  expect(l.turns[3]!.steps[0]).toMatchObject({ running: false, stopped: true });
+});
+
+test("the fallback that answered is said, and the turn is done", () => {
+  const l = log([ask(0), request(0), ev(1, { type: "failure", provider: "mac/o", model: "a", ms: 1000, error: "down", afterText: false }), ev(1, { type: "fallback", from: "mac/o/a", to: "mac/o/b", reason: "down" }), request(1, "b"), response(2, 1000, "ok", "b")]);
+  l.idle();
+  expect(l.turns[0]).toMatchObject({ status: "done", model: "mac/o/b", fallback: { from: "mac/o/a", reason: "down" } });
+  expect(l.turns[0]!.error).toBeUndefined();
+});
+
+test("the triage goes in the turn of the prompt it read, and a stack's answers are its outputs'", () => {
+  const of = (node: string) => ({ stack: "x", node });
+  const node = (model: string, content: string): TraceEvent => ({ type: "node", model, status: "ok", ms: 1000, steps: 1, tools: 0, toolFailures: 0, content });
+  const l = log([
+    request(0, "small", of("triage")),
+    response(1, 1000, "stack", "small", of("triage")),
+    ev(1, { type: "triage", model: "small", route: "stack", ms: 1000 }, { stack: "x" }),
+    ask(1),
+    ev(1, { type: "stack", name: "x", phase: "start", nodes: ["a", "j"], graph: [{ id: "a", model: "mac/o/a" }, { id: "j", model: "mac/o/b", from: ["a"], output: true }] }),
+    request(1, "a", of("a")),
+    ev(1, { type: "prompt", content: "oi" }, of("a")),
+    response(3, 2000, "one", "a", of("a")),
+    ev(3, node("mac/o/a", "one"), of("a")),
+    request(3, "b", of("j")),
+    response(4, 1000, "joined", "b", of("j")),
+    ev(4, node("mac/o/b", "joined"), of("j")),
+    ev(4, { type: "stack", name: "x", phase: "end", ms: 3000, ok: true }),
+  ]);
+  l.idle();
+  expect(l.turns.length).toBe(1);
+  expect(l.turns[0]).toMatchObject({ status: "done", answers: [{ node: "j", text: "joined" }], stack: { name: "x" } });
+  expect(l.turns[0]!.steps.map((s) => [s.node, s.start])).toEqual([["triage", 0], ["a", 1], ["j", 3]]);
+  expect(Object.fromEntries(columns(l.turns[0]!.stack!.nodes))).toEqual({ a: 0, j: 1 });
+});
+
+test("a turn a CLI took by itself has its own tools, and a runbook in the background keeps its events", () => {
+  const agent = (s: number, ms: number): StoredEvent => ev(s, { type: "tool", name: "Bash", detail: "Bash(x)", ok: true, ms, summary: "", agent: true });
+  const later = log([ask(0), request(0), agent(1, 500), response(2, 2000, "started"), agent(9, 0), ev(9, { type: "later", provider: "mac/claude", content: "it ended" })]);
+  expect(later.turns.map((t) => [t.kind, t.status, t.steps.length, t.dur])).toEqual([["prompt", "done", 2, 2], ["later", "done", 1, 0]]);
+
+  const rb = { runbook: "r", line: 3 };
+  const l = log([ev(0, { type: "runbook", name: "r", phase: "start", args: { n: "1" } }, { runbook: "r" }), request(1, "a", rb), ask(2), request(2, "b"), response(3, 2000, "x", "a", rb), response(4, 2000, "answer", "b"), ev(5, { type: "runbook", name: "r", phase: "end", ok: true, content: "42" }, { runbook: "r" })]);
+  l.idle();
+  expect(l.turns.map((t) => [t.prompt, t.status, t.answers[0]?.text])).toEqual([["/runbook r n=1", "done", "42"], ["oi", "done", "answer"]]);
+});
+
+test("what a CLI agent says between its tools comes apart in the answer", () => {
+  const l = log([ask(0), request(0), { ...response(1, 1000, "Vou ler.São dois."), cuts: [8] } as StoredEvent]);
+  expect(l.turns[0]!.answers).toEqual([{ text: "Vou ler.\n\nSão dois." }]);
+});
+
+test("before 1.8.0 a CLI agent's output was in content, and it still shows as output", () => {
+  const l = log([ask(0), ev(1, { type: "tool", name: "Bash", detail: "Bash(ls)", ok: true, ms: 1, summary: "", content: "a.ts" })]);
+  expect(l.turns[0]!.steps[0]).toMatchObject({ output: "a.ts" });
+  expect(l.turns[0]!.steps[0]!.input).toBeUndefined();
+});
+
+// ---------- what the trace keeps ----------
+
+test("the trace keeps the session's folder and a tool's output up to the limit, and no output without content", async () => {
+  const run = async (content: boolean) => {
+    const sessions = mkdtempSync(join(dir, "s-"));
+    const big = "x".repeat(TOOL_OUTPUT * 2);
+    writeFileSync(join(sessions, "big.txt"), big);
+    let step = 0;
+    const factory: ProviderFactory = (name, cfg) => ({ name, model: cfg.model, chat: async () => (step++ ? { text: "ok" } : { text: "", toolCalls: [{ id: "1", name: "Bash", input: { command: "cat big.txt" } }] }) });
+    const core = new Core({ locations: { mac: { type: "machine", providers: { o: { type: "server", port: 1 } } } }, model: "mac/o/a", sessions: { dir: sessions, content } } as Config, undefined, factory);
+    const trace = core.trace("test", sessions);
+    await core.session("test", new Workspace(sessions), trace).send("oi");
+    return readFileSync(trace.file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as StoredEvent);
+  };
+  const kept = await run(true);
+  expect(kept[0]).toMatchObject({ type: "start", root: expect.stringContaining("s-") });
+  const tool = kept.find((e) => e.type === "tool") as StoredEvent & { output: string; content: string };
+  expect(tool.content).toBe('{"command":"cat big.txt"}');
+  expect(tool.output.length).toBeGreaterThan(1000);
+  expect(tool.output.length).toBeLessThan(TOOL_OUTPUT + 100);
+  const bare = (await run(false)).find((e) => e.type === "tool")!;
+  expect(bare).not.toHaveProperty("output");
+  expect(bare).not.toHaveProperty("content");
+});
+
+// ---------- the page's server ----------
+
+let tracker: Tracker | undefined;
+afterEach(() => tracker?.stop());
+
+function open(more: Partial<Parameters<typeof startTracker>[1]> = {}) {
+  const sessions = mkdtempSync(join(dir, "t-"));
+  const live = new Live();
+  const trace = new Trace(sessions, { user: "t", surface: "test" });
+  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, stop: () => false, ...more });
+  const url = tracker.url;
+  const headers = { "x-kli-token": new URL(url).searchParams.get("t")!, "content-type": "application/json" };
+  const call = (path: string, body?: unknown) => fetch(new URL(path, url), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
+  return { sessions, live, trace, tracker, url, call };
+}
+type Call = ReturnType<typeof open>["call"];
+/** The page's messages, one at a time. */
+async function listen(call: Call, query = "") {
+  const reader = (await call(`/api/events${query}`)).body!.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  const next = async (): Promise<TrackerMessage> => {
+    while (!rest.includes("\n")) rest += (await reader.read()).value ?? "";
+    const i = rest.indexOf("\n");
+    const m = JSON.parse(rest.slice(0, i)) as TrackerMessage;
+    rest = rest.slice(i + 1);
+    return m;
+  };
+  return { next, close: () => reader.cancel() };
+}
+
+test("only the page, with its token and on this machine, reaches the session", async () => {
+  const { url, call } = open();
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:/);
+  expect(await (await fetch(url)).text()).toContain('<div id="root">');
+  for (const path of ["/api/events", "/api/step?turn=1&step=s0"]) expect((await fetch(new URL(path, url))).status).toBe(403);
+  for (const path of ["/api/prompt", "/api/stop", "/api/answer"]) expect((await fetch(new URL(path, url), { method: "POST", body: "{}" })).status).toBe(403);
+  const token = new URL(url).searchParams.get("t")!;
+  expect((await fetch(new URL("/api/stop", url), { method: "POST", headers: { "x-kli-token": token, host: "evil.example" } })).status).toBe(403);
+  expect((await call("/api/stop", {})).status).toBe(409);
+});
+
+test("the page hears a turn as it happens: the text, the tool at work, the end; long outputs only when asked", async () => {
+  const { live, trace, call } = open();
+  const page = await listen(call);
+  expect(await page.next()).toMatchObject({ type: "hello", past: false, turns: [], live: { busy: false } });
+  live.begin();
+  trace.record({ type: "prompt", content: "oi" });
+  trace.record({ type: "request", provider: "mac/o", model: "a", messages: 1 });
+  live.text("Vou ");
+  live.text("ler");
+  live.tool({ phase: "start", call: { id: "1", name: "Read", input: {} }, label: "Read(a.ts)" });
+  expect(await page.next()).toMatchObject({ type: "change", begin: true, live: { busy: true, tools: [{ name: "Read", detail: "a.ts" }] }, text: [{ node: "", text: "Vou ler" }], turns: [{ id: 1, status: "running" }] });
+  trace.record({ type: "tool", name: "Read", detail: "Read(a.ts)", ok: true, ms: 1, summary: "", content: "{}", output: "the file" });
+  trace.record({ type: "response", provider: "mac/o", model: "a", ms: 5, content: "Li." });
+  live.screen(false);
+  const end = await page.next();
+  expect(end).toMatchObject({ live: { busy: false, tools: [] }, turns: [{ status: "done", answers: [{ text: "Li." }] }] });
+  expect(JSON.stringify(end)).not.toContain("the file");
+  expect(await (await call("/api/step?turn=1&step=s1")).json()).toEqual({ input: "{}", output: "the file" });
+  await page.close();
+});
+
+test("a prompt goes to the session, or the page hears why not", async () => {
+  const sent: string[] = [];
+  const { call } = open({ send: (t) => (t.startsWith("/") ? "stays in the terminal" : void sent.push(t)) });
+  expect((await call("/api/prompt", { text: " oi \n" })).status).toBe(200);
+  expect((await call("/api/prompt", { text: " " })).status).toBe(400);
+  const no = await call("/api/prompt", { text: "/new" });
+  expect([no.status, await no.json()]).toEqual([409, { error: "stays in the terminal" }]);
+  expect(sent).toEqual(["oi"]);
+});
+
+test("a permission is answered once, by the page or the terminal, whichever comes first", async () => {
+  const { live, call } = open();
+  const answers: string[] = [];
+  const put = (scope: Parameters<Live["permission"]>[0]["scope"]) => live.permission({ tool: "Bash", title: "Run ls", command: "ls", scope }, (a) => (answers.push(a), live.asked()));
+  put({ kind: "once", why: "outside" });
+  const id = live.state.ask!.id;
+  // nothing to always allow: the page cannot ask for it either
+  expect((await call("/api/answer", { id, answer: "always" })).status).toBe(409);
+  expect((await call("/api/answer", { id, answer: "maybe" })).status).toBe(400);
+  expect((await call("/api/answer", { id, answer: "yes" })).status).toBe(200);
+  expect((await call("/api/answer", { id, answer: "no" })).status).toBe(409);
+  // the terminal answers the next one; the page's late answer does not reach it, nor the one after
+  put({ kind: "edits" })("no");
+  put({ kind: "edits" });
+  expect((await call("/api/answer", { id: id + 1, answer: "yes" })).status).toBe(409);
+  expect(answers).toEqual(["yes", "no"]);
+});
+
+test("/new shows the new session, and an older one opens by the start of its id, to read", async () => {
+  const { sessions, trace, tracker, call } = open();
+  trace.record({ type: "prompt", content: "primeira" });
+  const page = await listen(call);
+  await page.next();
+  const second = new Trace(sessions, { user: "t", surface: "test" }, true, "20990101-000000-aaaa");
+  tracker.follow(second);
+  expect(await page.next()).toMatchObject({ type: "hello", session: second.id, turns: [] });
+  await page.close();
+  const url = tracker.older(trace.id.slice(0, -1))!;
+  const old = await listen(call, `?s=${new URL(url).searchParams.get("s")}`);
+  expect(await old.next()).toMatchObject({ type: "hello", past: true, turns: [{ prompt: "primeira", status: "interrupted" }] });
+  await old.close();
+  expect(tracker.older("nada")).toBeUndefined();
+  expect((await call(`/api/events?s=${encodeURIComponent("../x")}`)).status).toBe(404);
+});
+
+test("the page reads an edit as a diff, and the speed from the last second's text", () => {
+  expect(readInput("Edit", '{"path":"a.ts","old_string":"x","new_string":"y"}')).toEqual({ text: "a.ts\n-x\n+y", diff: true });
+  expect(readInput("Bash", '{"command":"ls\\npwd"}')).toEqual({ text: "ls\npwd", diff: false });
+  expect(seen([{ t: 1, chars: 400 }, { t: 2.5, chars: 40 }], 3)).toBe(10);
+});
+
+test("the page's colors are the ones picked before, in any session, and the system's when there are none", () => {
+  expect(themeIn(`a=1; ${themeCookie("matrix").split(";")[0]}; b=2`)).toBe("matrix");
+  for (const cookies of ["", "kli-tracker-theme=pink", "kli-tracker-theme=constructor", "x-kli-tracker-theme=blue"]) expect(themeIn(cookies)).toBe("system");
+});
+
+test("every color scheme on the list is in the page's style", async () => {
+  const css = await Bun.file(new URL("../src/cli/tracker/page/style.css", import.meta.url)).text();
+  // system and light are the style's own colors
+  for (const id of Object.keys(THEMES)) if (id !== "system" && id !== "light") expect(css).toContain(`:root[data-theme="${id}"]`);
+});

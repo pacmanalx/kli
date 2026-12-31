@@ -30,6 +30,19 @@ test("the model chosen is the default from then on: in the file, for the next se
   expect(JSON.parse(readFileSync(`${path}.bak`, "utf8")).model).toBe("desk/llama.cpp/qwen");
 });
 
+test("/trackmode stays in the config for the next sessions, and off takes it out", () => {
+  const { path, a, b, file } = two(config);
+  expect(a.config.trackmode).toBeUndefined();
+  b.setEntropy("lab", "http://gpubox:8787");
+  a.setTrackmode(true);
+  expect(file()).toMatchObject({ trackmode: true, entropy: { lab: { url: "http://gpubox:8787" } } });
+  expect(new Core(loadConfig(path), path).config.trackmode).toBe(true);
+  a.setTrackmode(false);
+  expect("trackmode" in file()).toBe(false);
+  writeFileSync(path, JSON.stringify({ ...config, trackmode: "on" }));
+  expect(() => loadConfig(path)).toThrow('"trackmode" is true or false');
+});
+
 test("a model the config does not have is refused", () => {
   expect(() => setModel(config, "nowhere/x")).toThrow(/not declared/);
   expect(setModel(config, "desk").model).toBe("desk/llama.cpp/qwen");

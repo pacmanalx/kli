@@ -1,0 +1,231 @@
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } from "../../core/index.ts";
+import { lite } from "../../core/turns.ts";
+import type { Live, LiveState } from "./live.ts";
+import page from "./page/index.html";
+
+/**
+ * The /tracker page and its API, on this machine only: the open session's turns, from its trace, and what the
+ * terminal is doing now. The page can also write in the session, stop it and answer its permissions, so whoever has
+ * the address, with its token, can do what the person at the terminal can.
+ */
+
+export interface TrackerOptions {
+  version: string;
+  root: string;
+  live: Live;
+  /** Sends a prompt to the session, as if typed; a text says why it did not go. */
+  send: (text: string) => string | undefined;
+  /** Stops the turn, as Esc does; false when nothing runs. */
+  stop: () => boolean;
+}
+
+export interface Tracker {
+  url: string;
+  /** The page follows this trace from now on (/new starts another). */
+  follow(trace: Trace): void;
+  /** The page for an older session, by its id or the start of it; undefined when there is none. */
+  older(id: string): string | undefined;
+  stop(): void;
+}
+
+/** What the page gets, one line of JSON each. */
+export type TrackerMessage =
+  | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; texts: Record<string, string> }
+  | { type: "change"; turns?: Turn[]; live?: LiveState; text?: { node: string; text: string }[]; begin?: boolean }
+  | { type: "tick" };
+
+/** How often the page hears of changes. */
+const FLUSH_MS = 80;
+const TICK_MS = 5000;
+
+function logOf(dir: string, id: string): TurnLog {
+  const log = new TurnLog();
+  for (const e of readTrace(dir, id)) log.add(e);
+  return log;
+}
+
+export function startTracker(first: Trace, options: TrackerOptions): Tracker {
+  const { live } = options;
+  const token = randomUUID();
+  const dir = dirname(first.file);
+  const encoder = new TextEncoder();
+  const clients = new Set<(line: Uint8Array) => void>();
+  let trace = first;
+  let log = new TurnLog();
+  const changed = new Set<Turn>();
+  let text: { node: string; text: string }[] = [];
+  let began = false;
+  let liveChanged = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const line = (m: TrackerMessage) => encoder.encode(JSON.stringify(m) + "\n");
+  const send = (m: TrackerMessage) => {
+    if (!clients.size) return;
+    const l = line(m);
+    for (const c of clients) c(l);
+  };
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!changed.size && !text.length && !liveChanged) return;
+    send({
+      type: "change",
+      ...(changed.size && { turns: [...changed].map(lite) }),
+      ...(liveChanged && { live: live.state }),
+      ...(began && { begin: true }),
+      ...(text.length && { text }),
+    });
+    changed.clear();
+    text = [];
+    began = liveChanged = false;
+  };
+  const soon = () => void (timer ??= setTimeout(flush, FLUSH_MS));
+  const home = (path?: string) => path?.replace(homedir(), "~");
+  const hello = (): TrackerMessage => ({ type: "hello", session: trace.id, folder: home(options.root), version: options.version, past: false, turns: log.turns.map(lite), live: live.state, texts: live.texts });
+
+  const follow = (next: Trace) => {
+    trace.onEvent = undefined;
+    trace = next;
+    log = logOf(dir, trace.id);
+    if (!live.state.busy) log.idle();
+    trace.onEvent = (e) => {
+      const t = log.add(e);
+      if (t) changed.add(t);
+      // the turn before ends when the next one starts
+      const before = t && log.turns[t.id - 2];
+      if (before && t.steps.length === 0) changed.add(before);
+      soon();
+    };
+    changed.clear();
+    text = [];
+    send(hello());
+  };
+  live.onChange = () => {
+    if (!live.state.busy) {
+      const t = log.idle();
+      if (t) changed.add(t);
+    }
+    liveChanged = true;
+    soon();
+  };
+  // what the turn before wrote and did not go yet goes away with it
+  live.onBegin = () => {
+    text = [];
+    began = true;
+  };
+  live.onText = (node, t) => {
+    const last = text.at(-1);
+    if (last?.node === node) last.text += t;
+    else text.push({ node, text: t });
+    soon();
+  };
+  follow(first);
+
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  // every call must come from the page: the token, and an address on this machine (a site renamed to 127.0.0.1 is not)
+  const guard = (req: Request): Response | undefined => {
+    const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
+    if (host !== "127.0.0.1" && host !== "localhost") return json({ error: "this page answers on 127.0.0.1 only" }, 403);
+    if (req.headers.get("x-kli-token") !== token) return json({ error: "open the address kli printed: it carries the page's key" }, 403);
+  };
+  const api = (handler: (req: Request, params: URLSearchParams) => Response | Promise<Response>) => async (req: Request) => {
+    const no = guard(req);
+    if (no) return no;
+    try {
+      return await handler(req, new URL(req.url).searchParams);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+  };
+  /** An older session's turns; only an id the folder lists, so a name cannot lead out of it. */
+  const past = (id: string): TurnLog | undefined => {
+    if (id === trace.id || !listSessions(dir, Infinity).includes(id)) return undefined;
+    const old = logOf(dir, id);
+    old.idle();
+    return old;
+  };
+
+  const stream = (_: Request, params: URLSearchParams): Response => {
+    const id = params.get("s");
+    const old = id ? past(id) : undefined;
+    if (id && !old) return json({ error: `there is no session ${id}` }, 404);
+    let push: (l: Uint8Array) => void = () => {};
+    let tick: ReturnType<typeof setInterval>;
+    const leave = () => {
+      clearInterval(tick);
+      clients.delete(push);
+    };
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (l) => {
+          try {
+            controller.enqueue(l);
+          } catch {
+            leave();
+          }
+        };
+        tick = setInterval(() => push(line({ type: "tick" })), TICK_MS);
+        if (old) return push(line({ type: "hello", session: id!, folder: home(old.root), version: options.version, past: true, turns: old.turns.map(lite), live: { busy: false, tools: [] }, texts: {} }));
+        // what waits to go is in the hello already
+        flush();
+        push(line(hello()));
+        clients.add(push);
+      },
+      cancel: () => leave(),
+    });
+    return new Response(body, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+  };
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    development: false,
+    idleTimeout: 60,
+    routes: {
+      "/": page,
+      "/api/events": { GET: api(stream) },
+      "/api/step": {
+        GET: api((_, params) => {
+          const id = params.get("s");
+          const step = (id ? past(id) : log)?.turns[Number(params.get("turn")) - 1]?.steps.find((s) => s.id === params.get("step"));
+          return step ? json({ input: step.input, output: step.output }) : json({ error: "that step is gone" }, 404);
+        }),
+      },
+      "/api/prompt": {
+        POST: api(async (req) => {
+          const { text } = (await req.json()) as { text?: unknown };
+          if (typeof text !== "string" || !text.trim()) return json({ error: "write something to send" }, 400);
+          const no = options.send(text.trim());
+          return no ? json({ error: no }, 409) : json({ ok: true });
+        }),
+      },
+      "/api/stop": { POST: api(() => (options.stop() ? json({ ok: true }) : json({ error: "nothing is running" }, 409))) },
+      "/api/answer": {
+        POST: api(async (req) => {
+          const { id, answer } = (await req.json()) as { id?: unknown; answer?: unknown };
+          if (typeof id !== "number" || !["yes", "always", "no"].includes(answer as string)) return json({ error: "answer yes, always or no" }, 400);
+          return live.answer(id, answer as Answer) ? json({ ok: true }) : json({ error: "already answered" }, 409);
+        }),
+      },
+    },
+    fetch: () => new Response("not found", { status: 404 }),
+  });
+  const url = `http://127.0.0.1:${server.port}/?t=${token}`;
+  return {
+    url,
+    follow,
+    older: (id) => {
+      const found = listSessions(dir, Infinity).find((s) => s.startsWith(id));
+      return found === undefined ? undefined : found === trace.id ? url : `${url}&s=${encodeURIComponent(found)}`;
+    },
+    stop: () => {
+      clearTimeout(timer);
+      trace.onEvent = undefined;
+      live.onChange = live.onBegin = live.onText = undefined;
+      server.stop(true);
+    },
+  };
+}

@@ -1,6 +1,6 @@
 {
   "name": "kli",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Kli (כלי): one terminal for every inference source you have (local servers, other machines over SSH, APIs and coding CLIs), and model stacks that answer as one",
   "license": "MIT",
   "repository": {
@@ -13,7 +13,7 @@
     "dev": "bun run src/cli/main.ts",
     "build": "bun build src/cli/main.ts --compile --define 'process.env.NODE_ENV=\"production\"' --outfile dist/kli",
     "test": "bun test",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/cli/stackbuilder/page && tsc --noEmit -p src/cli/runbookbuilder/page",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/cli/stackbuilder/page && tsc --noEmit -p src/cli/runbookbuilder/page && tsc --noEmit -p src/cli/tracker/page",
     "release": "bun run scripts/release.ts",
     "vsix": "bun run scripts/vsix.ts",
     "grammar": "lezer-generator --typeScript src/cli/runbookbuilder/page/runbook.grammar -o src/cli/runbookbuilder/page/runbook-parser.ts"

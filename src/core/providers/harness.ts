@@ -604,6 +604,7 @@ export class HarnessProvider implements Provider {
     turn.finish();
     const { text, result } = turn;
     const final = lastMessage(text, turn.cuts);
-    return { text, inputTokens: result?.inputTokens, outputTokens: result?.outputTokens, costUsd: result?.costUsd, ...(result?.thinkingTokens && { thinkingTokens: result.thinkingTokens }), ...(final && { final }) };
+    const cuts = turn.cuts.filter((c) => c > 0 && c < text.length);
+    return { text, ...(cuts.length && { cuts }), inputTokens: result?.inputTokens, outputTokens: result?.outputTokens, costUsd: result?.costUsd, ...(result?.thinkingTokens && { thinkingTokens: result.thinkingTokens }), ...(final && { final }) };
   }
 }

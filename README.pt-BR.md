@@ -50,6 +50,11 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   e um modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais
   forte com a escrita. O `kli run` roda, o `--dry` mostra onde ele perguntaria a um modelo sem perguntar, e você escreve
   no navegador (`kli runbookbuilder`) ou no VS Code, onde o F5 o depura.
+- **A sessão também no navegador.** O `/tracker` abre uma página ao lado do terminal: o turno enquanto acontece, e cada
+  um dos anteriores passo a passo, com o que entrou e o que saiu de cada ferramenta. Use o terminal, a página ou os
+  dois ao mesmo tempo: a sessão é uma só, e um prompt, uma parada ou a resposta a uma permissão dada num lado aparece
+  no outro. A página vive enquanto o terminal estiver aberto, só em `127.0.0.1`. Quem tiver o endereço pode aprovar
+  comandos: não o passe adiante.
 
 ## Instalar
 
@@ -397,6 +402,8 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
 | `/stackbuilder` · `/runbookbuilder` | as duas páginas no navegador |
+| `/tracker [id]` | esta sessão numa página ao lado do terminal: ao vivo, cada turno passo a passo, e dá para mandar prompt, parar e responder permissões por lá; com um id, abre uma sessão antiga, só para ler |
+| `/trackmode [on\|off]` | `on`: a página do `/tracker` abre sozinha em cada sessão, daí em diante; `off`: só quando você pede |
 | `/jobs [id]` | os comandos, os CLIs e os runbooks em segundo plano; `/jobs b1` acompanha um ao vivo, com a saída inteira (`/jobs stop b1`, `/jobs stop all`) |
 | `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
 | `/mcp__<servidor>__<prompt> [args]` | um prompt de um servidor MCP vai ao modelo, com os argumentos (o `/help` lista os prompts) |
@@ -442,8 +449,8 @@ são em inglês.
 
 ## Desenvolvimento
 
-TypeScript no Bun, sem dependências de execução além das que servem às duas páginas, empacotadas no binário: o React
-e o React Flow do stackbuilder, e o CodeMirror e o Lezer do editor do runbookbuilder. Os provedores são chamados por
+TypeScript no Bun, sem dependências de execução além das que servem às páginas, empacotadas no binário: o React, o
+React Flow do stackbuilder e o CodeMirror e o Lezer do editor do runbookbuilder. Os provedores são chamados por
 HTTP direto (sem SDK); o laço do agente e a tela são do próprio Kli.
 
 ```sh

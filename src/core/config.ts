@@ -93,6 +93,7 @@ export function validateConfig(raw: unknown, source = "config"): Config {
     } catch (e) {
       problems.push(`triage model "${c.triage.model}": ${(e as Error).message}`);
     }
+  if (c.trackmode !== undefined && typeof c.trackmode !== "boolean") problems.push('"trackmode" is true or false');
   problems.push(...sourceProblems(c.sources));
   problems.push(...entropyProblems(c.entropy));
   problems.push(...solverProblems(c.solvers));
@@ -294,6 +295,14 @@ export function setEntropy(config: Config, name: string, url?: string): Config {
     delete next.entropy[name];
     if (!Object.keys(next.entropy).length) delete next.entropy;
   }
+  return validateConfig(next);
+}
+
+/** A copy of the config in which the /tracker page opens with each session, or no more. */
+export function setTrackmode(config: Config, on: boolean): Config {
+  const next = structuredClone(config);
+  if (on) next.trackmode = true;
+  else delete next.trackmode;
   return validateConfig(next);
 }
 
