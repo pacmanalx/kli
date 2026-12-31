@@ -37,6 +37,7 @@ import {
   type RunbookLoader,
   type Token,
 } from "../../core/index.ts";
+import { Goodbye } from "../goodbye.ts";
 import { langContext } from "../lsp.ts";
 import { markerLabel } from "../runbook-view.ts";
 import { flowOf } from "./flow.ts";
@@ -63,7 +64,8 @@ export interface RunbookBuilderOptions {
 export interface RunbookBuilder {
   /** The page's address, with its token. */
   url: string;
-  stop(): void;
+  /** Kli is leaving: the pages hear it, to close themselves when all is saved, and the server goes. */
+  stop(): Promise<void>;
 }
 
 const MODES = ["default", "acceptEdits", "plan"] as const;
@@ -292,10 +294,10 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
 
   // ---------- the server
 
-  const guard = (req: Request): Response | undefined => {
+  const guard = (req: Request, key = req.headers.get("x-kli-token")): Response | undefined => {
     const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
     if (host !== "127.0.0.1" && host !== "localhost") return json({ error: "this page answers on 127.0.0.1 only" }, 403);
-    if (req.headers.get("x-kli-token") !== token) return json({ error: "open the address kli printed: it carries the page's key" }, 403);
+    if (key !== token) return json({ error: "open the address kli printed: it carries the page's key" }, 403);
   };
   const api =
     (handler: (req: Request) => Response | Promise<Response>) =>
@@ -310,13 +312,21 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
     };
   const body = async <T>(req: Request) => (await req.json()) as T;
 
+  const goodbye = new Goodbye();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: options.port ?? 0,
     development: false,
     idleTimeout: 60,
+    websocket: goodbye.websocket,
     routes: {
       "/": page,
+      // open while the page is; a browser sends no headers of ours with it, so the key goes in the address
+      "/api/alive": (req, server) => {
+        const refused = guard(req, new URL(req.url).searchParams.get("t"));
+        if (refused) return refused;
+        return server.upgrade(req) ? undefined : json({ error: "a WebSocket goes here" }, 400);
+      },
       "/api/state": {
         GET: api(() => {
           let model: string | undefined;
@@ -394,5 +404,11 @@ export function startRunbookBuilder(core: Core, options: RunbookBuilderOptions):
     },
     fetch: () => new Response("not found", { status: 404 }),
   });
-  return { url: `http://127.0.0.1:${server.port}/?t=${token}`, stop: () => server.stop(true) };
+  return {
+    url: `http://127.0.0.1:${server.port}/?t=${token}`,
+    stop: async () => {
+      await goodbye.say();
+      await server.stop(true);
+    },
+  };
 }

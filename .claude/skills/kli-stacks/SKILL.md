@@ -442,6 +442,11 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   (`x-kli-token`) e `Host` conferido (um site rebatizado para 127.0.0.1 não passa).
 - **A sessão acompanha:** `onChange` avisa a tela cheia do que a página salvou, renomeou, apagou ou escolheu; a stack
   que responde segue o nome novo, e o `StackRunner` dela recomeça. O servidor para quando a sessão termina.
+- **O adeus** (Kli 1.8.1): a página mantém um WebSocket em `/api/alive` (`src/cli/goodbye.ts` no servidor,
+  `page/goodbye.ts` na página, os dois também do runbookbuilder); ao sair, o `stop()` manda `bye`, espera até 0,3 s, e a
+  página se fecha se não há o que perder (`hasChanges`). Um campo novo que a pessoa edita e salva à parte (como o
+  formulário das fontes) entra nessa conta. É WebSocket porque o navegador só abre seis conexões HTTP por endereço, e um
+  stream por aba travaria o Save. O token vai no endereço: o navegador não manda cabeçalho nosso num WebSocket.
 - **Texto da página em inglês**, como o resto do Kli.
 
 ## 4. Testes

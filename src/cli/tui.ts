@@ -2461,9 +2461,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   // what the model left running in the background stops with Kli
   await workspace.close();
   await runner?.close();
-  builder?.stop();
-  runbookBuilder?.stop();
-  tracker?.stop();
+  await Promise.all([builder?.stop(), runbookBuilder?.stop(), tracker?.stop()]);
   clearInterval(ticker);
   if (following) clearInterval(following.refresh);
   clearTimeout(animation);

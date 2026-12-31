@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } from "../../core/index.ts";
 import { lite } from "../../core/turns.ts";
 import type { Live, LiveState } from "./live.ts";
+import { heardOrLate } from "../goodbye.ts";
 import page from "./page/index.html";
 
 /**
@@ -28,14 +29,17 @@ export interface Tracker {
   follow(trace: Trace): void;
   /** The page for an older session, by its id or the start of it; undefined when there is none. */
   older(id: string): string | undefined;
-  stop(): void;
+  /** The session is over: the pages hear it, to close themselves, and the server goes. */
+  stop(): Promise<void>;
 }
 
 /** What the page gets, one line of JSON each. */
 export type TrackerMessage =
   | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; texts: Record<string, string> }
   | { type: "change"; turns?: Turn[]; live?: LiveState; text?: { node: string; text: string }[]; begin?: boolean }
-  | { type: "tick" };
+  | { type: "tick" }
+  /** Kli left: the page closes. A connection that just drops is a Kli that broke, and the page stays. */
+  | { type: "bye" };
 
 /** How often the page hears of changes. */
 const FLUSH_MS = 80;
@@ -53,6 +57,8 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
   const dir = dirname(first.file);
   const encoder = new TextEncoder();
   const clients = new Set<(line: Uint8Array) => void>();
+  /** Every page open, the older sessions' too: says goodbye and ends its stream. */
+  const pages = new Set<() => void>();
   let trace = first;
   let log = new TurnLog();
   const changed = new Set<Turn>();
@@ -153,10 +159,12 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
     const old = id ? past(id) : undefined;
     if (id && !old) return json({ error: `there is no session ${id}` }, 404);
     let push: (l: Uint8Array) => void = () => {};
+    let bye: () => void = () => {};
     let tick: ReturnType<typeof setInterval>;
     const leave = () => {
       clearInterval(tick);
       clients.delete(push);
+      pages.delete(bye);
     };
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -167,6 +175,14 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
             leave();
           }
         };
+        bye = () => {
+          push(line({ type: "bye" }));
+          leave();
+          try {
+            controller.close();
+          } catch {}
+        };
+        pages.add(bye);
         tick = setInterval(() => push(line({ type: "tick" })), TICK_MS);
         if (old) return push(line({ type: "hello", session: id!, folder: home(old.root), version: options.version, past: true, turns: old.turns.map(lite), live: { busy: false, tools: [] }, texts: {} }));
         // what waits to go is in the hello already
@@ -221,11 +237,15 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
       const found = listSessions(dir, Infinity).find((s) => s.startsWith(id));
       return found === undefined ? undefined : found === trace.id ? url : `${url}&s=${encodeURIComponent(found)}`;
     },
-    stop: () => {
-      clearTimeout(timer);
+    stop: async () => {
+      flush();
       trace.onEvent = undefined;
       live.onChange = live.onBegin = live.onText = undefined;
-      server.stop(true);
+      if (pages.size) {
+        for (const bye of [...pages]) bye();
+        await heardOrLate(server.stop());
+      }
+      await server.stop(true);
     },
   };
 }

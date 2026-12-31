@@ -4,6 +4,7 @@ import { Background, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlo
 import "@xyflow/react/dist/style.css";
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { goodbyeText, onGoodbye } from "../../stackbuilder/page/goodbye.ts";
 import type { FlowEdge, FlowNode } from "../flow.ts";
 import { createEditor, goTo, setText, showAnalysis, showRunning, type Analysis as EditorAnalysis } from "./editor.ts";
 
@@ -551,6 +552,20 @@ function App() {
   const seq = useRef(0);
   const dirty = !!saved && text !== saved.source;
 
+  // kli left: the page closes when all is saved, and stays with what was not. In the editor's panel, the extension
+  // stops the server and closes the panel
+  const [ended, setEnded] = useState(false);
+  const [copied, setCopied] = useState<{ text: string; failed?: boolean }>();
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  useEffect(() => {
+    if (embedded) return;
+    return onGoodbye(token, () => {
+      setEnded(true);
+      if (!dirtyNow.current) window.close();
+    });
+  }, []);
+
   const analyze = useCallback(async (source: string) => {
     const p = pathRef.current;
     if (!p) return;
@@ -749,7 +764,7 @@ function App() {
           {path ?? "no runbook open"}
           {dirty && <span className="dot" title="changes not saved" />}
         </div>
-        <button className="primary" disabled={!dirty} onClick={() => void save()} title="Cmd/Ctrl+S">
+        <button className="primary" disabled={ended || !dirty} onClick={() => void save()} title="Cmd/Ctrl+S">
           Save
         </button>
         {a && (
@@ -761,7 +776,16 @@ function App() {
         <div className="spacer" />
         <span className="meta">{state?.root}</span>
       </header>
-      {notice && (
+      {ended ? (
+        <div className="notice" role="status">
+          <span>{goodbyeText(dirty)}</span>
+          {dirty && (
+            <button onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied({ text }), () => setCopied({ text, failed: true }))}>
+              {copied?.text !== text ? "Copy the text" : copied.failed ? "Not copied: select it in the editor and copy" : "Copied"}
+            </button>
+          )}
+        </div>
+      ) : notice && (
         <div className="notice">
           <span>{notice.text}</span>
           {notice.actions?.map(([label, act]) => (

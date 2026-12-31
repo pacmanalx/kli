@@ -154,6 +154,15 @@ export function parseRefs(text: string): string[] {
   return text.split(/[,\s]+/).map((r) => r.trim()).filter(Boolean);
 }
 
+/** What a new stack starts as, to tell one nobody touched from one with changes. */
+export const blankOf = (name: string, stack: StackConfig): string => JSON.stringify([name, cleanStack(stack)]);
+
+/** Whether closing the page would lose something of the stack; a new one still as it was made has nothing to lose. */
+export function hasChanges(d: { name: string; stack: StackConfig; saved?: string; blank?: string }, stacks: Record<string, StackConfig>): boolean {
+  if (!d.saved) return blankOf(d.name, d.stack) !== d.blank;
+  return d.saved !== d.name || JSON.stringify(cleanStack(d.stack)) !== JSON.stringify(cleanStack(stacks[d.saved] ?? { nodes: {} }));
+}
+
 /** The stack as it is saved: every node cleaned, no empty description or purpose, and only the settings for writing that say something. */
 export function cleanStack(stack: StackConfig): StackConfig {
   const out: StackConfig = { nodes: Object.fromEntries(Object.entries(stack.nodes).map(([k, n]) => [k, cleanNode(n)])) };

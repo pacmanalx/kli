@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addGround, addNode, cleanNode, cleanStack, connect, disconnect, layout, outputsOf, removeNode, renameNode, updateNode } from "../src/cli/stackbuilder/graph.ts";
+import { addGround, addNode, cleanNode, cleanStack, connect, disconnect, hasChanges, blankOf, layout, outputsOf, removeNode, renameNode, updateNode } from "../src/cli/stackbuilder/graph.ts";
 import { startBuilder, type Builder } from "../src/cli/stackbuilder/server.ts";
 import { putSource, putStack, removeSource, removeStack } from "../src/core/config.ts";
 import { Core, loadConfig } from "../src/core/index.ts";
@@ -15,6 +15,18 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const two: StackConfig = { nodes: { a: { model: "mac/o/a" }, b: { model: "mac/o/b" }, j: { model: "mac/o/a", from: ["a", "b"] } } };
 
 // ---------- the graph's edits ----------
+
+test("a new stack nobody touched has no changes to lose; an edit, a rename or one the config does not have does", () => {
+  const stack: StackConfig = { nodes: { first: { model: "m" } } };
+  const blank = blankOf("stack", stack);
+  expect(hasChanges({ name: "stack", stack, blank }, {})).toBe(false);
+  expect(hasChanges({ name: "other", stack, blank }, {})).toBe(true);
+  expect(hasChanges({ name: "stack", stack: { nodes: { first: { model: "n" } } }, blank }, {})).toBe(true);
+  expect(hasChanges({ name: "two", saved: "two", stack: two }, { two })).toBe(false);
+  expect(hasChanges({ name: "2", saved: "two", stack: two }, { two })).toBe(true);
+  expect(hasChanges({ name: "two", saved: "two", stack: removeNode(two, "b") }, { two })).toBe(true);
+  expect(hasChanges({ name: "two", saved: "two", stack: two }, {})).toBe(true);
+});
 
 test("the layout puts the nodes that get the prompt in the first column and each join after its inputs", () => {
   const at = layout({ nodes: { ...two.nodes, v: { model: "m", role: "verify", from: ["j"] } } });

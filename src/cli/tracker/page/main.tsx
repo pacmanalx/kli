@@ -37,7 +37,8 @@ interface Session {
   live: LiveState;
   texts: Record<string, string>;
 }
-type Link = { state: "connecting" | "open" | "lost"; error?: string };
+/** ended: Kli left and said so; lost: it stopped answering. */
+type Link = { state: "connecting" | "open" | "lost" | "ended"; error?: string };
 /** What was seen arriving in each turn, by its start: the trace keeps only each call's total. */
 const samples = new Map<number, Sample[]>();
 
@@ -46,7 +47,7 @@ function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
     paint(m.turns);
     return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, texts: m.texts };
   }
-  if (m.type === "tick" || !s) return s;
+  if (m.type === "tick" || m.type === "bye" || !s) return s;
   const next = { ...s };
   if (m.turns) {
     next.turns = [...s.turns];
@@ -93,7 +94,11 @@ function useSession(): [Session | undefined, Link] {
             if (done) break;
             const lines = (rest + value).split("\n");
             rest = lines.pop()!;
-            for (const l of lines) hear(JSON.parse(l) as TrackerMessage);
+            for (const l of lines) {
+              const m = JSON.parse(l) as TrackerMessage;
+              if (m.type === "bye") return setLink({ state: "ended" });
+              hear(m);
+            }
           }
         } catch {}
         if (stop.signal.aborted) return;
@@ -179,10 +184,19 @@ function useSide(theme: Theme): Side {
   return { body, blocked, open };
 }
 
+const ENDED = "The session ended in the terminal: you can close this tab.";
+
 function App() {
   const [session, link] = useSession();
   const [theme, setTheme] = useState(() => themeIn(document.cookie));
   const side = useSide(theme);
+  const ended = link.state === "ended";
+  useEffect(() => {
+    if (!ended) return;
+    side.body?.ownerDocument.defaultView?.close();
+    // a browser may keep a tab it did not open from a page: then the page stays, and says the session ended
+    window.close();
+  }, [ended]);
   const wear = (t: Theme) => {
     document.cookie = themeCookie(t);
     dress(document, t);
@@ -193,7 +207,9 @@ function App() {
     <div className="empty">
       {side.body && createPortal(<p className="none muted">No turns yet.</p>, side.body)}
       <b>kli tracker</b>
-      {!session || (link.state === "lost" && !session.past) ? (
+      {ended ? (
+        <p>{ENDED}</p>
+      ) : !session || (link.state === "lost" && !session.past) ? (
         <p>{link.state === "lost" ? (link.error ?? "Kli is not answering. This page lives while the session is open in the terminal: type /tracker there again.") : "Connecting to the session…"}</p>
       ) : (
         <>
@@ -280,7 +296,9 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
         <select className="btn" aria-label="Colors" title="Colors" value={theme} onChange={(e) => onTheme(e.target.value as Theme)}>
           {Object.entries(THEMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        {session.past ? (
+        {link.state === "ended" ? (
+          <span className="muted" role="status">{ENDED}</span>
+        ) : session.past ? (
           <span className="muted">older session</span>
         ) : link.state !== "open" ? (
           <span className="s-bad" role="status">✕ kli is not answering</span>
@@ -323,7 +341,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
           </section>
         </div>
       </main>
-      {!session.past && <Foot session={session} />}
+      {!session.past && link.state !== "ended" && <Foot session={session} />}
       {side.body && createPortal(<TurnList key={session.id} turns={turns} current={turn.id} now={now} onPick={pick} />, side.body)}
     </div>
   );
