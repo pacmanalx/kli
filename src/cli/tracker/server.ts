@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } from "../../core/index.ts";
 import { lite } from "../../core/turns.ts";
-import type { Live, LiveState, LiveTerminal } from "./live.ts";
+import type { JobOutput, Live, LiveJobs, LiveState, LiveTerminal } from "./live.ts";
 import { heardOrLate } from "../goodbye.ts";
 import { QUERY_MAX, QUERY_MIN, search } from "./search.ts";
 import page from "./page/index.html";
@@ -25,6 +25,15 @@ export interface TrackerOptions {
   keys: (keys: string[]) => string | undefined;
   /** Stops the turn, as Esc does; false when nothing runs. */
   stop: () => boolean;
+  /** What runs in the background: what /jobs and Ctrl+B do in the terminal, also during an answer. */
+  jobs: {
+    list: () => LiveJobs;
+    output: (id: string) => JobOutput | undefined;
+    /** Stops one, or "all" that run; gives the ids of what it stops. */
+    stop: (id: string) => string[];
+    /** Ctrl+B; a text says why nothing went. */
+    send: () => string | undefined;
+  };
 }
 
 export interface Tracker {
@@ -39,8 +48,8 @@ export interface Tracker {
 
 /** What the page gets, one line of JSON each. */
 export type TrackerMessage =
-  | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; terminal: LiveTerminal; texts: Record<string, string>; sent: string[] }
-  | { type: "change"; turns?: Turn[]; live?: LiveState; terminal?: LiveTerminal; text?: { node: string; text: string }[]; begin?: boolean; /** Sent since the last message. */ sent?: string[] }
+  | { type: "hello"; session: string; folder?: string; version: string; past: boolean; turns: Turn[]; live: LiveState; terminal: LiveTerminal; texts: Record<string, string>; sent: string[]; /** None in an older session. */ jobs?: LiveJobs }
+  | { type: "change"; turns?: Turn[]; live?: LiveState; terminal?: LiveTerminal; jobs?: LiveJobs; text?: { node: string; text: string }[]; begin?: boolean; /** Sent since the last message. */ sent?: string[] }
   | { type: "tick" }
   /** Kli left: the page closes. A connection that just drops is a Kli that broke, and the page stays. */
   | { type: "bye" };
@@ -52,6 +61,8 @@ const KEYS_MAX = 100_000;
 /** How often the page hears of changes. */
 const FLUSH_MS = 80;
 const TICK_MS = 5000;
+/** How often what runs in the background is looked at, while a page is open: nothing draws the terminal for it. */
+const JOBS_MS = 300;
 
 function logOf(dir: string, id: string): TurnLog {
   const log = new TurnLog();
@@ -102,8 +113,19 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
     began = liveChanged = terminalChanged = false;
   };
   const soon = () => void (timer ??= setTimeout(flush, FLUSH_MS));
+  /** The jobs as the pages have them. */
+  let jobsSaid = "";
+  const sayJobs = () => {
+    if (!clients.size) return;
+    const jobs = options.jobs.list();
+    const now = JSON.stringify(jobs);
+    if (now === jobsSaid) return;
+    jobsSaid = now;
+    send({ type: "change", jobs });
+  };
+  const jobsTimer = setInterval(sayJobs, JOBS_MS);
   const home = (path?: string) => path?.replace(homedir(), "~");
-  const hello = (): TrackerMessage => ({ type: "hello", session: trace.id, folder: home(options.root), version: options.version, past: false, turns: log.turns.map(lite), live: live.state, terminal: live.terminal, texts: live.texts, sent: live.sent });
+  const hello = (): TrackerMessage => ({ type: "hello", session: trace.id, folder: home(options.root), version: options.version, past: false, turns: log.turns.map(lite), live: live.state, terminal: live.terminal, texts: live.texts, sent: live.sent, jobs: options.jobs.list() });
 
   const follow = (next: Trace) => {
     trace.onEvent = undefined;
@@ -209,6 +231,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
         if (old) return push(line({ type: "hello", session: id!, folder: home(old.root), version: options.version, past: true, turns: old.turns.map(lite), live: { busy: false, tools: [] }, terminal: {}, texts: {}, sent: [] }));
         // what waits to go is in the hello already
         flush();
+        sayJobs();
         push(line(hello()));
         clients.add(push);
       },
@@ -268,6 +291,30 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
         }),
       },
       "/api/stop": { POST: api(() => (options.stop() ? json({ ok: true }) : json({ error: "nothing is running" }, 409))) },
+      "/api/job": {
+        GET: api((_, params) => {
+          const got = options.jobs.output(params.get("id") ?? "");
+          if (!got) return json({ error: "that job is gone" }, 404);
+          // the page has it already: a long output does not come again for nothing
+          return json(got.version === params.get("have") ? { version: got.version } : got);
+        }),
+      },
+      "/api/job/stop": {
+        POST: api(async (req) => {
+          const { id } = (await req.json()) as { id?: unknown };
+          if (typeof id !== "string" || !id) return json({ error: "which job?" }, 400);
+          const stopping = options.jobs.stop(id);
+          sayJobs();
+          return stopping.length ? json({ stopping }) : json({ error: id === "all" ? "nothing is running in the background" : `${id} is not running` }, 409);
+        }),
+      },
+      "/api/background": {
+        POST: api(() => {
+          const no = options.jobs.send();
+          sayJobs();
+          return no ? json({ error: no }, 409) : json({ ok: true });
+        }),
+      },
       "/api/answer": {
         POST: api(async (req) => {
           const { id, answer } = (await req.json()) as { id?: unknown; answer?: unknown };
@@ -287,6 +334,7 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
       return found === undefined ? undefined : found === trace.id ? url : `${url}&s=${encodeURIComponent(found)}`;
     },
     stop: async () => {
+      clearInterval(jobsTimer);
       flush();
       trace.onEvent = undefined;
       live.onChange = live.onTerminal = live.onBegin = live.onSent = live.onText = undefined;

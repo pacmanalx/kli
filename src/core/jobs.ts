@@ -105,6 +105,18 @@ export class Job {
     return this.plain.text;
   }
 
+  /** How much it printed so far: it grows with each piece of output. */
+  get printed(): number {
+    return this.dropped + this.text.length;
+  }
+
+  /** The end of output(), from about `max` characters on and at the start of a line; `cut`: some of it was left out. */
+  end(max: number): { text: string; cut: boolean } {
+    if (this.text.length <= max) return { text: this.output(), cut: this.dropped > 0 };
+    const last = this.text.slice(-max);
+    return { text: plainText(last.slice(last.indexOf("\n") + 1)), cut: true };
+  }
+
   /** What it printed since the last call: what BashOutput gives. */
   unread(): string {
     const from = Math.max(0, this.shown - this.dropped);

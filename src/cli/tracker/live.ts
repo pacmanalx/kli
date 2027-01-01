@@ -49,6 +49,43 @@ export interface LiveTerminal {
   lent?: string;
 }
 
+/** Something in the background, in the page's list: a command (b1), a CLI agent (a1) or a runbook (r1). */
+export interface LiveJob {
+  id: string;
+  kind: "command" | "agent" | "runbook";
+  /** The command, "mac/claude (CLI agent)", "runbook docs (topic=x)". */
+  what: string;
+  /** What the person asked a CLI agent. */
+  asked?: string;
+  /** ms since 1970. */
+  started: number;
+  state: "running" | "ok" | "stopped" | "failed";
+  /** How it ended: "exited with code 0 after 4.2s". */
+  status?: string;
+  /** The last lines of what it printed or said. */
+  tail: string[];
+}
+
+export interface LiveJobs {
+  list: LiveJob[];
+  /** What Ctrl+B would send to the background now; none = nothing. */
+  sendable?: string;
+}
+
+/** What a job printed, for the page that has it open. */
+export interface JobOutput {
+  /** Another one when there is something new. */
+  version: string;
+  /** A command's output, what a CLI agent said, what a runbook that ended returned. */
+  text?: string;
+  /** The text is markdown. */
+  markdown?: boolean;
+  /** A runbook's tree, as the terminal draws it. */
+  rows?: string[];
+  /** The start was left out: it is too long. */
+  cut?: boolean;
+}
+
 /** The most of a diff the page gets. */
 const DIFF_LINES = 400;
 const diffText = (diff: DiffLine[]) =>

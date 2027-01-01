@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Live } from "../src/cli/tracker/live.ts";
+import { Live, type LiveJobs } from "../src/cli/tracker/live.ts";
 import { askedLines, clickKeys, columns, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
 import { clay } from "../src/cli/output.ts";
 import { pickerRows } from "../src/cli/picker.ts";
@@ -273,7 +273,7 @@ function open(more: Partial<Parameters<typeof startTracker>[1]> = {}) {
   const sessions = mkdtempSync(join(dir, "t-"));
   const live = new Live();
   const trace = new Trace(sessions, { user: "t", surface: "test" });
-  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, keys: () => undefined, stop: () => false, ...more });
+  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, keys: () => undefined, stop: () => false, jobs: { list: () => ({ list: [] }), output: () => undefined, stop: () => [], send: () => "nothing" }, ...more });
   const url = tracker.url;
   const headers = { "x-kli-token": new URL(url).searchParams.get("t")!, "content-type": "application/json" };
   const call = (path: string, body?: unknown) => fetch(new URL(path, url), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
@@ -440,6 +440,44 @@ test("a permission is answered once, by the page or the terminal, whichever come
   put({ kind: "edits" });
   expect((await call("/api/answer", { id: id + 1, answer: "yes" })).status).toBe(409);
   expect(answers).toEqual(["yes", "no"]);
+});
+
+test("the page hears of the jobs by itself, asks for the output of one, stops it and sends what is at work, also during an answer", async () => {
+  let list: LiveJobs = { list: [] };
+  const stopped: string[] = [];
+  let outputs = 0;
+  const { call, live, url } = open({
+    jobs: {
+      list: () => list,
+      output: (id) => (id === "b1" ? (outputs++, { version: "3", text: "up\n" }) : undefined),
+      stop: (id) => (id === "b1" || id === "all" ? (stopped.push(id), ["b1"]) : []),
+      send: () => (list.sendable ? ((list = { list: list.list }), undefined) : "nothing to send"),
+    },
+  });
+  const page = await listen(call);
+  expect(await page.next()).toMatchObject({ type: "hello", jobs: { list: [] } });
+  live.begin();
+  expect(await page.next()).toMatchObject({ type: "change", live: { busy: true } });
+  // nothing in the terminal says so: the server looks
+  list = { list: [{ id: "b1", kind: "command", what: "bun dev", started: 1, state: "running", tail: ["up"] }], sendable: "sleep 9" };
+  expect(await page.next()).toEqual({ type: "change", jobs: list });
+
+  expect(await (await call("/api/job?id=b1&have=")).json()).toEqual({ version: "3", text: "up\n" });
+  expect(await (await call("/api/job?id=b1&have=3")).json()).toEqual({ version: "3" });
+  expect((await call("/api/job?id=b7")).status).toBe(404);
+  expect(await (await call("/api/job/stop", { id: "b1" })).json()).toEqual({ stopping: ["b1"] });
+  expect((await call("/api/job/stop", { id: "b7" })).status).toBe(409);
+  expect((await call("/api/job/stop", {})).status).toBe(400);
+  expect((await call("/api/background", {})).status).toBe(200);
+  expect((await page.next() as { jobs: LiveJobs }).jobs.sendable).toBeUndefined();
+  expect((await call("/api/background", {})).status).toBe(409);
+
+  // without the key, nothing is read nor stopped
+  const before = outputs;
+  for (const [path, method] of [["/api/job?id=b1", "GET"], ["/api/job/stop", "POST"], ["/api/background", "POST"]] as const)
+    expect((await fetch(new URL(path, url), { method, ...(method === "POST" && { body: '{"id":"all"}' }) })).status).toBe(403);
+  expect([stopped, outputs]).toEqual([["b1"], before]);
+  await page.close();
 });
 
 test("/new shows the new session, and an older one opens by the start of its id, to read", async () => {

@@ -130,6 +130,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
     a ferramenta já devolveu o id ao modelo. A vista não muda o que o modelo ouve: o fim de um job com ela aberta
     acorda o modelo quando ela fecha. A saída do `Job` limpa (`output()`) fica guardada até chegar mais: a vista a pede
     a cada quadro;
+  - **a janela Jobs do `/tracker`** (Kli 1.12.0) lista, acompanha e para os mesmos jobs pela mesma `JobsList`
+    (`src/cli/jobs-list.ts`), também durante uma resposta. O servidor olha a lista a cada 300 ms com uma página aberta
+    (`JOBS_MS`), porque um job que imprime não redesenha o terminal; a saída só vai quando o job está aberto, pelo fim
+    (`PAGE_OUTPUT`) e só se mudou (`version`). O Ctrl+B dos dois lados é o `toBackground`, e o `sendable` diz o que
+    iria. Os runbooks que terminaram ficam na lista (`BackgroundRunbook.result`), como os comandos;
   - **um CLI no `/jobs` (`a1`) diz o que se pediu e mostra o markdown** (Kli 1.2.0, 12/12/2026: três CLIs iguais,
     `mac/claude (CLI agent)`, numa tarefa de verdade): o pedido do turno (`asked`, que a tela põe no `adoptLater`, numa
     linha) vem depois de um `›`, e o fim do que ele disse passa pelo `markdown.ts` (`agentListed` em `job-view.ts`, com

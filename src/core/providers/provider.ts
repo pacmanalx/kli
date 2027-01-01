@@ -68,6 +68,9 @@ export interface CliJobLike {
   id: string;
   readonly provider: string;
   readonly command: string;
+  /** ms since 1970. */
+  readonly started: number;
+  readonly ended?: number;
   /**
    * What the person asked in the turn it came from, in one line (the screen that keeps it says): the CLI agents in
    * /jobs all have the same name, and this tells them apart.

@@ -859,6 +859,11 @@ export class Workspace {
     return f.job;
   }
 
+  /** The command a Bash call is waiting for: what Ctrl+B would move. */
+  get waitedCommand(): string | undefined {
+    return this.foreground?.job.command;
+  }
+
   /** Whether a Bash call is waiting for its command (Ctrl+B would move it). */
   get waitingForCommand(): boolean {
     return !!this.foreground;

@@ -1584,7 +1584,7 @@ foreach (d in achadas)
   - **Esc** para;
   - **Ctrl+B** manda o runbook para o segundo plano (`r1`), a pessoa fica com o prompt, o `/jobs` o lista, o
     `/jobs r1` mostra a árvore dele ao vivo (o `k` para) e o `/jobs stop r1` para. Quando ele acaba, o Kli avisa e
-    mostra o que ele fez.
+    mostra o que ele fez; ele fica no `/jobs`, com o que devolveu, até o Kli fechar (Kli 1.12.0).
 
   O `return` entra na conversa como a resposta do runbook, e o modelo fica sabendo com a próxima mensagem: dá para
   seguir falando sobre ele. A permissão é a da tela (o `write` pergunta como o Write), e um `env.mode` do runbook vale
@@ -2806,7 +2806,7 @@ sessions`). Funciona também com uma resposta em andamento.
   sozinho diz como está. Fica na configuração (`"trackmode": true`), então vale para todas as pastas que usam essa
   configuração. O `/new` não abre outra: a mesma página passa para a sessão nova. O `kli -p` e o `kli run` não abrem.
 - **Fecha com o Kli:** ao sair (`/exit`, `/quit`, Ctrl+D ou Ctrl+C na linha vazia), as abas do `/tracker` daquela sessão
-  se fecham, com a janela **Turns** e as de sessões antigas abertas por ela (Kli 1.8.1). Se o navegador não deixar a
+  se fecham, com as janelas **Turns** e **Jobs** e as de sessões antigas abertas por ela (Kli 1.8.1). Se o navegador não deixar a
   página se fechar, ela avisa que a sessão terminou. Se o Kli cair, ou o terminal for fechado à força, a aba fica e diz
   que ele não responde. As páginas do `/stackbuilder` e do `/runbookbuilder` também se fecham, quando está tudo salvo.
 - **O que mostra:** os instrumentos (tokens, tokens por segundo, tempo, custo), a trilha dos turnos, o palco (o modelo
@@ -2833,6 +2833,20 @@ sessions`). Funciona também com uma resposta em andamento.
   falhou ou foi parado. Clicar num prompt (ou as setas, nela) troca o turno na página. É para as sessões longas, em que
   a trilha fica apertada. Ela é desenhada pela página, sem outra ligação com o Kli, e fecha junto. Se o navegador
   bloquear a janela, a página avisa.
+- **O que roda em segundo plano** (Kli 1.12.0): o botão **Jobs** abre outra janela separada, com os comandos (`b1`), os
+  CLIs (`a1`) e os runbooks (`r1`), os mesmos do `/jobs`. O botão diz quantos estão rodando.
+  - **A lista** traz cada um com o estado, o tempo, o que é (de um CLI, também o que se pediu) e as 3 últimas linhas. Os
+    que rodam vêm primeiro; os que terminaram ficam embaixo até o Kli fechar, também depois do `/new`.
+  - **Clicar num deles** mostra a saída enquanto ela vem. A vista segue o fim, e para de seguir quando se rola para
+    cima; **Follow the end** volta a seguir. De um runbook aparecem a árvore e, no fim, o que ele devolveu. O que um
+    CLI diz só chega quando o turno dele acaba, como no `/jobs a1`. De uma saída muito longa vêm os últimos 200 mil
+    caracteres, e a página avisa.
+  - **Stop** para um, **Stop all** para todos, depois de confirmar na própria janela, e **Copy** copia o que está na
+    tela. Esc volta para a lista, sem parar nada.
+  - **Send to background** é o Ctrl+B do terminal: aparece ao lado do **Stop** e na janela só enquanto há o que mandar.
+  - **Vale durante uma resposta,** ao contrário do `/jobs` digitado na página, e a janela não ocupa o lugar do prompt: o
+    modelo é avisado do fim de um job mesmo com ela aberta. Parar um comando também o avisa, como o `/jobs stop`.
+  - Uma sessão antiga não tem o botão. Trazer um job de volta ao primeiro plano não existe, na página nem no terminal.
 - **A busca** (Kli 1.10.0): o botão **Search**, ou ⌘K no Mac e Ctrl+K nos outros, procura na sessão inteira: os
   prompts, as respostas, os erros, o que entrou e o que saiu de cada passo e, num runbook, as perguntas e as tarefas.
   - Não diferencia maiúsculas nem acentos (`relatorio` acha `Relatório`), e procura o texto como foi escrito, não
@@ -2869,8 +2883,8 @@ sessions`). Funciona também com uma resposta em andamento.
     depois do `/new`.
   - **O campo cresce com o texto** (Kli 1.11.1), até 8 linhas, como no terminal; daí em diante ele rola. Contam também
     as linhas que a largura quebra, não só as do Shift+Enter, e a altura se refaz quando a janela muda de largura.
-  - **Só no terminal, por ora:** as outras teclas do prompt de lá, que são o Ctrl+B (mandar para o segundo plano), o
-    Shift+Tab (o modo de permissão) e o menu do `@` (o `@arquivo` escrito inteiro funciona).
+  - **Só no terminal, por ora:** as outras teclas do prompt de lá, que são o Shift+Tab (o modo de
+    permissão) e o menu do `@` (o `@arquivo` escrito inteiro funciona). O Ctrl+B é o botão **Send to background**.
 - **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
   ou respondido no outro, e um rascunho no prompt do terminal fica lá quando a página manda o dela. Se os dois mandam
   no mesmo instante, entra um só, e o texto recusado da página continua no campo. O terminal precisa ficar aberto.
