@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Live } from "../src/cli/tracker/live.ts";
-import { askedLines, clickKeys, columns, pieces, readInput, recall, seen, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { askedLines, clickKeys, columns, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
 import { clay } from "../src/cli/output.ts";
 import { pickerRows } from "../src/cli/picker.ts";
 import { paint, TOKENS } from "../src/cli/theme.ts";
@@ -364,6 +364,19 @@ test("↑ and ↓ on the page go through what was sent, and what was being typed
   // one sent in the terminal meanwhile does not move it
   expect(recall([...sent, "!ls"], one.place, 1, one.text)!.text).toBe("!ls");
   expect(recall(sent, one.place, 1, "/status changed")).toEqual({ text: "draft" });
+});
+
+test("the browser tab begins with the folder's name, and an older session says which one", () => {
+  const session = { id: "20270101-1000", past: false };
+  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop" })).toBe("shop · ~/dev · kli tracker");
+  expect(tabTitle("turns", { ...session, folder: "~/dev/shop/" })).toBe("shop · ~/dev · kli turns");
+  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop", past: true })).toBe("shop · 20270101-1000 · ~/dev · kli tracker");
+  expect(tabTitle("tracker", { ...session, folder: "/srv" })).toBe("srv · / · kli tracker");
+  expect(tabTitle("tracker", { ...session, folder: "~" })).toBe("~ · kli tracker");
+  expect(tabTitle("tracker", { ...session, folder: "/" })).toBe("/ · kli tracker");
+  // a session from before 1.8.0 did not keep its folder
+  expect(tabTitle("tracker", { ...session, past: true })).toBe("20270101-1000 · kli tracker");
+  expect(tabTitle("tracker")).toBe("kli tracker");
 });
 
 test("the page gets the terminal's menu and what Kli said, in its rows, and its keys go back", async () => {

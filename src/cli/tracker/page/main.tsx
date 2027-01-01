@@ -7,7 +7,7 @@ import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../sea
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, recall, secs, seen, short, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -146,12 +146,15 @@ function dress(doc: Document, theme: Theme): void {
 /** The turns' own window: a page of this one, drawn from here, so it knows what this one knows. */
 interface Side { body?: HTMLElement; blocked: boolean; open: () => Promise<void> }
 
-function useSide(theme: Theme): Side {
+function useSide(theme: Theme, title: string): Side {
   const [body, setBody] = useState<HTMLElement>();
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
     if (body) dress(body.ownerDocument, theme);
   }, [body, theme]);
+  useEffect(() => {
+    if (body) body.ownerDocument.title = title;
+  }, [body, title]);
   useEffect(() => {
     const win = body?.ownerDocument.defaultView;
     if (!win) return;
@@ -172,7 +175,7 @@ function useSide(theme: Theme): Side {
     setBlocked(!win);
     if (!win) return;
     const doc = win.document;
-    doc.title = "Turns · kli";
+    doc.title = title;
     doc.documentElement.lang = "en";
     const styles: Promise<unknown>[] = [];
     for (const node of document.querySelectorAll<HTMLElement>("link[rel=stylesheet], style")) {
@@ -195,7 +198,9 @@ const ENDED = "The session ended in the terminal: you can close this tab.";
 function App() {
   const [session, link] = useSession();
   const [theme, setTheme] = useState(() => themeIn(document.cookie));
-  const side = useSide(theme);
+  const side = useSide(theme, tabTitle("turns", session));
+  const title = tabTitle("tracker", session);
+  useEffect(() => void (document.title = title), [title]);
   const ended = link.state === "ended";
   useEffect(() => {
     if (!ended) return;
@@ -212,7 +217,8 @@ function App() {
   return (
     <div className="empty">
       {side.body && createPortal(<p className="none muted">No turns yet.</p>, side.body)}
-      <b>kli tracker</b>
+      <Name version={session?.version} />
+      {session?.folder && <p className="muted">{session.folder}</p>}
       {ended ? (
         <p>{ENDED}</p>
       ) : !session || (link.state === "lost" && !session.past) ? (
@@ -225,6 +231,11 @@ function App() {
       )}
     </div>
   );
+}
+
+/** The page's name, with the version of the Kli it belongs to. */
+function Name({ version }: { version?: string }) {
+  return <span className="name"><b>kli tracker</b>{version && <span className="muted" title={`Kli ${version}, the one open in the terminal`}> {version}</span>}</span>;
 }
 
 type Replay = { t: number; playing: boolean; speed: number };
@@ -320,7 +331,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
   return (
     <div className="app">
       <header className="top">
-        <b>kli tracker</b>
+        <Name version={session.version} />
         <span className="grow muted" title={`session ${session.id}`}>{session.folder ?? "folder not kept"} · {session.id}</span>
         {side.blocked && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
         <button className="btn" aria-expanded={query !== null} onClick={() => (query === null ? seek() : unseek())} title={`Search the whole session (${MAC ? "⌘K" : "Ctrl+K"})`}>Search</button>
