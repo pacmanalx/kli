@@ -408,6 +408,7 @@ servers by itself, here or over SSH.
 | `/trackmode [on\|off]` | `on`: the `/tracker` page opens by itself with each session, from now on; `off`: only when you ask |
 | `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
 | `/folder [path]` | go to another folder: a list to walk through (→ looks inside, ← goes up, Enter chooses), and Kli starts again there with a new session, as if you had run it in that folder; `/folder ~/dev/site` goes at once |
+| `/timemachine [id]` | the sessions of every folder, the last one used first: type to find one by anything you wrote in it, and Enter goes on with it where it stopped, in its folder, with its conversation (`m` merges it into the session on screen instead; → opens it in the browser, to read); an id goes at once |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
 | `/mcp__<server>__<prompt> [args]` | a prompt of an MCP server goes to the model, with its arguments (`/help` lists them) |

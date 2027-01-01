@@ -114,7 +114,7 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/tracker` abre a sessão numa página ao lado do terminal (ver "A sessão numa página: `/tracker`"), e `/trackmode on` faz isso sozinho em cada sessão; `/folder` leva o Kli a outra pasta (abaixo); `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/tracker` abre a sessão numa página ao lado do terminal (ver "A sessão numa página: `/tracker`"), e `/trackmode on` faz isso sozinho em cada sessão; `/folder` leva o Kli a outra pasta e `/timemachine` continua uma sessão de antes (abaixo); `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; `@caminho` põe um arquivo ou uma pasta na mensagem, e `@servidor:endereço`, um recurso MCP (abaixo); Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 o prompt edita como o do Claude Code (abaixo).
 
@@ -162,6 +162,44 @@ pasta escolhida"). O `/folder` abre a lista das pastas a partir da atual: ↑/�
 - **A página do `/tracker`,** se estava aberta, abre de novo para a sessão nova: cada sessão tem o próprio endereço.
 - **Durante uma resposta** ele não vale, como os outros comandos. Ao sair do Kli, o terminal está na pasta em que você o
   abriu: um programa não muda a pasta do shell.
+
+**Continuar uma sessão de antes: `/timemachine`** (01/01/2027, Kli 1.15.0, pedido do Alexandre: "uma ferramenta para
+listarmos sessões e continuarmos a que quisermos"). Lista as sessões de todas as pastas, a última usada primeiro, com o
+que se pediu, a pasta, quando, os turnos e o modelo. ↑/↓ e digitar acham uma: o filtro procura em **todos os prompts** dela,
+na pasta, no modelo e no id. Enter continua a sessão, → a abre no navegador para ler (o `/tracker <id>`) e Esc
+desiste. O `/timemachine 20270101-1438` vai direto. `m` junta a sessão escolhida à atual (abaixo).
+- **Continuar é no mesmo arquivo:** o rastro cresce com um evento `resume`, e o id é o mesmo. Abrir uma sessão e não
+  pedir nada não muda o arquivo (a não ser que um servidor MCP se conecte, o que fica registrado).
+- **A conversa é refeita a partir do rastro:** os prompts, as respostas e as ferramentas do Kli, com a entrada e a
+  saída. Como na sessão, fica de fora um prompt que terminou sem resposta (um erro, um Esc). De uma stack entra o que ela
+  respondeu, e os nós ouvem os 5 últimos turnos. A tela imprime os 10 últimos turnos, com as ferramentas de cada um numa
+  linha; o `/tracker` tem a sessão inteira.
+- **O resto é de agora,** porque a troca é a do `/folder`: o Kli recomeça na pasta daquela sessão, com as instruções, a
+  configuração, o modelo e os servidores MCP de hoje. O que foi permitido antes é perguntado de novo, e o que roda em
+  segundo plano para (a lista avisa).
+- **O que o rastro não tem não volta:** o conteúdo de um `@arquivo` (o modelo é avisado de que precisa ler de novo), o
+  meio de uma saída acima de 20 mil caracteres e, antes da 1.8.0, a saída das ferramentas e a pasta. Uma sessão sem
+  pasta continua na pasta atual; uma cuja pasta sumiu também, depois de um segundo Enter. Com `"sessions": { "content":
+  false }` não há o que continuar, e a lista diz isso.
+- **Não aparecem** as rodadas de runbook sozinhas (`kli run`), que não são conversa: o `/tracker <id>` as abre.
+- **Uma sessão aberta em outro terminal também está na lista,** e o Kli não sabe que ela está aberta. Continuá-la aqui
+  põe as duas conversas no mesmo rastro: feche a outra antes.
+
+**Juntar uma sessão à atual: `m` no `/timemachine`** (01/01/2027, Kli 1.15.0, pedido do Alexandre: "o resultado final é a
+sessão atual"). A conversa da sessão escolhida entra na que está na tela, que continua com o mesmo id, na mesma pasta e
+com as mesmas permissões. A outra não muda e segue na lista. Nada recomeça, e o que roda em segundo plano continua.
+- **O `m` pergunta antes,** porque juntar não tem volta: Enter junta, Esc desiste. Como digitar procura na lista, outra
+  letra depois do `m` começa uma busca ("memo"). No meio de uma busca o `m` é letra; ↑ ou ↓ volta para a lista, e ali
+  ele junta.
+- **A conversa que veio fica antes da atual,** para o modelo continuar do ponto em que você estava. Com a próxima
+  mensagem ele é avisado de que sessão, pasta e data aqueles turnos são, e de que os arquivos podem ter mudado. Vem o
+  mesmo que viria ao continuar aquela sessão, ferramentas incluídas. Os nós de uma stack ouvem os 5 últimos turnos dela.
+- **O rastro guarda uma cópia,** num evento `merge`: a sessão continua completa mesmo que o arquivo da outra suma. As
+  estatísticas não contam os turnos duas vezes. No `/tracker`, a sessão que veio é um turno só, com as perguntas e as
+  respostas, e o filtro do `/timemachine` acha a atual também pelos prompts dela. Com `"sessions": { "content": false }` a cópia
+  não é gravada: a junção vale só até o Kli fechar.
+- **A mesma sessão entra uma vez só,** mesmo que tenha crescido depois. Uma sem nenhuma resposta não entra.
+- **O contexto soma:** duas sessões longas podem passar do que o modelo aceita, e o Kli não resume nem corta.
 
 **Um texto colado entra inteiro, de qualquer tamanho** (22/12/2026, Kli 1.6.6). O terminal entrega a colagem em blocos
 (no macOS, de cerca de 1 KB). Até a 1.6.5 o Kli lia cada bloco sozinho: do segundo em diante, o texto valia como

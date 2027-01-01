@@ -88,7 +88,8 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   `sessions` do `main.ts` faz o `chdir` e começa outra, com `Core` e `Workspace` novos. Nunca mude o `root` de um
   `Workspace` vivo: as permissões, as instruções, o MCP e as cercas são da pasta em que ele nasceu. O que a `tui.ts` ou o
   `Core` ligar ao processo (um ouvinte, um relógio) precisa sair no fim da sessão, porque o processo agora continua. Só a
-  pessoa troca de pasta; o modelo não tem como pedir.
+  pessoa troca de pasta; o modelo não tem como pedir. O `/timemachine` (Kli 1.15.0) usa a mesma troca: a conversa volta,
+  as permissões nunca.
 - **Com um editor ligado** (seção 8), a pergunta de um Write ou de um Edit também abre a diferença no editor, e vale
   a primeira resposta, a do terminal ou a do editor (`Workspace.answer`): a outra se fecha. O editor só pergunta quando
   a tela perguntaria; ele nunca afrouxa nada: não tem o "allow all edits", não vê os comandos e, fechada a aba sem

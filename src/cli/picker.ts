@@ -14,6 +14,8 @@ export interface PickerOption {
   note?: string;
   /** Why this option may not work (a missing key, a command not installed), in red. */
   problem?: string;
+  /** More text the filter looks in, not shown. */
+  search?: string;
   /** Marked with ✔. */
   current?: boolean;
   /** Shown dim; choosing it is up to the caller (it may explain why not). */
@@ -38,7 +40,7 @@ export interface Picker {
 export function visible(picker: Picker): PickerOption[] {
   const f = picker.filter?.trim().toLowerCase();
   if (!f) return picker.options;
-  return picker.options.filter((o) => `${o.label} ${o.detail ?? ""}`.toLowerCase().includes(f));
+  return picker.options.filter((o) => `${o.label} ${o.detail ?? ""} ${o.search ?? ""}`.toLowerCase().includes(f));
 }
 
 /** The option Enter chose, or the typed text when nothing matches; undefined when there is nothing to choose. */

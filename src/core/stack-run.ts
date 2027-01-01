@@ -252,9 +252,9 @@ export class StackRunner {
     if (this.triages) void triage(this.router, this.options.triage!()!, this.stack.purpose!, "hi", undefined, quiet, undefined, this.thinkers).catch(() => {});
   }
 
-  /** One model answered the person outside the stack (the triage sent the message there): the nodes hear of it. */
-  note(exchange: Exchange): void {
-    const text = heardNote(exchange);
+  /** The person was answered outside the stack (the triage sent the message to one model; `who`: by whom, when it was not that): the nodes hear of it. */
+  note(exchange: Exchange, who?: string): void {
+    const text = heardNote(exchange, who);
     this.heard.push(text);
     for (const s of this.sessions.values()) s.note(text);
   }

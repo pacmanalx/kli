@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cutMiddle, plainText } from "../core/index.ts";
+import { plainText } from "../core/index.ts";
 import { shellQuote } from "../core/tunnels.ts";
 
 /**
@@ -9,9 +9,6 @@ import { shellQuote } from "../core/tunnels.ts";
  * asks for a password, sudo or a login works (the model's Bash has no terminal). `script` records what appears on
  * the screen, to show it in the conversation and give it to the model with the next message.
  */
-
-/** What the model gets of a command's screen at most. */
-const MAX_NOTE = 20_000;
 
 /** The command under `script`, which gives it a terminal and records it; none where there is no `script`. */
 export function scriptArgs(command: string, file: string, platform: string = process.platform, has = (c: string) => !!Bun.which(c)): string[] | undefined {
@@ -61,10 +58,4 @@ export async function runYourself(command: string, cwd: string, signal?: AbortSi
       rmSync(file, { force: true });
     }
   return { code: proc.signalCode ? null : code, ms, output };
-}
-
-/** What the model gets with the next message. */
-export function shellNote(command: string, r: ShellResult): string {
-  const shown = r.output === undefined ? "(what it printed was not recorded)" : cutMiddle(r.output, MAX_NOTE) || "(no output)";
-  return `The person ran this command themselves, in the terminal, in the working directory:\n$ ${command}\n${shown}\n[exit code ${r.code ?? "none"}]`;
 }

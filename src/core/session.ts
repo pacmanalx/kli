@@ -4,6 +4,8 @@ import { withoutAt, type Mentioned } from "./mentions.ts";
 import type { ChatOptions, RoutedResponse, Router } from "./router.ts";
 import type { ToolResult, Workspace } from "./tools.ts";
 import { cutMiddle } from "./jobs.ts";
+import { laterNote, withNotes } from "./notes.ts";
+import type { Past } from "./resume.ts";
 import { TOOL_OUTPUT, type RescueMode, type TraceSink } from "./trace.ts";
 import type { Message, ToolCall } from "./types.ts";
 
@@ -136,6 +138,18 @@ export class Session {
     };
   }
 
+  /** The conversation goes on from an earlier one (/timemachine): the system prompt is this session's, made for today. */
+  restore(past: Pick<Past, "messages" | "notes">): void {
+    this.messages.push(...past.messages);
+    this.notes.push(...past.notes);
+  }
+
+  /** Another session's conversation comes into this one (m in /timemachine), before what was said here: this one goes on. */
+  merge(other: Pick<Past, "messages" | "notes">): void {
+    this.messages.splice(this.messages[0]?.role === "system" ? 1 : 0, 0, ...other.messages);
+    this.notes.push(...other.notes);
+  }
+
   /** Something the model gets with the next prompt, before the person's words. */
   note(text: string): void {
     this.notes.push(text);
@@ -148,8 +162,7 @@ export class Session {
   later(provider: string, turn: LaterTurn): void {
     for (const t of turn.tools) this.trace.record({ type: "tool", name: t.name, detail: t.label, ok: t.ok ?? true, ms: 0, summary: t.summary ?? "", agent: true, ...(t.output && { output: cutMiddle(t.output, TOOL_OUTPUT) }) });
     this.trace.record({ type: "later", provider, content: turn.text, ...(turn.error && { error: turn.error }) });
-    const did = turn.tools.length ? ` It used ${turn.tools.map((t) => t.label).join(", ")}.` : "";
-    this.note(`After its answer, ${provider} went on with work it had left running (a background command or a schedule of its own).${did} It said:\n${turn.text || turn.error || "(nothing)"}`);
+    this.note(laterNote(provider, turn.tools.map((t) => t.label), turn.text, turn.error));
   }
 
   /** Puts `text` in place of the last answer (a stack chose another one): the next prompt goes on from it. */
@@ -180,8 +193,8 @@ export class Session {
     const editor = seen && seen.text !== this.editorSaid ? seen : undefined;
     if (editor) this.editorSaid = editor.text;
     // what the message mentions goes last, next to the words that mention it
-    const told = [...notes, ...(editor ? [editor.text] : []), ...(text && mentions?.text ? [mentions.text] : [])].map((n) => `<note from="kli">\n${n}\n</note>`).join("\n");
-    const content = !told ? text : text ? `${told}\n\n${withoutAt(text, mentions)}` : told;
+    const told = [...notes, ...(editor ? [editor.text] : []), ...(text && mentions?.text ? [mentions.text] : [])];
+    const content = withNotes(told, told.length ? withoutAt(text, mentions) : text);
     if (!content) throw new Error("nothing to send");
     this.messages.push({ role: "user", content });
     trace.record({ type: "prompt", content: text || content, ...(editor && { editor: { file: editor.file, ...(editor.lines && { lines: editor.lines }) } }), ...(text && mentions?.items.length && { mentions: mentions.items }) });

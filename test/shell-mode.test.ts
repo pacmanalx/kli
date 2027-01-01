@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { cleanRecording, scriptArgs, shellNote } from "../src/cli/shell-mode.ts";
+import { cleanRecording, scriptArgs } from "../src/cli/shell-mode.ts";
+import { shellNote } from "../src/core/notes.ts";
 
 test("the command goes under script, the way each system's script takes it", () => {
   expect(scriptArgs("sudo ls", "/tmp/r.txt", "darwin", () => true)).toEqual(["script", "-q", "/tmp/r.txt", "bash", "-c", "sudo ls"]);
@@ -14,6 +15,6 @@ test("a recording as text: no script lines, no codes, no ^D", () => {
 });
 
 test("the note for the model says who ran it, what it printed and how it ended", () => {
-  expect(shellNote("git push", { code: 1, ms: 10, output: "rejected" })).toBe("The person ran this command themselves, in the terminal, in the working directory:\n$ git push\nrejected\n[exit code 1]");
-  expect(shellNote("vim x", { code: 0, ms: 10 })).toContain("(what it printed was not recorded)");
+  expect(shellNote("git push", { code: 1, output: "rejected" })).toBe("The person ran this command themselves, in the terminal, in the working directory:\n$ git push\nrejected\n[exit code 1]");
+  expect(shellNote("vim x", { code: 0 })).toContain("(what it printed was not recorded)");
 });
