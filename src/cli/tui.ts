@@ -22,6 +22,7 @@ import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { agentListed, jobView, jobViewKey, jobViewRows, type Followed } from "./job-view.ts";
 import { JobsList, type BackgroundRunbook } from "./jobs-list.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
+import { folderOverlay, folderPath, folderProblem, sameFolder, shownFolder } from "./folder.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
 import { openBrowser } from "./model-browser.ts";
 import { answered, arriving, formQuestion, pageQuestion, pageWait } from "./elicit-view.ts";
@@ -97,6 +98,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/runbookbuilder", "a page in the browser to write the runbooks: the editor, the flow, each question tried in models side by side"],
       ["/tracker [id]", "a page in the browser to keep beside the terminal: this session live, each turn step by step; what you type here you can type there, / and ! commands too (an id opens an older session, to read)"],
       ["/trackmode [on|off]", "on: the /tracker page opens by itself with each session, from now on (saved in the config); off: only when you ask"],
+      ["/folder [path]", "go to another folder: Kli starts again in the one you choose, with a new session, as if you had run it there (/folder ~/dev/site goes at once)"],
       ["/mcp", "the MCP servers (the config's and this folder's .mcp.json): how each is, its tools; connect again, sign in, approve (kli mcp add adds one)"],
       ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
       ["/jobs [id]", "the commands, CLI agents and runbooks in the background; /jobs b1 follows one live, with its whole output (/jobs stop b1, /jobs stop all)"],
@@ -256,7 +258,15 @@ export class KeyReader {
   }
 }
 
-export async function fullscreen(core: Core, model?: string, tokens: Tokens = TOKENS.dark): Promise<number> {
+/** A session that ended to go on in another folder (/folder). */
+export interface Moved {
+  folder: string;
+  /** Its /tracker page was open: the next session opens its own. */
+  tracker: boolean;
+}
+
+/** One session, until the person leaves (the exit code) or goes to another folder. `page`: the /tracker page opens with it. */
+export async function fullscreen(core: Core, model?: string, tokens: Tokens = TOKENS.dark, page = false): Promise<number | Moved> {
   const out = process.stdout;
   const input = process.stdin;
   const editor = new PromptInput();
@@ -341,8 +351,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let nextRunbook = 1;
   /** The job /jobs b1 follows, in the place of the prompt, until Esc (a runbook that ends closes it). */
   let following: { id: string; close: () => void; refresh: ReturnType<typeof setInterval> } | undefined;
-  let finish: (code: number) => void = () => {};
-  const done = new Promise<number>((resolve) => (finish = resolve));
+  let finish: (end: number | Moved) => void = () => {};
+  const done = new Promise<number | Moved>((resolve) => (finish = resolve));
   /** The editor Kli is linked to (VS Code with Kli's extension): in its terminal, by itself; elsewhere, with /ide. */
   let link: EditorLink | undefined;
 
@@ -1912,6 +1922,31 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     entries.push({ kind: "info", text: `tracker ${opened ? "opened in your browser" : "is up"}: ${url}\n${id ? "an older session, to read" : "this session, live · what you type here you can type there, commands too: keep the address to yourself"} · it stays up while this session is open` });
   }
 
+  /** /folder: the list of folders; /folder <path>: that one. Kli starts again there, as `cd there && kli` would. */
+  function folderCommand(wanted: string): void {
+    const running = background.all().filter((j) => j.running).length;
+    const warning = running ? `${running} job${running === 1 ? "" : "s"} in the background (/jobs) will stop` : undefined;
+    /** Ends this session to start the next one in `path`, or says why not. */
+    const move = (path: string): string | undefined => {
+      if (sameFolder(path, workspace.root)) return `Kli is in ${shownFolder(workspace.root)} already · /new starts a new session here`;
+      const why = folderProblem(path);
+      if (!why) finish({ folder: path, tracker: !!tracker });
+      return why;
+    };
+    const path = wanted ? folderPath(wanted, workspace.root) : workspace.root;
+    const why = wanted && (folderProblem(path) ?? (warning && !sameFolder(path, workspace.root) ? undefined : move(path)));
+    if (why) return void entries.push({ kind: "error", text: why });
+    // a path goes at once, unless work would stop: then the list asks, on it
+    if (wanted && !warning) return;
+    const overlay = folderOverlay({
+      at: path,
+      ...(warning && { warning }),
+      choose: move,
+      close: () => void (overlays = overlays.filter((o) => o !== overlay)),
+    });
+    overlays.push(overlay);
+  }
+
   /** /trackmode on|off: the /tracker page opens with each session, saved in the config; alone, says how it is. */
   function trackmodeCommand(words: string[]): void {
     const wanted = words[0]?.toLowerCase();
@@ -2234,6 +2269,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (name === "/stackbuilder") return openBuilder();
     if (name === "/runbookbuilder") return openRunbookBuilder(line.split(/\s+/)[1]);
     if (name === "/tracker") return openTracker(line.split(/\s+/)[1]);
+    if (name === "/folder") return folderCommand(line.slice(name.length).trim());
     if (name === "/trackmode") return trackmodeCommand(line.split(/\s+/).slice(1).filter(Boolean));
     if (name === "/model") {
       const wanted = line.split(/\s+/)[1];
@@ -2509,14 +2545,15 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   input.resume();
   out.on("resize", onResize);
   process.once("exit", restore);
-  process.once("SIGTERM", () => finish(143));
+  const terminate = () => finish(143);
+  process.once("SIGTERM", terminate);
   if (workspace.mcp) {
     const hub = workspace.mcp;
     hub.onChange = () => schedule();
     if (hub.projectError) entries.push({ kind: "error", text: hub.projectError });
     askApproval(hub, overlayHost);
   }
-  if (core.config.trackmode) openTracker();
+  if (core.config.trackmode || page) openTracker();
   schedule();
   warmTriage();
   void linkHere();
@@ -2524,7 +2561,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   const early = takeTypedAhead();
   if (early) onData(early);
 
-  const code = await done;
+  const end = await done;
   closed = true;
   unlink();
   controller?.abort();
@@ -2544,7 +2581,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   eraseLive();
   out.write(rest.map((row) => row + "\x1b[0m\r\n").join(""));
   restore();
+  process.off("exit", restore);
+  process.off("SIGTERM", terminate);
   const used = totals.prompts > 0 ? ` · session ${session.id}` : "";
-  out.write(dim(`met · bye${used}`, true) + "\n");
-  return code;
+  out.write(dim(typeof end === "number" ? `met · bye${used}` : `→ ${shownFolder(end.folder)}${used}`, true) + "\n");
+  return end;
 }

@@ -63,9 +63,7 @@ export class Tunnels {
   private readonly open = new Map<string, Promise<number>>();
   private readonly processes: Subprocess[] = [];
 
-  constructor() {
-    process.once("exit", () => this.close());
-  }
+  private readonly atExit = () => this.close();
 
   /** The local port that reaches `port` on the machine. */
   port(location: MachineLocation, port: number): Promise<number> {
@@ -96,6 +94,8 @@ export class Tunnels {
     });
     proc.unref(); // the tunnel never keeps Kli running
     void proc.exited.then(ended);
+    // one listener, and only with a tunnel open: /folder leaves a Tunnels behind for each folder
+    if (!this.processes.length) process.once("exit", this.atExit);
     this.processes.push(proc);
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -111,6 +111,7 @@ export class Tunnels {
   }
 
   close(): void {
+    process.off("exit", this.atExit);
     for (const p of this.processes) p.kill();
     this.processes.length = 0;
     this.open.clear();

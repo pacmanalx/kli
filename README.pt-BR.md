@@ -405,6 +405,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/tracker [id]` | esta sessão numa página ao lado do terminal: ao vivo, cada turno passo a passo, as perguntas e tarefas de um runbook linha por linha, uma busca na sessão inteira (⌘K ou Ctrl+K), a janela **Jobs** para acompanhar e parar o que roda em segundo plano, e o que se digita no terminal vale lá também: prompts, comandos `/` e `!`, menus, permissões; com um id, abre uma sessão antiga, só para ler |
 | `/trackmode [on\|off]` | `on`: a página do `/tracker` abre sozinha em cada sessão, daí em diante; `off`: só quando você pede |
 | `/jobs [id]` | os comandos, os CLIs e os runbooks em segundo plano; `/jobs b1` acompanha um ao vivo, com a saída inteira (`/jobs stop b1`, `/jobs stop all`) |
+| `/folder [caminho]` | vai para outra pasta: uma lista para percorrer (→ olha dentro, ← sobe, Enter escolhe), e o Kli recomeça ali com uma sessão nova, como se você o tivesse rodado naquela pasta; `/folder ~/dev/site` vai direto |
 | `/mcp` | os servidores MCP: como cada um está; o Enter entra, aprova ou conecta de novo |
 | `/mcp__<servidor>__<prompt> [args]` | um prompt de um servidor MCP vai ao modelo, com os argumentos (o `/help` lista os prompts) |
 | `/ide [off]` | liga ao VS Code (com a extensão do Kli): as edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, os problemas dele viram a ferramenta Diagnostics; no terminal dele, o Kli se liga sozinho |

@@ -9,9 +9,9 @@ import { ConfigError, LOCATION_TYPES, type Config, type LocationConfig, type Mcp
 
 export const KLI_DIR = join(homedir(), ".kli");
 
-/** Where to look for the config, in order: $KLI_CONFIG, ./kli.json, ~/.kli/config.json. */
-export function findConfig(): string | undefined {
-  const candidates = [process.env.KLI_CONFIG, join(process.cwd(), "kli.json"), join(KLI_DIR, "config.json")];
+/** Where to look for the config of a kli in `folder`, in order: $KLI_CONFIG, ./kli.json, ~/.kli/config.json. */
+export function findConfig(folder = process.cwd()): string | undefined {
+  const candidates = [process.env.KLI_CONFIG, join(folder, "kli.json"), join(KLI_DIR, "config.json")];
   return candidates.find((c): c is string => !!c && existsSync(c));
 }
 

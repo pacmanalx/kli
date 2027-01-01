@@ -399,6 +399,7 @@ servers by itself, here or over SSH.
 | `/tracker [id]` | this session on a page beside the terminal: live, each turn step by step, a runbook's questions and tasks line by line, a search over the whole session (⌘K or Ctrl+K), a **Jobs** window to follow and stop what runs in the background, and what you type in the terminal works there too: prompts, `/` and `!` commands, menus, permissions; an id opens an older session, to read |
 | `/trackmode [on\|off]` | `on`: the `/tracker` page opens by itself with each session, from now on; `off`: only when you ask |
 | `/jobs [id]` | the commands, CLI agents and runbooks in the background; `/jobs b1` follows one live, with its whole output (`/jobs stop b1`, `/jobs stop all`) |
+| `/folder [path]` | go to another folder: a list to walk through (→ looks inside, ← goes up, Enter chooses), and Kli starts again there with a new session, as if you had run it in that folder; `/folder ~/dev/site` goes at once |
 | `/ide [off]` | link to VS Code (with Kli's extension): edits open there as diffs to accept or reject, the file and the lines selected go with your message, its problems are the Diagnostics tool; in its terminal Kli links by itself |
 | `/mcp` | the MCP servers: how each is; Enter signs in, approves or connects again |
 | `/mcp__<server>__<prompt> [args]` | a prompt of an MCP server goes to the model, with its arguments (`/help` lists them) |
