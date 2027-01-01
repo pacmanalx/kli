@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { Animator, TIMING } from "../src/cli/animation.ts";
 
 const T0 = 1_000_000;
@@ -78,4 +78,25 @@ test("falls asleep after 5 min without input and wakes up on a key; still when a
   expect(still.look(T0).look).toEqual({ pose: "stand", eyes: true, lit: 3 });
   still.sync("waiting", T0 + 100);
   expect(still.look(T0 + 300)).toEqual({ look: { pose: "stand", eyes: true, lit: 3 }, next: Infinity });
+});
+
+test("the system's clock going back, as when it is set right, leaves the golem with a pose", () => {
+  const now = Date.now();
+  try {
+    setSystemTime(now);
+    const hello = new Animator();
+    const walk = new Animator();
+    walk.sync("waiting");
+    setSystemTime(now - 3770);
+    expect(hello.look().look.pose).toBe("wave-up");
+    expect(walk.look().look.pose).toBe("step-left");
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a golem just made is not shaking its head", () => {
+  const a = new Animator(0);
+  a.sync("waiting", 0);
+  expect(a.look(0).look.pose).toBe("step-left");
 });

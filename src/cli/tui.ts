@@ -339,7 +339,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** The permissions among them: the page has its own card for those. */
   const permissions = new WeakSet<Overlay>();
   // KLI_ANIMATION=off keeps the golem still (less motion on screen, or a slow terminal over SSH)
-  const animator = new Animator(Date.now(), process.env.KLI_ANIMATION !== "off");
+  const animator = new Animator(undefined, process.env.KLI_ANIMATION !== "off");
   let animation: ReturnType<typeof setTimeout> | undefined;
   let pending = false;
   let ticker: ReturnType<typeof setInterval> | undefined;
@@ -609,9 +609,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /** The live part: what is still changing, then the golem with the status, the input and the hints (or a picker). */
   function frame(cols: number, rows: number): { rows: string[]; cursor?: [number, number]; next: number } {
-    const now = Date.now();
-    animator.sync(activity(), now);
-    const { look, next } = animator.look(now);
+    animator.sync(activity());
+    const { look, next } = animator.look();
     const withGolem = rows >= 20;
     const top = withGolem ? panel(cols, look) : [clip(` ${bold("Kli", true)} · ${providerLine()} · ${statusLine()}`, cols)];
     // the two rules, the status and the hints stay, and one row is left for the terminal
@@ -861,7 +860,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     ticker = setInterval(schedule, 100);
     const onEvent = (e: TraceEvent) => {
       if (e.type === "request") status = { kind: "waiting", provider: e.provider, since: Date.now() };
-      if (e.type === "fallback") animator.fallback(Date.now());
+      if (e.type === "fallback") animator.fallback();
       // before the answer, but never before what already went to the scrollback
       if (e.type === "fallback") entries.splice(Math.max(committed, answer ? entries.indexOf(answer) : firstText), 0, { kind: "info", text: `${e.from} failed (${e.reason}); asking ${e.to}` });
       schedule();
@@ -2065,7 +2064,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (overlays.length) return "a menu or a question is open: answer it or close it first";
     // the page can be opened to look at what is going on, as here
     if ((turns || controller) && text !== "/tracker") return "still answering: one turn at a time";
-    animator.input(Date.now());
+    animator.input();
     editor.remember(text);
     enter(text);
     schedule();
@@ -2535,7 +2534,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   }
 
   function onKey(key: string): void {
-    animator.input(Date.now());
+    animator.input();
     const overlay = overlays.at(-1);
     if (overlay) {
       overlay.key(key);
