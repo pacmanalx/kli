@@ -299,6 +299,13 @@ export class PromptInput extends TextInput {
     return text;
   }
 
+  /** A prompt sent from elsewhere (the /tracker page) is among the ones ↑ brings; what is typed here stays. */
+  remember(text: string): void {
+    this.history.push(text);
+    // who was going through them stays on the same one
+    if (this.back) this.back++;
+  }
+
   /** The prompts sent before; what was being typed comes back after the newest. */
   recall(direction: -1 | 1): void {
     const next = this.back - direction;

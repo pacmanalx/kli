@@ -216,3 +216,19 @@ export function readInput(tool: string, input: string): { text: string; diff: bo
   const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   return { text: entries.length === 1 ? show(entries[0]![1]) : entries.map(([k, v]) => `${k}: ${show(v)}`).join("\n"), diff: false };
 }
+
+// ---------- the prompts sent before ----------
+
+/** Where ↑/↓ are in the prompts sent: on which one, and what was being typed before the first ↑. */
+export interface Recall {
+  at: number;
+  draft: string;
+}
+
+/** ↑ (-1) or ↓ (1) from `text`, as in the terminal: past the newest, what was being typed comes back. Undefined: no more that way. */
+export function recall(sent: string[], from: Recall | undefined, direction: -1 | 1, text: string): { text: string; place?: Recall } | undefined {
+  const at = (from?.at ?? sent.length) + direction;
+  if (at < 0 || (!from && direction > 0)) return undefined;
+  const draft = from ? from.draft : text;
+  return at >= sent.length ? { text: draft } : { text: sent[at]!, place: { at, draft } };
+}

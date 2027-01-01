@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Mark as Asked, Step, Turn } from "../../../core/turns.ts";
@@ -7,7 +7,7 @@ import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../sea
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, secs, seen, short, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, recall, secs, seen, short, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -38,6 +38,8 @@ interface Session {
   live: LiveState;
   terminal: LiveTerminal;
   texts: Record<string, string>;
+  /** The prompts and commands sent, here or in the terminal: what ↑ brings back. */
+  sent: string[];
 }
 /** ended: Kli left and said so; lost: it stopped answering. */
 type Link = { state: "connecting" | "open" | "lost" | "ended"; error?: string };
@@ -47,7 +49,7 @@ const samples = new Map<number, Sample[]>();
 function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
   if (m.type === "hello") {
     paint(m.turns);
-    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, terminal: m.terminal, texts: m.texts };
+    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, terminal: m.terminal, texts: m.texts, sent: m.sent };
   }
   if (m.type === "tick" || m.type === "bye" || !s) return s;
   const next = { ...s };
@@ -58,6 +60,7 @@ function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
   }
   if (m.live) next.live = m.live;
   if (m.terminal) next.terminal = m.terminal;
+  if (m.sent) next.sent = [...s.sent, ...m.sent];
   if (m.begin) next.texts = {};
   if (m.text) {
     next.texts = { ...next.texts };
@@ -999,7 +1002,7 @@ function useWidth(session: string): React.RefObject<HTMLElement | null> {
   return foot;
 }
 
-function Foot({ session: { id, live, terminal } }: { session: Session }) {
+function Foot({ session: { id, live, terminal, sent } }: { session: Session }) {
   const foot = useWidth(id);
   const [note, setNote] = useState("");
   /** What Kli said, closed here: the next command's opens again. */
@@ -1027,7 +1030,7 @@ function Foot({ session: { id, live, terminal } }: { session: Session }) {
       )}
       {menu && <Menu menu={menu} />}
       {lent !== undefined && <div className="permit" role="status"><b className="mono">! {lent}</b><div className="muted">Running in the terminal. A password or a question of its own is answered there; what it prints comes here when it ends.</div></div>}
-      <Compose busy={live.busy || lent !== undefined} onNote={setNote} />
+      <Compose sent={sent} busy={live.busy || lent !== undefined} onNote={setNote} />
       <div className="hint" role="status">{note}</div>
     </footer>
   );
@@ -1057,8 +1060,49 @@ function Permit({ ask, onNote }: { ask: LiveAsk; onNote: (n: string) => void }) 
   );
 }
 
-function Compose({ busy, onNote }: { busy: boolean; onNote: (n: string) => void }) {
+/** Whether the caret is on the first and on the last row of a field, where its text wraps: a copy of it is measured. */
+function caretRow(field: HTMLTextAreaElement): { first: boolean; last: boolean } {
+  const css = getComputedStyle(field);
+  const copy = document.createElement("div");
+  for (const p of ["font", "letter-spacing", "tab-size", "padding", "line-height"]) copy.style.setProperty(p, css.getPropertyValue(p));
+  Object.assign(copy.style, { position: "absolute", top: "0", visibility: "hidden", boxSizing: "border-box", width: `${field.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  const mark = () => Object.assign(document.createElement("span"), { textContent: "\u200b" });
+  const [start, caret, end] = [mark(), document.createElement("span"), mark()];
+  const at = field.selectionStart;
+  copy.append(start, field.value.slice(0, at), caret, field.value.slice(at), end);
+  document.body.append(copy);
+  const [a, c, z] = [start, caret, end].map((m) => m.getBoundingClientRect().bottom) as [number, number, number];
+  copy.remove();
+  // half a row of slack
+  const slack = parseFloat(css.fontSize) / 2;
+  return { first: c - a < slack, last: z - c < slack };
+}
+
+function Compose({ sent, busy, onNote }: { sent: string[]; busy: boolean; onNote: (n: string) => void }) {
   const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  /** The prompt ↑ brought back; undefined: what is being typed. */
+  const [place, setPlace] = useState<Recall>();
+  // a prompt brought back has the caret at its end, as in the terminal
+  useLayoutEffect(() => {
+    const f = field.current;
+    if (!f || document.activeElement !== f) return;
+    f.setSelectionRange(f.value.length, f.value.length);
+    f.scrollTop = f.scrollHeight;
+  }, [place]);
+  /** ↑/↓ go over the rows, and from the first or the last through the prompts sent; the rest is the browser's. */
+  const arrow = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const direction = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+    const f = e.currentTarget;
+    if (!direction || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || f.selectionStart !== f.selectionEnd) return;
+    const row = caretRow(f);
+    if (!(direction < 0 ? row.first : row.last)) return;
+    e.preventDefault();
+    const next = recall(sent, place, direction, text);
+    if (!next) return;
+    setText(next.text);
+    setPlace(next.place);
+  };
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (busy || sending || !text.trim()) return;
@@ -1068,11 +1112,14 @@ function Compose({ busy, onNote }: { busy: boolean; onNote: (n: string) => void 
     // what was not taken stays, to be sent again
     if (no) onNote(no);
     // nor does what was typed meanwhile go
-    else setText((now) => (now === text ? "" : now));
+    else {
+      setText((now) => (now === text ? "" : now));
+      setPlace(undefined);
+    }
   };
   return (
     <div className="compose">
-      <textarea aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); }} />
+      <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
       {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
     </div>
   );

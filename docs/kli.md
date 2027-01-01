@@ -2859,8 +2859,12 @@ sessions`). Funciona também com uma resposta em andamento.
   - **`!comando`** roda no terminal, sem pedir permissão, como quando se digita lá, e o que ele imprimiu vem para a
     página no fim. Uma senha ou uma pergunta do próprio comando se responde no terminal; **Stop** o encerra.
   - **`/exit`** (ou `exit`, `quit`) encerra o Kli e fecha a página; `/new` passa a página para a sessão nova.
-  - **Só no terminal, por ora:** as teclas do prompt de lá, que são o Ctrl+B (mandar para o segundo plano), o Shift+Tab
-    (o modo de permissão), o menu do `@` (o `@arquivo` escrito inteiro funciona) e o ↑ dos prompts anteriores.
+  - **↑ e ↓** (Kli 1.10.1) fazem como no terminal: andam pelas linhas do prompt e, da primeira ou da última, trazem o
+    que já foi enviado, com os comandos `/` e `!`. O que você digitava volta depois do mais novo. A lista é uma só: o
+    que foi enviado na página aparece no ↑ do terminal, e o contrário. Ela vale enquanto o Kli está aberto, também
+    depois do `/new`.
+  - **Só no terminal, por ora:** as outras teclas do prompt de lá, que são o Ctrl+B (mandar para o segundo plano), o
+    Shift+Tab (o modo de permissão) e o menu do `@` (o `@arquivo` escrito inteiro funciona).
 - **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
   ou respondido no outro, e um rascunho no prompt do terminal fica lá quando a página manda o dela. Se os dois mandam
   no mesmo instante, entra um só, e o texto recusado da página continua no campo. O terminal precisa ficar aberto.

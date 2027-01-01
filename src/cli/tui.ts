@@ -1955,6 +1955,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /** What the person wrote, here or on the page: a word to leave, a ! or / command, or a message. */
   function enter(text: string): void {
+    feed.wrote(text);
     // as in Claude Code: the word alone leaves too, without the slash (a sentence with it goes to the model)
     if (/^(exit|quit)$/i.test(text)) return finish(0);
     if (text.startsWith("!")) {
@@ -1972,6 +1973,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     // the page can be opened to look at what is going on, as here
     if ((turns || controller) && text !== "/tracker") return "still answering: one turn at a time";
     animator.input(Date.now());
+    editor.remember(text);
     enter(text);
     schedule();
     return undefined;
