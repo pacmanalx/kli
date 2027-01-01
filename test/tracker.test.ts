@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Live } from "../src/cli/tracker/live.ts";
-import { askedLines, clickKeys, columns, pieces, readInput, seen, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { askedLines, clickKeys, columns, pieces, readInput, recall, seen, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
 import { clay } from "../src/cli/output.ts";
 import { pickerRows } from "../src/cli/picker.ts";
 import { paint, TOKENS } from "../src/cli/theme.ts";
@@ -336,6 +336,34 @@ test("a prompt goes to the session, or the page hears why not", async () => {
   expect((await call("/api/prompt", { text: "/status" })).status).toBe(200);
   expect((await call("/api/prompt", { text: "!ls" })).status).toBe(200);
   expect(sent).toEqual(["oi", "/status", "!ls"]);
+});
+
+test("the page has what was sent, commands too, from before it opened and since, and after /new", async () => {
+  const { sessions, live, tracker, call } = open();
+  live.wrote("oi");
+  live.wrote("/status");
+  const page = await listen(call);
+  expect(await page.next()).toMatchObject({ type: "hello", sent: ["oi", "/status"] });
+  live.wrote("!ls");
+  expect(await page.next()).toEqual({ type: "change", sent: ["!ls"] });
+  live.wrote("/new");
+  tracker.follow(new Trace(sessions, { user: "t", surface: "test" }));
+  expect(await page.next()).toMatchObject({ type: "hello", sent: ["oi", "/status", "!ls", "/new"] });
+  await page.close();
+});
+
+test("↑ and ↓ on the page go through what was sent, and what was being typed comes back", () => {
+  const sent = ["oi", "/status"];
+  expect(recall([], undefined, -1, "draft")).toBeUndefined();
+  expect(recall(sent, undefined, 1, "draft")).toBeUndefined();
+  const one = recall(sent, undefined, -1, "draft")!;
+  expect(one).toEqual({ text: "/status", place: { at: 1, draft: "draft" } });
+  const two = recall(sent, one.place, -1, one.text)!;
+  expect(two.text).toBe("oi");
+  expect(recall(sent, two.place, -1, two.text)).toBeUndefined();
+  // one sent in the terminal meanwhile does not move it
+  expect(recall([...sent, "!ls"], one.place, 1, one.text)!.text).toBe("!ls");
+  expect(recall(sent, one.place, 1, "/status changed")).toEqual({ text: "draft" });
 });
 
 test("the page gets the terminal's menu and what Kli said, in its rows, and its keys go back", async () => {

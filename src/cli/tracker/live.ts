@@ -59,12 +59,15 @@ export class Live {
   /** What each node wrote in this turn ("" = the model). */
   texts: Record<string, string> = {};
   terminal: LiveTerminal = {};
+  /** What the person sent, here or on the page, / and ! commands too, the oldest first: what ↑ brings back. */
+  readonly sent: string[] = [];
   /** How many characters wide the page is: what Kli says is drawn for it (the last page that said so, of several). */
   cols = 88;
   onCols?: () => void;
   onChange?: () => void;
   onTerminal?: () => void;
   onBegin?: () => void;
+  onSent?: (text: string) => void;
   onText?: (node: string, text: string) => void;
   private waiting?: (answer: Answer) => void;
   private asks = 0;
@@ -79,6 +82,12 @@ export class Live {
     this.state.busy = busy;
     this.onBegin?.();
     this.onChange?.();
+  }
+
+  /** The person sent a prompt or a command. */
+  wrote(text: string): void {
+    this.sent.push(text);
+    this.onSent?.(text);
   }
 
   text(text: string, node = ""): void {

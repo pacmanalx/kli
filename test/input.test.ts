@@ -172,6 +172,24 @@ test("the prompts sent come back with ↑, and what was being typed after the ne
   expect(p.text).toBe("draft");
 });
 
+test("a prompt sent on the page is among the ones ↑ brings, and does not move who is on another", () => {
+  const p = new PromptInput();
+  p.insert("first");
+  p.submit();
+  p.remember("from the page");
+  p.insert("draft");
+  p.recall(-1);
+  expect(p.text).toBe("from the page");
+  p.recall(-1);
+  p.remember("later");
+  expect(p.text).toBe("first");
+  p.recall(1);
+  expect(p.text).toBe("from the page");
+  p.recall(1);
+  p.recall(1);
+  expect(p.text).toBe("draft");
+});
+
 test("a prompt taller than its room shows the rows around the caret, and moves only as much as it needs", () => {
   const p = new PromptInput(Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n"));
   let v = p.view(40, 8);
