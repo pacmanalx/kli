@@ -43,6 +43,8 @@ Na tela cheia ele acompanha o que o Kli está fazendo (`src/cli/animation.ts`):
 
 A tela só redesenha quando a pose muda, e dormindo não roda nada. `KLI_ANIMATION=off` deixa o golem parado (menos
 movimento na tela, ou terminal lento por SSH). `kli golem` mostra todas as poses.
+O tempo dele vem de um relógio que nunca volta (`performance.now`), não da hora do sistema: até a 1.15.0, se o sistema
+acertasse a hora para trás com o golem acenando ou andando, a pose não existia e o Kli caía (01/01/2027).
 
 ```
   ▟████▙

@@ -6,7 +6,9 @@ import type { Look, Pose } from "./mascot.ts";
  * letter by letter), shakes its head when a provider fails over to the fallback, collapses on an error and falls
  * asleep after 5 min without input.
  *
- * Only computes: the screen asks for the look at a moment and for how long it lasts, and draws again only then.
+ * Only computes: the screen asks for the look at a moment and for how long it lasts, and draws again only then. The
+ * moments are of a clock that never goes back (performance.now): the system's does when it is set right, and a time
+ * before the start has no pose.
  */
 export type Activity = "idle" | "waiting" | "streaming" | "error";
 
@@ -37,10 +39,10 @@ export class Animator {
   /** The last key, or the end of the last activity: the idle clock (waves, sleep) counts from here. */
   private quiet: number;
   private helloUntil: number;
-  private shakeFrom = 0;
+  private shakeFrom = -Infinity;
 
   constructor(
-    private readonly start: number,
+    private readonly start = performance.now(),
     private readonly enabled = true,
   ) {
     this.since = this.quiet = start;
@@ -48,7 +50,7 @@ export class Animator {
   }
 
   /** Follows Kli's status; a new activity restarts its clock. */
-  sync(activity: Activity, now: number): void {
+  sync(activity: Activity, now = performance.now()): void {
     if (activity === this.activity) return;
     this.activity = activity;
     this.since = this.quiet = now;
@@ -56,18 +58,18 @@ export class Animator {
   }
 
   /** A key was pressed: no waving while someone types, and the golem wakes up. */
-  input(now: number): void {
+  input(now = performance.now()): void {
     this.quiet = now;
     this.helloUntil = 0;
   }
 
   /** A provider failed and the fallback was asked. */
-  fallback(now: number): void {
+  fallback(now = performance.now()): void {
     this.shakeFrom = now;
   }
 
   /** The look at `now` and how many ms it lasts (Infinity: until something happens). */
-  look(now: number): { look: Look; next: number } {
+  look(now = performance.now()): { look: Look; next: number } {
     if (!this.enabled)
       return { look: this.activity === "error" ? { pose: "stand", eyes: false, lit: 0, dead: true } : { pose: "stand", eyes: true, lit: 3 }, next: Infinity };
 
