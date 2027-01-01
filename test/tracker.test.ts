@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Live, type LiveJobs } from "../src/cli/tracker/live.ts";
-import { askedLines, clickKeys, columns, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { askedLines, clickKeys, columns, menuParts, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
 import { clay } from "../src/cli/output.ts";
+import { formRows } from "../src/cli/form.ts";
 import { pickerRows } from "../src/cli/picker.ts";
 import { paint, TOKENS } from "../src/cli/theme.ts";
 import { fold, search } from "../src/cli/tracker/search.ts";
@@ -422,6 +423,33 @@ test("a key or a click on the page is the terminal's key", () => {
   expect(clickKeys(rows, row("a"))).toEqual(["\x1b[A", "\r"]);
   expect(clickKeys(rows, row("b"))).toEqual(["\r"]);
   expect(clickKeys(rows, 0)).toBeUndefined();
+});
+
+test("the page knows where a menu is, to keep it in view, and what goes around its options", () => {
+  const options = Array.from({ length: 90 }, (_, i) => ({ label: `s${i + 1}` }));
+  const at = (index: number, more = {}) => {
+    const rows = pickerRows({ title: "T", subtitle: "S", filter: "", options, index, ...more }, 100, 40);
+    const parts = menuParts(rows);
+    return { ...parts, row: Bun.stripANSI(rows[parts.at!]!), first: Bun.stripANSI(rows[parts.from]!), last: Bun.stripANSI(rows[parts.to - 1]!), rest: rows.slice(parts.to).map((r) => Bun.stripANSI(r)).join("\n") };
+  };
+  const a = at(43);
+  expect(a.row).toStartWith(" ❯ 44. s44");
+  expect([a.from, a.first.includes(". s"), a.last.includes(". s")]).toEqual([4, true, true]);
+  expect(a.rest).toContain("↑/↓ choose");
+  // the terminal's window scrolls with the option marked on the same row: it is another place all the same
+  const b = at(44);
+  expect(b.at).toBe(a.at!);
+  expect(b.place).not.toBe(a.place);
+  // a message takes rows, and shows with the keys
+  expect(at(43, { message: { kind: "busy", text: "merge it?" } }).rest).toContain("merge it?");
+
+  // a form: the field in focus, then the button
+  const form = { title: "F", fields: [{ key: "a", label: "A", type: "text" as const, value: "" }, { key: "b", label: "B", type: "text" as const, value: "" }], buttons: ["Save"], index: 1, cursor: 0 };
+  const field = formRows(form, 80).rows;
+  expect(menuParts(field)).toMatchObject({ from: 0, to: field.length, at: field.findIndex((r) => r.includes("❯")) });
+  const button = formRows({ ...form, index: 2 }, 80).rows;
+  expect(menuParts(button).at).toBe(button.findIndex((r) => r.includes("[ Save ]")));
+  expect(menuParts(["only text"]).at).toBeUndefined();
 });
 
 test("a permission is answered once, by the page or the terminal, whichever comes first", async () => {

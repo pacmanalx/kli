@@ -190,12 +190,38 @@ export function terminalKey(e: { key: string; ctrlKey: boolean; altKey: boolean;
   return Object.hasOwn(keys, e.key) ? keys[e.key] : undefined;
 }
 
+const plain = (row: string) => pieces(row).map((p) => p.text).join("");
+
+/** The numbered options among a menu's rows, and the one marked with ❯. */
+const optionsIn = (rows: string[]) =>
+  rows.flatMap((r, i) => {
+    const m = /^ (❯| ) +(\d+)\. /.exec(plain(r));
+    return m ? [{ i, on: m[1] === "❯", n: Number(m[2]) }] : [];
+  });
+
+/** A menu in its parts: the options go from row `from` to before `to`, under the title and over the messages and the keys. */
+export interface MenuParts {
+  from: number;
+  to: number;
+  /** The row the menu is at: the option or the field marked with ❯, or the button in focus. */
+  at?: number;
+  /** Changes when the menu goes to another place, and not when only its texts change. */
+  place: string;
+}
+
+/** A list keeps what is around it in view; a form, or anything else, is all one part. */
+export function menuParts(rows: string[]): MenuParts {
+  const options = optionsIn(rows);
+  const on = options.find((o) => o.on);
+  const from = options[0]?.i ?? 0;
+  const to = options.length ? options.at(-1)!.i + 1 : rows.length;
+  const marked = on?.i ?? rows.findIndex((r) => plain(r).startsWith(" ❯ ") || pieces(r).some((p) => p.bold && /^\[ .* \]$/.test(p.text)));
+  return { from, to, ...(marked >= 0 && { at: marked }), place: [from, to, rows.length, marked, on?.n].join() };
+}
+
 /** The keys that choose the option in the row clicked, from the one marked with ❯; undefined when it is not an option. */
 export function clickKeys(rows: string[], row: number): string[] | undefined {
-  const options = rows.flatMap((r, i) => {
-    const m = /^ (❯| ) +\d+\. /.exec(pieces(r).map((p) => p.text).join(""));
-    return m ? [{ i, on: m[1] === "❯" }] : [];
-  });
+  const options = optionsIn(rows);
   const from = options.findIndex((o) => o.on);
   const to = options.findIndex((o) => o.i === row);
   if (from < 0 || to < 0) return undefined;
