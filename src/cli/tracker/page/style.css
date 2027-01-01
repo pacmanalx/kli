@@ -90,6 +90,7 @@ button { cursor: pointer; }
 
 .top { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: var(--band) top / 100% 3px no-repeat, var(--panel); border-bottom: 1px solid var(--line); }
 .top b { font-weight: 650; color: var(--accent); }
+.name { white-space: nowrap; }
 .top .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
 .btn:hover:not(:disabled) { border-color: var(--ink-3); }
@@ -257,6 +258,7 @@ th, td { border: 1px solid var(--line); padding: 3px 7px; text-align: left; vert
 .term .keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; outline: 0; }
 .term.menu:focus-within { box-shadow: 0 0 0 1px var(--accent); }
 
+@media (max-width: 480px) { .top { flex-wrap: wrap; } }
 @media (min-width: 1000px) {
   .col { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px 20px; }
   .work { display: grid; gap: 10px; min-width: 0; align-content: start; }
