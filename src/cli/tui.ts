@@ -1069,6 +1069,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         return sendModel(text, stackRunner, undefined, { mentions });
       }
     }
+    const problem = stackRunner.reviewProblem(text);
+    if (problem) {
+      entries.push({ kind: "error", text: problem });
+      return schedule();
+    }
     const r = await showStack(name, stackRunner, stackView(name, stackRunner.stack, Date.now()), (options) => stackRunner.send(text, { ...options, ...(mentions && { mentions }) }));
     if (!r) return;
     if (!r.outputs.some((o) => o.status === "ok") && core.fallback) {

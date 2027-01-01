@@ -1,14 +1,15 @@
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { claimCopies, Copy, Here, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type CommandResult, type Repo } from "./copies.ts";
+import { claimCopies, Copy, copyFolder, Here, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type CommandResult, type Repo } from "./copies.ts";
 import { Fence } from "./fence.ts";
 import { ground, Sources, type GroundResult } from "./ground.ts";
-import { withMentions, type Mentioned } from "./mentions.ts";
+import { missingMentions, withMentions, type Mentioned } from "./mentions.ts";
 import { projectCommands, projectFolders, projectHere, type ProjectCommands } from "./project.ts";
 import type { Router } from "./router.ts";
 import { Session, type ToolEvent } from "./session.ts";
 import { parseCommand } from "./shell.ts";
 import { heardNote, triage, type Exchange, type TriageResult } from "./triage.ts";
-import { aggregatePrompt, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, stackOrder, stackOutputs, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
+import { aggregatePrompt, carriesText, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, REVIEW_NOTE, reviewers, stackOrder, stackOutputs, verdictPrompt, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
 import { Workspace, type Passage } from "./tools.ts";
 import type { GraphNode, NodeStatus, TaggedTrace } from "./trace.ts";
 import { ProviderError, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
@@ -31,6 +32,9 @@ export function pace(): string {
   ].join("\n");
 }
 
+/** Whether what a message asks to review is in the folder: it names it with @, or does not bring the text itself. */
+const pointsAtFolder = (text: string, mentions?: Mentioned) => !!mentions?.items.length || !carriesText(text);
+
 /** What a node does while its model has not said anything yet. */
 export const WAITING = "waiting for the model";
 
@@ -52,8 +56,8 @@ const judgeable = (r?: NodeResult): r is NodeResult => r?.status === "ok" || (r?
 /** The tools a node used, for the ones that judge or choose: Bash(npm test) (failed). */
 const toolLabels = (r: NodeResult) => r.tools.map((t) => t.label + (t.refused ? " (refused)" : t.ok ? "" : " (failed)"));
 
-/** A node's tools: what it says, or else read to answer and none to aggregate, verify or choose. */
-const toolsOf = (node: StackNode) => node.tools ?? ((node.role ?? "answer") === "answer" ? "read" : "none");
+/** A node's tools: what it says, or else read to answer or to give a verdict, and none to aggregate, verify or choose. */
+const toolsOf = (node: StackNode) => node.tools ?? ((node.role ?? "answer") === "answer" || node.role === "verdict" ? "read" : "none");
 
 /** The commands the stack lets the nodes that write run: each one allows the commands that start with it. */
 const allowedRules = (run: string[] = []) =>
@@ -179,6 +183,12 @@ export class StackRunner {
   private snapshots?: Promise<{ snapshots: Snapshots; repo?: Repo }>;
   /** The last round's copies going away: the next round's are made where they were, so they wait for it. */
   private dropping: Promise<void> = Promise.resolve();
+  /** The nodes that review: a verdict gets from them. */
+  private readonly reviewers: Set<string>;
+  /** Where this request's review reads: a copy of the folder, made when its first node starts, or the folder (and why). */
+  private reviewing?: Promise<{ root: string; path?: string; why?: string }>;
+  /** This runner's name for that copy: a runbook has several runners on the same trace. */
+  private readonly reviewName = `review-${Math.random().toString(36).slice(2, 8)}`;
 
   constructor(
     private readonly router: Router,
@@ -199,6 +209,14 @@ export class StackRunner {
     } = {},
   ) {
     this.sources = new Sources(options.sources);
+    this.reviewers = reviewers(stack);
+  }
+
+  /** Why a review cannot start: the message names with @ a file that is not there. Undefined when it can, or in any other stack. */
+  reviewProblem(text: string): string | undefined {
+    if (!this.reviewers.size || !this.options.root || carriesText(text)) return undefined;
+    const missing = missingMentions(text, new Workspace(this.options.root));
+    return missing.length ? `there is nothing to review at ${missing.map((m) => `@${m}`).join(", ")}: no such file or folder here` : undefined;
   }
 
   /** What one model answered outside the stack: every node gets it with its next prompt, so the conversation is one. */
@@ -254,8 +272,10 @@ export class StackRunner {
   }
 
   /** A node's conversation; one that writes works in the folder inside its copy, with the project's commands. */
-  private session(id: string, node: StackNode, copy?: { root: string; run: string[]; check?: string; fence?: Fence; inFolder: boolean }): Session {
+  private session(id: string, node: StackNode, copy?: { root: string; run: string[]; check?: string; fence?: Fence; inFolder: boolean }, reads = this.options.root): Session {
     let s = this.sessions.get(id);
+    // a review reads in its request's copy of the folder, or in the folder itself when the message brings the text
+    if (s?.workspace && !copy && reads && s.workspace.root !== reads) s.moveTo(this.reader(reads));
     if (s) return s;
     let workspace: Workspace | undefined;
     const tools = toolsOf(node);
@@ -263,18 +283,17 @@ export class StackRunner {
     // the project's check said by name, in the note and in each refusal: a small model refused `bun test` kept asking
     // for it instead of the `npm test` that ran the same tests (23/11/2026)
     const commands = `the ones that only read${run.length ? `, and the ones that start with ${run.join(", ")}` : ""}${copy?.check ? `; the project's tests run with ${copy.check}` : ""}`;
-    if (this.options.root && (tools === "read" || (tools === "write" && copy))) {
-      workspace = new Workspace(copy?.root ?? this.options.root);
-      // nodes run side by side and never ask: to read, plan mode; to write, any edit inside its own copy, and only
-      // the commands that read or that the stack allows
-      workspace.mode = tools === "write" ? "acceptEdits" : "plan";
-      if (tools === "write") {
-        workspace.rules.push(...allowedRules(run));
-        workspace.fence = copy?.fence;
-        workspace.alone = `no one is asked in a stack's step. The commands that run here: ${commands}`;
-      }
+    // nodes run side by side and never ask: to read, plan mode; to write, any edit inside its own copy, and only
+    // the commands that read or that the stack allows
+    if (reads && tools === "read") workspace = this.reader(reads);
+    else if (this.options.root && tools === "write" && copy) {
+      workspace = new Workspace(copy.root);
+      workspace.mode = "acceptEdits";
+      workspace.rules.push(...allowedRules(run));
+      workspace.fence = copy.fence;
+      workspace.alone = `no one is asked in a stack's step. The commands that run here: ${commands}`;
       // a node that writes does it in its copy, whatever the person let the conversation write through a link
-      if (this.options.passes) workspace.passes = tools === "write" ? this.options.passes.filter((p) => !p.write) : this.options.passes;
+      if (this.options.passes) workspace.passes = this.options.passes.filter((p) => !p.write);
       this.workspaces.push(workspace);
     }
     // small models take "write a text" for "write a file": what the tools can do here is said
@@ -287,17 +306,66 @@ export class StackRunner {
     // answers Kli, and took them for requirements of the request
     const role = node.role ?? "answer";
     const general = role === "verify" || role === "choose" ? undefined : this.options.instructions;
-    const instructions = [general, note, node.instructions].filter(Boolean).join("\n\n") || undefined;
+    const instructions = [general, note, this.reviewers.has(id) && REVIEW_NOTE, node.instructions].filter(Boolean).join("\n\n") || undefined;
     s = new Session(this.router, this.trace.tagged({ stack: this.name, node: id }), instructions, workspace);
     for (const n of this.heard) s.note(n);
     this.sessions.set(id, s);
     return s;
   }
 
+  /** The tools of a node that only reads, in `root`. */
+  private reader(root: string): Workspace {
+    const workspace = new Workspace(root);
+    workspace.mode = "plan";
+    if (this.options.passes) workspace.passes = this.options.passes;
+    this.workspaces.push(workspace);
+    return workspace;
+  }
+
+  /**
+   * Where a review's nodes read: one copy of the folder for all of them, so they see the same version even when the
+   * person, or another session, changes the folder meanwhile. None when the message brings the text to review; and
+   * when the folder cannot be copied, the review reads the folder itself, and says so.
+   */
+  private reviewPlace(text: string, mentions?: Mentioned): Promise<{ root: string; path?: string; why?: string }> {
+    const root = this.options.root!;
+    this.reviewing ??= (async () => {
+      if (!pointsAtFolder(text, mentions)) return { root };
+      const dir = this.copiesDir;
+      const path = join(dir, this.reviewName);
+      try {
+        await this.dropping;
+        await removeLeftovers(dirname(dir), dir).catch(() => {});
+        claimCopies(dir);
+        return { path, root: (await copyFolder(root, path, await repoOf(root))).root };
+      } catch (e) {
+        return { root, why: `read the folder itself, not a copy: ${(e as Error).message}` };
+      }
+    })();
+    return this.reviewing;
+  }
+
+  /** The review ended: its copy goes away, in the background (the next request's waits for it). */
+  private dropReview(): void {
+    const made = this.reviewing;
+    if (!made) return;
+    this.reviewing = undefined;
+    this.dropping = this.dropping
+      .then(async () => {
+        const { path, root } = await made;
+        if (!path) return;
+        await Promise.all(this.workspaces.filter((w) => w.root === root).map((w) => w.close()));
+        await rm(path, { recursive: true, force: true });
+      })
+      .catch(() => {});
+  }
+
   async send(text: string, options: StackOptions = {}): Promise<StackResult> {
     const { signal } = options;
     // a round no one closed (nothing applied, nothing said): each request is a round of its own
     await this.discard();
+    const problem = this.reviewProblem(text);
+    if (problem) throw new Error(problem);
     const order = stackOrder(this.stack);
     this.trace.record({ type: "prompt", content: text, ...(options.mentions?.items.length && { mentions: options.mentions.items }) });
     this.trace.record({ type: "stack", name: this.name, phase: "start", nodes: order, graph: this.graph(order) });
@@ -308,7 +376,7 @@ export class StackRunner {
       if (!r) results.set(id, (r = this.node(id, text, run, options)));
       return r;
     };
-    const nodes = await Promise.all(order.map(run));
+    const nodes = await Promise.all(order.map(run)).finally(() => this.dropReview());
     const ms = Math.round(performance.now() - started);
     const result = this.summary(nodes, ms);
     this.trace.record({ type: "stack", name: this.name, phase: "end", ms, ok: result.outputs.some((o) => o.status === "ok"), ...(signal?.aborted && { interrupted: true }) });
@@ -433,8 +501,26 @@ export class StackRunner {
     const silent = unanswered.filter((r) => !unfinished.some((u) => u.node === r.node)).map((r) => LETTERS[places.indexOf(r.node)] ?? r.node);
     const given = [...answers, ...unfinished].sort((a, b) => a.label.localeCompare(b.label));
     const labels = Object.fromEntries(given.map((a) => [a.label, a.node]));
-    const prompt = !node.from?.length ? whole : role === "aggregate" ? aggregatePrompt(whole, given, groundings, silent) : joinPrompt(whole, given, groundings, silent);
+    const reads = !!this.options.root && toolsOf(node) === "read";
+    const prompt = !node.from?.length
+      ? whole
+      : role === "aggregate"
+        ? aggregatePrompt(whole, given, groundings, silent)
+        : role === "verdict"
+          ? verdictPrompt(whole, given, groundings, silent.length, reads)
+          : joinPrompt(whole, given, groundings, silent);
     onEvent?.({ type: "start", node: id, model: nodeModel(node) });
+    // a review reads the same version of the folder in every node: a copy, made once, when the first one starts
+    let place: { root: string; why?: string } | undefined;
+    if (reads && (role === "verdict" || this.reviewers.has(id))) {
+      if (!this.reviewing && pointsAtFolder(request, options.mentions)) onEvent?.({ type: "doing", node: id, what: "copying the folder to review" });
+      place = await this.reviewPlace(request, options.mentions);
+      if (signal?.aborted) return finish({ ...base, status: "interrupted" });
+      onEvent?.({ type: "doing", node: id, what: WAITING });
+    }
+    // said by Kli, whatever the verdict's model says: how many reviews it had, and where they were read
+    const missed = role === "verdict" ? unanswered.map((r) => r.node) : [];
+    const reviewed = [missed.length && `${answers.length} of ${answers.length + missed.length} reviews came (${missed.join(", ")} did not)`, role === "verdict" && place?.why].filter(Boolean);
     // a node that writes gets its copy first (made the first time it answers in a round); its time starts after
     let copy: Copy | Here | undefined;
     let commands: ProjectCommands | undefined;
@@ -464,7 +550,7 @@ export class StackRunner {
       onEvent?.({ type: "delta", node: id, text: t });
     };
     try {
-      const session = this.session(id, node, copy && { root: copy.root, run: commands?.run ?? [], ...(commands?.check && { check: commands.check }), ...(fence instanceof Fence && { fence }), inFolder: copy instanceof Here });
+      const session = this.session(id, node, copy && { root: copy.root, run: commands?.run ?? [], ...(commands?.check && { check: commands.check }), ...(fence instanceof Fence && { fence }), inFolder: copy instanceof Here }, place?.root);
       // in full ("vertex" is vertex/google/gemini-…), so a fallback shows as another name
       model = session.use(node.model!);
       const options = {
@@ -534,7 +620,7 @@ export class StackRunner {
         }),
         ...(r.thinkingTokens && { thinkingTokens: r.thinkingTokens }),
         ...(r.costUsd !== undefined && { costUsd: r.costUsd }),
-        ...(r.notice && { notice: r.notice }),
+        ...((r.notice || reviewed.length > 0) && { notice: [...reviewed, r.notice].filter(Boolean).join(" · ") }),
       });
     } catch (e) {
       const ms = Math.round(performance.now() - started);

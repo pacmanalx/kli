@@ -287,7 +287,7 @@ test("Esc stops every node, and the stack says it was interrupted", async () => 
 
 test("roles: a verifier only judges (never an answer of the stack); aggregating or verifying needs inputs", () => {
   expect(stackProblems("s", stackOf({ a: { model: "m/a", role: "judge" as "verify" }, b: { model: "m/b", role: "verify" } }))).toEqual([
-    'stack "s": node "a": role is answer, aggregate, verify, choose, ground',
+    'stack "s": node "a": role is answer, aggregate, verify, choose, verdict, ground',
     'stack "s": node "b": to verify, it needs "from" (the answers it gets)',
   ]);
   const s = stackOf({ a: { model: "m/a" }, b: { model: "m/b" }, junta: { model: "m/j", role: "aggregate", from: ["a", "b"] }, v: { model: "m/v", role: "verify", from: ["junta", "a", "b"] } });

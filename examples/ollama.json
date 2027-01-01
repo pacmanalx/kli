@@ -18,12 +18,11 @@
       }
     },
     "review": {
-      "description": "two local models answer, one joins the answers, and a verifier judges the result against the request",
+      "description": "two local models review the same thing, each alone; one of them checks what they found and gives the verdict",
       "nodes": {
         "qwen": { "model": "local/ollama/qwen3:4b" },
         "gemma": { "model": "local/ollama/gemma3:4b" },
-        "join": { "model": "local/ollama/qwen3:4b", "role": "aggregate", "from": ["qwen", "gemma"] },
-        "judge": { "model": "local/ollama/qwen3:4b", "role": "verify", "from": ["join", "qwen", "gemma"] }
+        "verdict": { "model": "local/ollama/qwen3:4b", "role": "verdict", "from": ["qwen", "gemma"] }
       }
     },
     "choose": {

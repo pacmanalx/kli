@@ -20,12 +20,11 @@
       }
     },
     "review": {
-      "description": "Claude and Gemini answer, Claude joins the answers, and a smaller Claude judges the result against the request",
+      "description": "Claude and Gemini review the same thing, each alone; a stronger Claude checks what they found and gives the verdict",
       "nodes": {
         "claude": { "model": "anthropic/claude-sonnet-5-5" },
         "gemini": { "model": "gemini/gemini-3.5-flash" },
-        "join": { "model": "anthropic/claude-sonnet-5-5", "role": "aggregate", "from": ["claude", "gemini"] },
-        "judge": { "model": "anthropic/claude-haiku-5-5", "role": "verify", "from": ["join", "claude", "gemini"] }
+        "verdict": { "model": "anthropic/claude-opus-5-6", "role": "verdict", "from": ["claude", "gemini"] }
       }
     }
   }

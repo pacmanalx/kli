@@ -122,8 +122,8 @@
       }
     },
     "review": {
-      "description": "two models on other machines answer, Gemini joins them, and a verifier judges the result and the branches",
-      "purpose": "explaining, comparing or reviewing something in depth, where a second opinion and a judge help",
+      "description": "two models on other machines review the same thing, each alone; Gemini checks what they found and gives the verdict, with a plan when there is something to fix",
+      "purpose": "reviewing something that exists: code, a change, a document, a plan",
       "nodes": {
         "a": {
           "model": "lab/ollama/gemma3:12b"
@@ -131,19 +131,10 @@
         "b": {
           "model": "gpubox/llama.cpp/qwen2.5-7b"
         },
-        "join": {
+        "verdict": {
           "model": "vertex/google/gemini-3.5-flash",
-          "role": "aggregate",
+          "role": "verdict",
           "from": [
-            "a",
-            "b"
-          ]
-        },
-        "judge": {
-          "model": "vertex/google/gemini-3.5-flash",
-          "role": "verify",
-          "from": [
-            "join",
             "a",
             "b"
           ]

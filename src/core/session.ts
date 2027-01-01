@@ -55,14 +55,21 @@ export class Session {
   /** What the model last heard of the linked editor: the same file and selection do not go again. */
   private editorSaid?: string;
   /** The system prompt as it was made, before what it says of the MCP servers connected. */
-  private readonly system: string;
+  private system: string;
 
   constructor(
     private readonly router: Router,
     readonly trace: TraceSink,
-    instructions?: string,
-    readonly workspace?: Workspace,
+    private readonly instructions?: string,
+    public workspace?: Workspace,
   ) {
+    this.system = this.systemPrompt();
+    if (this.system) this.messages.push({ role: "system", content: this.system });
+  }
+
+  /** The instructions, where the session works, and the project's own files there. */
+  private systemPrompt(): string {
+    const { workspace } = this;
     const env = workspace
       ? [
           "<env>",
@@ -75,9 +82,16 @@ export class Session {
       : "";
     // the project's AGENTS.md and CLAUDE.md, read again for each new session
     const project = workspace ? instructionsPrompt(workspace.instructions()) : "";
-    const system = [instructions, env, project].filter(Boolean).join("\n\n");
-    this.system = system;
-    if (system) this.messages.push({ role: "system", content: system });
+    return [this.instructions, env, project].filter(Boolean).join("\n\n");
+  }
+
+  /** The conversation goes on in another folder (a review's copy of it, made for one request): the tools and the system prompt follow. */
+  moveTo(workspace: Workspace): void {
+    this.workspace = workspace;
+    this.system = this.systemPrompt();
+    const first = this.messages[0];
+    if (first?.role === "system") first.content = this.system;
+    else this.messages.unshift({ role: "system", content: this.system });
   }
 
   get id(): string {

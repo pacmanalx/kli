@@ -120,6 +120,7 @@ const ROLE_HELP: Record<NodeRole, string> = {
   aggregate: "joins the answers it gets into one, and says how much came from each",
   verify: "only judges the answers it gets against the prompt (it is not an answer of the stack)",
   choose: "chooses one of the answers it gets; the chosen one becomes the answer",
+  verdict: "gives the verdict of a review: the nodes it gets from review, each alone, and it checks what they found (nobody changes anything)",
   ground: "brings context from data sources to the next step (no model: it only searches); what it gets passes through",
 };
 const MODE_HELP: Record<GroundMode, string> = {
@@ -1201,7 +1202,7 @@ function NodeEditor(props: {
       <label className="field">
         <span>Tools</span>
         <select value={node.tools ?? ""} onChange={(e) => props.onChange({ tools: (e.target.value || undefined) as StackNode["tools"] })}>
-          <option value="">default ({role === "answer" ? "read" : "none"})</option>
+          <option value="">default ({role === "answer" || role === "verdict" ? "read" : "none"})</option>
           <option value="read">read (the files where kli runs)</option>
           {role === "answer" && <option value="write">write (in its own copy of the folder)</option>}
           <option value="none">none</option>

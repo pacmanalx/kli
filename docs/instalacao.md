@@ -107,7 +107,8 @@ grava o `~/.kli/config.json`:
 - **o modelo padrão:** o mais forte que achou (um CLI, depois uma API, depois um modelo local);
 - **as stacks de exemplo**, ligadas ao que achou, quando há pelo menos dois modelos:
   - `compare`: o mesmo pedido a dois modelos, as respostas lado a lado;
-  - `review`: dois respondem, o mais forte junta as respostas e um verificador julga o resultado contra o pedido;
+  - `review`: dois revisam a mesma coisa, cada um sozinho e sem mudar nada, e um terceiro, quando há, confere os
+    achados e dá o veredito;
   - `choose`: dois respondem, e a pessoa escolhe uma na tela cheia (ou um modelo escolhe, no `kli -p`);
   - `agents`, com dois CLIs: cada um muda o código numa cópia da pasta, um juiz compara e a pessoa aplica a que
     escolher.
