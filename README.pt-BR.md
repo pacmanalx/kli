@@ -44,7 +44,8 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   termina o runbook de onde ele parou); desligado, explica o que falhou e onde. O `/fallback` escolhe a reserva. Cada
   passo vai para um rastro em JSONL, e o `kli stats` desenha desfechos, latência e tokens por modelo.
 - **Model stacks.** O mesmo pedido a dois ou mais modelos lado a lado, um agregador que junta as respostas, um
-  verificador que julga cada uma contra o pedido, uma escolha feita por você ou por um modelo, e agentes que mudam o
+  verificador que julga cada uma contra o pedido, uma escolha feita por você ou por um modelo, uma revisão por dois
+  modelos com um veredito, e agentes que mudam o
   código cada um numa cópia da pasta enquanto você aplica a que escolher. Cada etapa é medida.
 - **Runbooks.** Um programa num arquivo `.runbook` (ou `.rb`): o Kli roda as variáveis, os laços, o `switch` e as somas,
   e um modelo só responde cada marcador: um modelo local pequeno pode ficar com as perguntas de sim ou não e um mais
@@ -113,7 +114,7 @@ Wrote ~/.kli/config.json
 | Stack | O que faz |
 |---|---|
 | `compare` | o mesmo pedido a dois modelos, as respostas lado a lado |
-| `review` | dois modelos respondem, o mais forte junta as respostas e um verificador julga o resultado contra o pedido |
+| `review` | dois modelos revisam a mesma coisa, cada um sozinho e sem mudar nada; um terceiro (ou o mais forte dos dois, quando não há um terceiro à altura) confere os achados e dá o veredito, com um plano quando há o que corrigir |
 | `choose` | dois modelos respondem; você escolhe uma na tela cheia, ou um modelo escolhe quando não há a quem perguntar (`kli -p`) |
 | `agents` | com dois CLIs: cada um muda o código numa cópia da pasta; um juiz compara e você aplica a que escolher |
 
@@ -124,12 +125,11 @@ Uma stack é um grafo na configuração. Cada nó tem um modelo e um papel; `fro
 ```json
 "stacks": {
   "review": {
-    "description": "two models answer, one joins them, a verifier judges the result",
+    "description": "two models review the same thing, each alone; a last one gives the verdict",
     "nodes": {
-      "qwen":  { "model": "local/ollama/qwen3:4b" },
-      "gemma": { "model": "local/ollama/gemma3:4b" },
-      "join":  { "model": "local/ollama/qwen3:4b", "role": "aggregate", "from": ["qwen", "gemma"] },
-      "judge": { "model": "local/ollama/qwen3:4b", "role": "verify", "from": ["join", "qwen", "gemma"] }
+      "qwen":    { "model": "local/ollama/qwen3:4b" },
+      "gemma":   { "model": "local/ollama/gemma3:4b" },
+      "verdict": { "model": "local/claude/opus", "role": "verdict", "from": ["qwen", "gemma"] }
     }
   }
 }
@@ -141,10 +141,17 @@ Uma stack é um grafo na configuração. Cada nó tem um modelo e um papel; `fro
 | `aggregate` | junta as respostas que recebe numa só, e diz quanto veio de cada uma |
 | `verify` | só julga: lista os requisitos do pedido e marca cada resposta (✓ ~ ✕), com a aderência |
 | `choose` | escolhe uma resposta, por um `model`, pela `person` na tela cheia, ou pelos dois em ordem (`by`) |
+| `verdict` | fecha uma revisão: espera os nós que revisam, confere os achados nos arquivos e diz aprovado, com ressalvas ou reprovado |
 | `ground` | sem modelo: traz contexto de fontes de dados (arquivos) para a etapa seguinte, para enriquecer ou para limitar |
 
 Os nós sem entrada começam juntos, e cada nó começa assim que as suas entradas terminam. Os modelos veem as respostas
-por letra, nunca pelo nome. Uma rodada da `review` acima, com dois modelos locais no Ollama (`kli -p`):
+por letra, nunca pelo nome. Uma revisão lê uma cópia da pasta, feita quando começa e apagada quando termina, para todos
+os modelos verem a mesma versão mesmo que você siga trabalhando: `kli --stack review "revise @src/a.ts"`. Um texto
+longo que vem na própria mensagem, colado ou pela entrada (um diff), é revisado sem cópia; e, quando a pasta não pode
+ser copiada, a revisão lê a própria pasta e avisa.
+
+Uma rodada com dois modelos locais no Ollama, um que junta as respostas (`aggregate`) e um que as julga (`verify`), com
+`kli -p`:
 
 ```
 ✓ lfm3  local/ollama/lfm3 · 4.1s · first token 3.5s · 1065→196 tokens
@@ -397,6 +404,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 |---|---|
 | `/model [nome]` | escolhe o modelo, ou inclui, edita e exclui fontes |
 | `/stack [nome]` | uma stack responde no lugar do modelo (`/stack off`) |
+| `/stack again` | a última mensagem que a triagem deu só ao modelo roda na stack inteira |
 | `/triage [nome]` | o modelo pequeno que lê cada mensagem antes de uma stack com finalidade |
 | `/fallback [nome]` | o que responde quando o modelo, uma stack ou um runbook falha (`/fallback effort on` faz o trabalho, `off` explica; `/fallback off`) |
 | `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
@@ -439,7 +447,7 @@ em [`docs/kli.md`](docs/kli.md), junto da decisão que tomaram.
 
 ## Estado
 
-Kli 1.6. macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
+macOS e Linux; Windows só pelo WSL, sem teste. Por enquanto, só texto: uma imagem ou um áudio de uma
 ferramenta MCP são descritos ao modelo, não mandados. Do MCP: as ferramentas, os recursos (também com
 `@servidor:recurso`), os prompts e a *elicitation* (o servidor pergunta a você); o *sampling* fica de fora, como no
 Claude Code.

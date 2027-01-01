@@ -42,7 +42,8 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   from where it stopped); with it off, it explains what failed and where. `/fallback` chooses it. Every step goes to a
   JSONL trace, and `kli stats` draws outcomes, latency and tokens per model.
 - **Model stacks.** The same request to two or more models side by side, an aggregator that joins their answers, a
-  verifier that judges each one against the request, a choice made by you or by a model, and agents that change the
+  verifier that judges each one against the request, a choice made by you or by a model, a review by two models with
+  a verdict, and agents that change the
   code each in its own copy of the folder while you apply the one you choose. Each step is measured.
 - **Runbooks.** A program in a `.runbook` (or `.rb`) file: Kli runs the variables, the loops, the `switch` and the sums,
   and a model only answers each marker: a small local model can take the yes-or-no questions and a stronger one the
@@ -111,7 +112,7 @@ Wrote ~/.kli/config.json
 | Stack | What it does |
 |---|---|
 | `compare` | the same prompt to two models, their answers side by side |
-| `review` | two models answer, the strongest joins them into one answer, and a verifier judges it against the request |
+| `review` | two models review the same thing, each alone and changing nothing; a third (or the stronger of the two, when there is no third one fit for it) checks what they found and gives the verdict, with a plan when there is something to fix |
 | `choose` | two models answer; you choose one on the full screen, or a model chooses when no one can (`kli -p`) |
 | `agents` | with two CLIs: each changes the code in its own copy of the folder; a judge compares them and you apply the one you choose |
 
@@ -122,12 +123,11 @@ A stack is a graph in the config. Each node has a model and a role; `from` says 
 ```json
 "stacks": {
   "review": {
-    "description": "two models answer, one joins them, a verifier judges the result",
+    "description": "two models review the same thing, each alone; a last one gives the verdict",
     "nodes": {
-      "qwen":  { "model": "local/ollama/qwen3:4b" },
-      "gemma": { "model": "local/ollama/gemma3:4b" },
-      "join":  { "model": "local/ollama/qwen3:4b", "role": "aggregate", "from": ["qwen", "gemma"] },
-      "judge": { "model": "local/ollama/qwen3:4b", "role": "verify", "from": ["join", "qwen", "gemma"] }
+      "qwen":    { "model": "local/ollama/qwen3:4b" },
+      "gemma":   { "model": "local/ollama/gemma3:4b" },
+      "verdict": { "model": "local/claude/opus", "role": "verdict", "from": ["qwen", "gemma"] }
     }
   }
 }
@@ -139,10 +139,17 @@ A stack is a graph in the config. Each node has a model and a role; `from` says 
 | `aggregate` | joins the answers it gets into one, and says how much came from each |
 | `verify` | only judges: lists the request's requirements and marks each answer (✓ ~ ✕), giving its adherence |
 | `choose` | picks one answer, by a `model`, by the `person` on the full screen, or both in order (`by`) |
+| `verdict` | ends a review: waits for the nodes that review, checks their findings in the files and says approved, with reservations or rejected |
 | `ground` | no model: brings context from data sources (files) to the next step, to enrich or to restrict it |
 
 Nodes with no inputs start together, and each node starts as soon as its inputs end. The models see the answers by
-letter, never by name. A run of the `review` above, with two local models on Ollama (`kli -p`):
+letter, never by name. A review reads a copy of the folder, made when it starts and gone when it ends, so every
+model sees the same version even if you go on working: `kli --stack review "review @src/a.ts"`. A long text that
+comes in the message itself, pasted or piped in (a diff), is reviewed without a copy; and when the folder cannot be
+copied, the review reads the folder itself and says so.
+
+A run with two local models on Ollama, one that joins their answers (`aggregate`) and one that judges them (`verify`),
+with `kli -p`:
 
 ```
 ✓ lfm3  local/ollama/lfm3 · 4.1s · first token 3.5s · 1065→196 tokens
@@ -391,6 +398,7 @@ servers by itself, here or over SSH.
 |---|---|
 | `/model [name]` | choose the model, or add, edit and delete sources |
 | `/stack [name]` | a stack answers instead of the model (`/stack off`) |
+| `/stack again` | the last message the triage gave to the model alone runs on the whole stack |
 | `/triage [name]` | the small model that reads each message before a stack with a purpose |
 | `/fallback [name]` | what answers when the model, a stack or a runbook fails (`/fallback effort on` does the work, `off` explains it; `/fallback off`) |
 | `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon, this machine's generator and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
@@ -433,7 +441,7 @@ Kli is also a lab: a behavior that depends on a model is measured before it ship
 
 ## Status
 
-Kli 1.6. macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
+macOS and Linux; Windows only through WSL, untested. Text only for now: an image or audio from an MCP tool
 is described to the model, not sent. Of MCP: tools, resources (with `@server:resource` too), prompts and
 elicitation (a server's questions to you); sampling is left out, as in Claude Code.
 

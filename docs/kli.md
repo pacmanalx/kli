@@ -102,7 +102,9 @@ fora), e as chaves de API já definidas (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, 
 `OPENAI_API_KEY`, no ambiente ou no `~/.kli/.env`). Grava em `$KLI_CONFIG` ou `~/.kli/config.json`, e nunca por cima
 de um arquivo que já existe. A máquina vira o local `local`; o modelo padrão é o mais forte que achou (um CLI, depois
 uma API com modelo, depois um modelo local). Com dois modelos ou mais, entram as stacks `compare`, `review` e
-`choose`, com dois modelos de servidores ou CLIs diferentes quando há, e o mais forte juntando, escolhendo e julgando;
+`choose`, com dois modelos de servidores ou CLIs diferentes quando há, e o mais forte escolhendo e julgando. O veredito
+da `review` é de um terceiro, quando há um à altura: o Opus do Claude Code, senão outro CLI ou API; um modelo local só
+quando os dois que revisam também são locais;
 com dois CLIs, também a `agents` (cada um grava numa cópia, um juiz compara). O Claude Code sozinho já faz par: o
 Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam como locais, para escolher o modelo no
 `/model`. Sem nada achado, o `kli init` não grava e diz o que instalar. O `examples/` tem configurações prontas (só
@@ -1018,7 +1020,7 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
       e o modo dele continua valendo: em `restrict`, o nó diz que não achou nas fontes, em vez de responder do que
       sabe.
 
-    Só o juiz (`verify`) e a escolha (`choose`) são pulados, quando não há nada para julgar ou escolher, e o `min`
+    Quem dá o veredito (`verdict`) também roda sempre, e diz quantas revisões vieram. Só o juiz (`verify`) e a escolha (`choose`) são pulados, quando não há nada para julgar ou escolher, e o `min`
     só vale para eles. Antes, um Gemini que parava numa recusa do agy derrubava o Sonnet e o juiz atrás dele, e a
     tela cortava o motivo no fim da linha.
   - **O motivo à vista:** na árvore da stack, o nó que falhou ou foi pulado diz `failed` ou `skipped` na linha dele,
@@ -1076,10 +1078,36 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
     A linha do nó diz quem escolheu (`chose gpubox (B) by person`), e embaixo vêm o porquê e por que os anteriores de
     `by` não escolheram. Sem ninguém que escolha, o nó falha dizendo isso.
 
+  - **`verdict`**: fecha uma **revisão** (Kli 1.14.0, 01/01/2027). Os nós de que ele recebe são os revisores. As
+    palavras do Alexandre: "uma revisão não altera, ela revê e provém um plano caso necessário; aqui queremos rever por
+    duas perspectivas diferentes". O ciclo da stack `review`, em ordem:
+    1. **O artefato.** O que o pedido cita com `@` tem de existir: um caminho que não está lá para a revisão antes de
+       qualquer modelo (`there is nothing to review at @src/x.ts`). Depois o Kli copia a pasta, com o `.git`, quando o
+       primeiro revisor começa, e **todos leem a mesma cópia**: se você, ou outra sessão, mexer na pasta durante a
+       revisão, ninguém nela vê. A cópia some no fim, também depois do Esc. É a única cópia que não vem de uma
+       comparação entre nós que gravam. Quando o texto vem no próprio pedido (15 linhas ou 2000 caracteres, sem um `@`:
+       um diff pela entrada, um texto colado), não há cópia. Se a pasta não pode ser copiada (fora do Git com mais de 20
+       mil arquivos), a revisão lê a própria pasta, e a linha do veredito diz isso.
+    2. **As revisões.** Cada revisor trabalha sozinho, só lê (um que grava é erro na configuração) e diz o que revisou e
+       cada problema com o lugar, a gravidade, a evidência e como corrigir.
+       Um CLI sem modo só-leitura (o Kimi) roda longe da pasta, como em todo nó que lê, e por isso o pedido manda ler
+       pelo caminho completo da cópia.
+    3. **A junção.** O Kli espera os dois e entrega as revisões inteiras, lado a lado. Nenhum modelo as resume antes:
+       um texto fundido esconde onde elas divergem.
+    4. **O veredito.** O modelo confere cada achado nos arquivos (ele lê por padrão; com `"tools": "none"`, confere pelo
+       pedido) e responde: aprovado, aprovado com ressalvas ou reprovado; os problemas confirmados; os descartados, com o
+       motivo; e o plano, só se houver o que corrigir. É a única resposta da stack.
+
+    **Um revisor que falha** não para a revisão: o veredito diz no topo que veio uma perspectiva só, e o Kli diz o mesmo
+    na linha do nó (`1 of 2 reviews came (kimi did not)`). Sem nenhuma, o modelo do veredito revisa sozinho e avisa.
+    Até a 1.13.0, a `review` respondia duas vezes, fundia os textos e dava uma nota: ninguém revisava nada, e o juiz
+    podia começar antes da junção. Uma configuração gravada antes disso segue como está, e funciona.
+
   - **`ground`** (balizamento): traz contexto de **fontes de dados** para a etapa seguinte, sem modelo (só busca).
     Detalhes logo abaixo, em "Balizamento".
 
-  Quem agrega, verifica ou escolhe trabalha só com as respostas: sem ferramentas, a não ser com `"tools": "read"`.
+  Quem agrega, verifica ou escolhe trabalha só com as respostas: sem ferramentas, a não ser com `"tools": "read"`. Quem
+  dá o veredito lê a pasta, como quem responde.
 - **Balizamento (`"role": "ground"`).** Um nó que **busca** e entrega a etapa seguinte com contexto: um RAG dentro do
   grafo, em qualquer ponto (antes de um ramo, depois de um rascunho, antes do agregador ou do juiz). As **fontes de
   dados** ficam declaradas uma vez, em `sources` na configuração, e servem a qualquer stack:
@@ -3085,7 +3113,7 @@ consulta, as regras, o orçamento, o rastro, o card, o painel e a prévia: ver "
 outras fontes e o modelo opcional no card continuam desenho.
 
 Um nó que **traz contexto de fora para dentro do grafo** e entrega a etapa seguinte "balizada". Em inglês o termo é
-*grounding*, e o papel é `ground`, ao lado de `answer`, `aggregate`, `verify` e `choose`. As **fontes de dados** dele
+*grounding*, e o papel é `ground`, ao lado de `answer`, `aggregate`, `verify`, `choose` e `verdict`. As **fontes de dados** dele
 (um banco, uma pasta, um RAG) não se confundem com as fontes de inferência (locais, provedores e modelos).
 
 - **Em qualquer ponto do grafo.** O `ground` é um nó como os outros: entra antes de um ramo (o RAG clássico), depois

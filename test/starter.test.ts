@@ -21,7 +21,8 @@ test("Claude Code and an Ollama model: the stacks put the CLI next to the local 
   });
   expect(Object.keys(c.stacks!)).toEqual(["compare", "review", "choose"]);
   expect(c.stacks!.compare!.nodes).toEqual({ sonnet: { model: "local/claude/sonnet" }, "qwen3-4b": { model: "local/ollama/qwen3:4b" } });
-  expect(c.stacks!.review!.nodes.judge).toEqual({ model: "local/claude/sonnet", role: "verify", from: ["join", "sonnet", "qwen3-4b"] });
+  expect(c.stacks!.review!.nodes.judge).toBeUndefined();
+  expect(c.stacks!.review!.nodes.verdict).toEqual({ model: "local/claude/opus", role: "verdict", from: ["sonnet", "qwen3-4b"] });
   expect(c.stacks!.choose!.nodes.choice!.by).toEqual(["person", "model"]);
 });
 
@@ -71,7 +72,16 @@ test("an API key adds its location; only Anthropic gets a model and enters the s
 
 test("node names come from the models, valid and never repeated", () => {
   const stacks = starterStacks(found({ servers: [{ name: "ollama", port: 11434, models: ["Judge:7B"] }, { name: "lmstudio", port: 1234, models: ["judge:7b"] }] }));
-  expect(Object.keys(stacks.review!.nodes)).toEqual(["judge-7b", "judge-7b-2", "join", "judge"]);
+  expect(Object.keys(stacks.review!.nodes)).toEqual(["judge-7b", "judge-7b-2", "verdict"]);
+});
+
+test("a review's verdict comes from a third model when one is up to it, never from a local one over two stronger", () => {
+  const by = (f: Partial<Found>) => valid(found(f)).stacks!.review!.nodes.verdict!.model;
+  const ollama = (...models: string[]) => [{ name: "ollama", port: 11434, models }];
+  expect(by({ clis: ["agy", "kimi", "opencode"] })).toBe("local/opencode");
+  expect(by({ clis: ["agy", "kimi"], servers: ollama("qwen3:4b") })).toBe("local/agy");
+  expect(by({ servers: [...ollama("qwen3:4b", "gemma3:4b"), { name: "lmstudio", port: 1234, models: ["phi"] }] })).toBe("local/ollama/gemma3:4b");
+  expect(by({ servers: ollama("qwen3:4b", "gemma3:4b") })).toBe("local/ollama/qwen3:4b");
 });
 
 test("nothing found: no locations, no model, no stacks", () => {

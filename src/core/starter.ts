@@ -106,16 +106,28 @@ function nodeName(ref: string, taken: Set<string>): string {
 }
 
 /**
+ * Who gives a review's verdict: not one of the two that review, when there is another that is up to it. Claude Code's
+ * strongest, else a third CLI or API; a third local model only when the two that review are local too. Else the
+ * strongest of the two.
+ */
+function arbiter(found: Found, all: Candidate[], strong: Candidate, other: Candidate): string {
+  if (found.clis.includes("claude")) return `${HERE}/claude/opus`;
+  const local = (c: Candidate) => found.servers.some((s) => s.name === c.by);
+  const rest = all.filter((c) => c !== strong && c !== other);
+  return (rest.find((c) => !local(c)) ?? (local(strong) ? rest[0] : undefined) ?? strong).ref;
+}
+
+/**
  * The stacks to start with, from the models found: `compare`, `review` and `choose` with two of them (from two
  * different servers or CLIs when there are), and `agents` when two CLIs can change the code side by side. The
- * strongest model joins, chooses and judges.
+ * strongest model chooses and judges; a review's verdict comes from a third one, when there is (`arbiter`).
  */
 export function starterStacks(found: Found): Record<string, StackConfig> {
   const all = candidates(found);
   const strong = all[0];
   const other = all.find((c) => c.by !== strong?.by) ?? all[1];
   if (!strong || !other) return {};
-  const taken = new Set(["join", "judge", "choice"]);
+  const taken = new Set(["verdict", "choice"]);
   const [a, b] = [nodeName(strong.ref, taken), nodeName(other.ref, taken)];
   const answer = (model: string, extra: Partial<StackNode> = {}): StackNode => ({ model, ...extra });
   const stacks: Record<string, StackConfig> = {
@@ -124,12 +136,12 @@ export function starterStacks(found: Found): Record<string, StackConfig> {
       nodes: { [a]: answer(strong.ref), [b]: answer(other.ref) },
     },
     review: {
-      description: "two models answer, the strongest joins them into one answer, and a verifier judges it against the request",
+      description: "two models review the same thing, each alone; a last one checks what they found and gives the verdict, with a plan when there is something to fix",
+      purpose: "reviewing something that exists: code, a change, a document, a plan",
       nodes: {
         [a]: answer(strong.ref),
         [b]: answer(other.ref),
-        join: { model: strong.ref, role: "aggregate", from: [a, b] },
-        judge: { model: strong.ref, role: "verify", from: ["join", a, b] },
+        verdict: { model: arbiter(found, all, strong, other), role: "verdict", from: [a, b] },
       },
     },
     choose: {

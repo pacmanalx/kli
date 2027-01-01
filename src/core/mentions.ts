@@ -103,6 +103,24 @@ export function findMentions(text: string, workspace: Workspace, hub = workspace
   return found;
 }
 
+/** What ends like a file's name: @README.md is a file, @app.route and @someone are words. */
+const FILE_NAME = /\.(?:md|txt|tsx?|jsx?|mjs|py|go|rs|rb|php|java|kt|swift|cs?|cpp|h|json|ya?ml|toml|xml|csv|sql|html?|css|sh|pdf|docx?)$/i;
+
+/** The paths a message names with @ that are not there: in a conversation they are only words, but a review needs what it reviews. */
+export function missingMentions(text: string, workspace: Workspace): string[] {
+  const found = findMentions(text, workspace, undefined).map((m) => m.text);
+  const missing = new Set<string>();
+  for (const m of text.matchAll(TOKEN)) {
+    let raw = m[1] ?? m[3]!;
+    if (m[1] === undefined) while (TRAILING.test(raw)) raw = raw.slice(0, -1);
+    const path = raw.replace(LINES, "");
+    // @server:uri is a resource, and @scope/package a package
+    if (path.includes(":") || !(FILE_NAME.test(path) || /^(?:~|\.{1,2})?\/./.test(path) || /^[^@]+\/$/.test(path))) continue;
+    if (!found.some((f) => m[0].startsWith(f)) && !there(workspace, path)) missing.add(path);
+  }
+  return [...missing];
+}
+
 /** @"my file.txt"#L3-5: the lines after the quotes. */
 function quotedLines(path: string, suffix: string): Mention {
   const m = LINES.exec(suffix)!;

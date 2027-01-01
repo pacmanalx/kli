@@ -189,6 +189,27 @@ async function clone(from: string, to: string): Promise<void> {
 
 const inside = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
 
+/**
+ * The folder as it is now, copied to `path` (the whole repository, when it is in one): what the nodes that write work
+ * in, and what the nodes that review read, so all of them see the same version. `root` is the folder inside the copy.
+ */
+export async function copyFolder(folder: string, path: string, repo?: Repo): Promise<{ top: string; root: string }> {
+  const real = realpathSync(folder);
+  const top = repo?.top ?? real;
+  mkdirSync(dirname(path), { recursive: true });
+  if (inside(join(realpathSync(dirname(path)), basename(path)), top)) throw new Error(`the copies would go inside the folder they copy (${top}): Kli's sessions folder is in it`);
+  if (!repo && looseFiles(top) > MAX_LOOSE_FILES) throw new Error(`this folder is not in git and has more than ${MAX_LOOSE_FILES} files: too big to copy and compare (open Kli in the project's folder)`);
+  await rm(path, { recursive: true, force: true });
+  await clone(top, path);
+  try {
+    if (repo) await ownRepository(path, repo);
+  } catch (e) {
+    await rm(path, { recursive: true, force: true });
+    throw e;
+  }
+  return { top, root: join(path, relative(top, real)) };
+}
+
 export class Copy {
   private constructor(
     /** The copy: the top of the folder (of its repository, when it is in one), copied. */
@@ -204,16 +225,9 @@ export class Copy {
 
   /** A copy of the folder at `path`, as the person has the folder now. */
   static async make(folder: string, path: string, snapshots: Snapshots, repo?: Repo): Promise<Copy> {
-    const real = realpathSync(folder);
-    const top = repo?.top ?? real;
-    mkdirSync(dirname(path), { recursive: true });
-    if (inside(join(realpathSync(dirname(path)), basename(path)), top)) throw new Error(`the copies would go inside the folder they copy (${top}): Kli's sessions folder is in it`);
-    if (!repo && looseFiles(top) > MAX_LOOSE_FILES) throw new Error(`this folder is not in git and has more than ${MAX_LOOSE_FILES} files: too big to copy and compare (open Kli in the project's folder)`);
-    await rm(path, { recursive: true, force: true });
-    await clone(top, path);
+    const { top, root } = await copyFolder(folder, path, repo);
     try {
-      if (repo) await ownRepository(path, repo);
-      return new Copy(path, join(path, relative(top, real)), top, snapshots, await snapshots.tree(path));
+      return new Copy(path, root, top, snapshots, await snapshots.tree(path));
     } catch (e) {
       await rm(path, { recursive: true, force: true });
       throw e;

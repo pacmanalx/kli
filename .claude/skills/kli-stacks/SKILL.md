@@ -44,7 +44,10 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
     4. aplicar leva os arquivos da escolhida para a pasta e apaga **todas** as cópias; Esc também apaga todas;
     5. nada passa de uma rodada para a outra além da conversa dos nós.
 
-    Não invente um terceiro modo, uma opção para manter cópias nem cópias que sobrevivem à rodada;
+    6. **a exceção é a revisão** (01/01/2027, aprovada por ele): os nós de um `verdict` leem uma cópia só, para verem a
+       mesma versão (seção 2f). Ela é de leitura, uma por pedido, e some no fim.
+
+    Não invente outro modo, uma opção para manter cópias nem cópias que sobrevivem à rodada;
   - **comandos:** os que só leem, mais a lista que a stack declara (`write.run`); o resto é recusado;
   - **aplicar:** na tela cheia o Kli pergunta qual aplicar; no `kli -p` nunca aplica, só mostra os diffs;
   - **checagem:** roda onde o nó trabalhou, e conta no veredito;
@@ -110,7 +113,7 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 
 ## 2b. Papéis (`role`)
 
-- **`answer`** (padrão), **`aggregate`**, **`verify`**, **`choose`** e **`ground`** (seção 2d). Agregar e verificar exigem `from`, e por padrão rodam sem
+- **`answer`** (padrão), **`aggregate`**, **`verify`**, **`choose`**, **`verdict`** (seção 2f) e **`ground`** (seção 2d). Agregar e verificar exigem `from`, e por padrão rodam sem
   ferramentas (`tools` é `none`, a não ser que diga `read`).
 - **O que cada nó vê:** as respostas que recebe vêm com letras pela posição no `from`, nunca com o nome do modelo ou
   as medidas. Os textos de cada papel estão em `stack.ts` (`joinPrompt`, `aggregatePrompt`, `verifyPrompt`).
@@ -359,6 +362,31 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   Não tire o corte de 32 de quem não pensou (o lfm3 de 03/11 falava por 2 mil tokens).
   Medido em 06/12: o lfm3 foi de nenhuma decidida (150 respostas vazias) a 70/78 nas escritas à mão e 58/72 nos
   cenários, mediana 5,9 s; o qwen2.5:7b, que não pensa, ficou igual (72/78, 66/72, 0,2 s).
+
+## 2f. Revisão (`role: "verdict"`, 01/01/2027, Kli 1.14.0)
+
+- **As palavras do Alexandre:** "1. Verifica o artefato e se necessário faz uma cópia para continuar o fluxo; 2. dois
+  modelos têm acesso e fazem a inferência; 3. somente ao final dos dois junta a resposta de ambos; 4. julga e entrega o
+  veredito da revisão; uma revisão não altera, ela revê e provém um plano caso necessário; aqui queremos rever por duas
+  perspectivas diferentes". Não transforme a `review` em rascunho, crítica e correção: ele recusou isso.
+- **Quem revisa não se declara:** são os nós de que um `verdict` recebe (`reviewers` em `stack.ts`, através do `ground`).
+  Eles ganham a `REVIEW_NOTE` no prompt de sistema e não podem ter `"tools": "write"`. Um nó que grava **antes** de um
+  revisor pode: a cópia só é feita quando o primeiro revisor começa.
+- **A junção é do Kli** (`verdictPrompt`): as revisões inteiras, por letra. Não ponha um `aggregate` no meio.
+- **O `verdict` não é o `verify`:** espera todos, recebe as `instructions` da configuração (responde à pessoa), lê a
+  pasta por padrão, é saída da stack e roda mesmo sem nenhuma revisão. O `verify` segue como está (aderência, rodadas).
+- **A cópia (`StackRunner.reviewPlace`, `dropReview`):** `copyFolder`, a mesma função da `Copy`, sem `Snapshots`, em
+  `<rastro>.copies/review-<acaso>` (um runbook tem vários `StackRunner` no mesmo rastro). Falhou a cópia: lê a pasta, com
+  o motivo no `notice` do veredito. De um pedido para o outro, a pasta do nó pode mudar: `Session.moveTo` troca o
+  `Workspace` e refaz o prompt de sistema, sem perder a conversa.
+- **O Kimi roda isolado, longe da cópia** (não tem modo plan, skill `kli-ferramentas`): com o caminho relativo, ele disse
+  que o arquivo não existia (01/01/2027). A `REVIEW_NOTE` manda ler pelo caminho absoluto. Rodá-lo dentro da cópia
+  seria afrouxar a permissão: só com o ok do Alexandre.
+- **Texto no pedido (`carriesText`) sem `@`:** sem cópia. Errar o palpite só custa a proteção da cópia: os nós ainda leem
+  a pasta.
+- **O artefato que não existe (`reviewProblem`, `missingMentions`):** para antes dos modelos. Só o que tem jeito de
+  caminho conta (`@ana`, `@types/node`, `@app.route` são palavras).
+- **Testes:** `test/stack-review.test.ts`.
 
 ## 3. Na tela
 

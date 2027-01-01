@@ -203,10 +203,11 @@ export const LOCATION_TYPES = ["machine", "google", "anthropic", "api"] as const
 /**
  * What a node does: `answer` the prompt (or join the answers it gets), `aggregate` the answers it gets into one and
  * say how much came from each, `verify` them against the prompt (it only judges: it is not an answer of the stack),
- * `choose` one of them, which becomes the answer and the one the conversation goes on from, or `ground` the next
- * step: bring it context from data sources (it has no model; what it gets passes through it).
+ * `choose` one of them, which becomes the answer and the one the conversation goes on from, give the `verdict` of a
+ * review (the nodes it gets from review, each alone; it weighs what they found, and is the answer), or `ground` the
+ * next step: bring it context from data sources (it has no model; what it gets passes through it).
  */
-export const NODE_ROLES = ["answer", "aggregate", "verify", "choose", "ground"] as const;
+export const NODE_ROLES = ["answer", "aggregate", "verify", "choose", "verdict", "ground"] as const;
 export type NodeRole = (typeof NODE_ROLES)[number];
 
 /**
@@ -240,8 +241,8 @@ export interface StackNode {
   instructions?: string;
   /**
    * Kli's tools for this node: only the ones that read, none, or `write` (to answer only): it works in a copy of the
-   * folder of its own, and the person chooses which changes to apply. Default: read to answer, none to aggregate or
-   * verify. A CLI uses its own: in plan mode to read, as an agent in its copy to write.
+   * folder of its own, and the person chooses which changes to apply. Default: read to answer or to give a verdict,
+   * none to aggregate, verify or choose. A CLI uses its own: in plan mode to read, as an agent in its copy to write.
    */
   tools?: "read" | "none" | "write";
   /** Shown as a result of the stack. Default: the nodes no other node gets from. */

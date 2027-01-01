@@ -23,6 +23,7 @@ export function stackProblems(name: string, stack: StackConfig): string[] {
     if (n?.tools === "write" && (n.role ?? "answer") !== "answer") problems.push(`${where}: node "${id}": only a node that answers writes (to ${n.role}, its tools read or are none)`);
     if (n?.role !== undefined && !NODE_ROLES.includes(n.role)) problems.push(`${where}: node "${id}": role is ${NODE_ROLES.join(", ")}`);
     if ((n?.role === "aggregate" || n?.role === "verify" || n?.role === "choose") && !n.from?.length) problems.push(`${where}: node "${id}": to ${n.role}, it needs "from" (the answers it gets)`);
+    if (n?.role === "verdict" && !n.from?.length) problems.push(`${where}: node "${id}": to give a verdict, it needs "from" (the nodes that review)`);
     if (n?.by !== undefined && (!Array.isArray(n.by) || !n.by.length || n.by.some((b) => !CHOOSERS.includes(b))))
       problems.push(`${where}: node "${id}": by is a list of ${CHOOSERS.join(", ")}, in the order to try`);
     if (n?.by !== undefined && n.role !== "choose") problems.push(`${where}: node "${id}": "by" is for a node that chooses (role "choose")`);
@@ -42,8 +43,33 @@ export function stackProblems(name: string, stack: StackConfig): string[] {
   } catch (e) {
     problems.push(`${where}: ${(e as Error).message}`);
   }
+  // a review changes nothing (Alexandre, 01/01/2027)
+  for (const id of reviewers(stack)) if (stack.nodes[id]!.tools === "write") problems.push(`${where}: node "${id}": a node that a verdict gets from reviews, and a review changes nothing: its tools read or are none`);
   return problems;
 }
+
+/** The nodes that review: the ones a verdict gets from, through the grounding nodes on the way. */
+export function reviewers(stack: StackConfig): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  const visit = (from: string[] = []): void => {
+    for (const id of from) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (stack.nodes[id]?.role === "ground") visit(stack.nodes[id]!.from);
+      else if (stack.nodes[id]) found.add(id);
+    }
+  };
+  for (const n of Object.values(stack.nodes)) if (n.role === "verdict") visit(n.from);
+  return found;
+}
+
+/** A message with this many lines, or characters, brings what it is about in it: a text pasted or piped in. */
+const PASTED_LINES = 15;
+const PASTED_CHARS = 2000;
+
+/** Whether the message itself carries the thing to review (a diff piped in, a text pasted), instead of pointing at the folder. */
+export const carriesText = (message: string) => message.length >= PASTED_CHARS || message.trim().split("\n").length >= PASTED_LINES;
 
 /** What a node is set to, for the screen: its model, or the sources a grounding node searches. */
 export const nodeModel = (node: StackNode) => node.model ?? `grounding · ${(node.sources ?? []).join(", ")}`;
@@ -151,7 +177,7 @@ const MODE_RULES: Record<GroundMode, string> = {
 };
 
 /** The context, numbered across every grounding node on the way, and how each kind of step uses it. */
-function contextLines(groundings: Grounding[], role: "answer" | "aggregate" | "verify" | "choose"): string[] {
+function contextLines(groundings: Grounding[], role: "answer" | "aggregate" | "verify" | "choose" | "verdict"): string[] {
   if (!groundings.length) return [];
   const items = groundings.flatMap((g) => g.items);
   const body = items.length
@@ -163,8 +189,8 @@ function contextLines(groundings: Grounding[], role: "answer" | "aggregate" | "v
   const mode: GroundMode = groundings.some((g) => g.mode === "restrict") ? "restrict" : "enrich";
   const rules = [MODE_RULES[mode], ...groundings.flatMap((g) => (g.rules ? [g.rules] : []))];
   const use =
-    role === "verify"
-      ? ["The answers were given this context from data sources. Judge too whether what they say agrees with it and cites it as asked:", rules.map((r) => `- ${r}`).join("\n")]
+    role === "verify" || role === "verdict"
+      ? [`The ${role === "verdict" ? "reviews" : "answers"} were given this context from data sources. Judge too whether what they say agrees with it and cites it as asked:`, rules.map((r) => `- ${r}`).join("\n")]
       : role === "choose"
         ? ["The answers were given this context from data sources: prefer the one that agrees with it and cites it as asked."]
         : [`<rules>\n${rules.join("\n")}\n</rules>`];
@@ -474,6 +500,53 @@ export function readVerdict(raw: string, labels: Record<string, string>, given: 
     judged.push({ node, items, adherence: adherence(items), ...(typeof a.note === "string" && a.note.trim() && { note: a.note.trim() }) });
   }
   return judged.length ? { requirements, judged } : undefined;
+}
+
+/** How a node that reviews works: alone, changing nothing, each finding with its place and its evidence. */
+export const REVIEW_NOTE = [
+  "This step is a review, and you are one of its reviewers: another model reviews the same thing, neither of you sees the other, and a last step weighs what each found.",
+  "- You review what the request points at; you change nothing, and you do not write the corrected version.",
+  // a CLI with no plan mode of its own (Kimi) starts away from the folder: it took a file it did not find for one that is not there
+  "- Your tools may start in another folder: read each file, and run each command, with its absolute path, under the working directory named here. A file not found by a relative path is not a missing file.",
+  "- Say first, in one line, what you reviewed: the files, the changes, or the text in the message.",
+  "- Then each problem you found: where it is (the file and the line, as a path relative to the working directory, or the passage), how serious it is (high, medium or low), the evidence (what you read that shows it), and how to fix it, in one sentence.",
+  "- Report what you checked; say it is a doubt when you could not check it. With no problem found, say so, and what you checked.",
+  "- Write in the language of the request.",
+].join("\n");
+
+/**
+ * What the node that gives a review's verdict gets: the request and every review whole, by letter, side by side (no
+ * model joins them before: a joined text hides where they disagree). `reads`: it has tools, and checks the findings
+ * in the thing itself. `silent`: how many reviewers gave nothing.
+ */
+export function verdictPrompt(request: string, reviews: Answer[], groundings: Grounding[] = [], silent = 0, reads = true): string {
+  const total = reviews.length + silent;
+  const whole = reviews.filter((r) => !r.unfinished).length;
+  return [
+    "<request>",
+    request,
+    "</request>",
+    "",
+    ...(reviews.length ? ["Each of these reviews was made alone, on what the request asks to review:", "", ...reviews.map((a) => `<review id="${a.label}"${a.unfinished ? ` unfinished="${a.unfinished.replaceAll('"', "'")}"` : ""}>\n${judgedBody(a)}\n</review>\n`)] : []),
+    ...(reviews.some((a) => a.tools?.length) ? ["In <tools>, after a review's words: the tools its step used (what it read, searched or ran), in order.", ""] : []),
+    ...contextLines(groundings, "verdict"),
+    ...(reviews.length
+      ? [
+          "Give the verdict of this review. A review changes nothing: you do not change any file, and you do not write the corrected version.",
+          reads ? "- Check each finding in the thing under review itself: read the files it names, by their absolute path under the working directory. What you could not check, say so." : "- Check each finding against what the request brings. What you could not check, say so.",
+          "- A finding is not right because two reviews made it, nor wrong because only one did: the evidence decides. Where the reviews disagree, decide, and say why.",
+          "- If the reviews looked at different things, say what each one looked at.",
+        ]
+      : ["No review came: review it yourself, and give the verdict. A review changes nothing: you do not change any file, and you do not write the corrected version."]),
+    ...(whole < total ? [`Only ${whole} of the ${total} reviews came whole. Say it at the top, right after the verdict: this is not the view of ${total} reviewers.`] : []),
+    "",
+    "Answer in the language of the request, in this order, leaving out a part that has nothing to say:",
+    "1. The verdict, on the first line: approved, approved with reservations, or rejected; and why, in one sentence.",
+    "2. The confirmed problems, the most serious first: where (the file and the line, as a path relative to the working directory, or the passage), how serious, and the evidence.",
+    "3. The findings you discarded, each with the reason.",
+    "4. Only when there is something to fix: the plan, its steps in order.",
+    'Do not mention the letters of the reviews, which the person does not see: say "both reviews" or "one of the reviews".',
+  ].join("\n");
 }
 
 /** What a model that chooses gets: the request and the answers by letter, and the shape of its choice. */
