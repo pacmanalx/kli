@@ -2,13 +2,20 @@ import type { Analysis } from "./runbook/analysis.ts";
 import type { Value } from "./runbook/ask.ts";
 import type { Spread, Unread } from "./runbook/uncertainty.ts";
 import type { LineMeasure } from "./runbook/run.ts";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Every step leaves a trace. One session = one JSONL file, one event per line. */
 export type TraceEvent =
   /** `root`: the folder kli ran in. `profile` only in sessions from before locations. */
   | { type: "start"; user: string; surface: string; root?: string; profile?: string }
+  /** The session goes on, in another kli (/timemachine): what comes after it is in the same conversation. */
+  | { type: "resume"; user: string; surface: string; root?: string }
+  /**
+   * Another session's conversation came into this one (m in /timemachine): `events` is its trace as it was then, whole,
+   * so this file needs no other (left out when the config keeps no content); `root` is the folder it was in.
+   */
+  | { type: "merge"; from: string; root?: string; events?: StoredEvent[] }
   /**
    * `editor`: the file of the linked editor, and the lines selected in it, that went with the words. `mentions`: what
    * the words named with @ (as typed) and how reading each went; what they have is not kept here.
@@ -386,15 +393,24 @@ export class Trace {
     start: { user: string; surface: string; root?: string },
     private readonly withContent = true,
     id = newSessionId(),
+    /** The file is there: the session goes on in it, after a resume event. */
+    resumes = false,
   ) {
     this.id = id;
     this.file = join(dir, `${id}.jsonl`);
-    this.pendingStart = { type: "start", ...start, ts: new Date().toISOString() };
+    this.pendingStart = { type: resumes ? "resume" : "start", ...start, ts: new Date().toISOString() };
+  }
+
+  /** Nothing was written yet by this kli: what the file has, if anything, is from before. */
+  get untouched(): boolean {
+    return !!this.pendingStart;
   }
 
   record(event: TraceEvent, tags?: EventTags): void {
     if (this.pendingStart) {
       mkdirSync(this.dir, { recursive: true });
+      // the kli that wrote it may have died in the middle of a line
+      if (this.pendingStart.type === "resume" && endsCut(this.file)) appendFileSync(this.file, "\n");
       const { ts, ...start } = this.pendingStart;
       this.pendingStart = undefined;
       this.write(start, ts);
@@ -413,6 +429,7 @@ export class Trace {
     if (!this.withContent) {
       delete line.content;
       delete line.replay;
+      if (event.type === "merge") delete line.events;
       // a solver's output and a pulse's are measures, not content
       if (event.type === "tool") delete line.output;
     }
@@ -435,7 +452,28 @@ export function readTrace(dir: string, id: string): StoredEvent[] {
   return readFileSync(file, "utf8")
     .split("\n")
     .filter(Boolean)
-    .map((l) => JSON.parse(l) as StoredEvent);
+    .flatMap((l, i, all) => {
+      try {
+        return [JSON.parse(l) as StoredEvent];
+      } catch (e) {
+        // a kli that died writing leaves its last line cut; a session that went on after it has a resume next
+        if (i === all.length - 1 || all[i + 1]!.includes('"type":"resume"')) return [];
+        throw e;
+      }
+    });
+}
+
+/** Whether a trace ends in the middle of a line. */
+function endsCut(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    const last = Buffer.alloc(1);
+    return size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Session ids, most recently active first. */

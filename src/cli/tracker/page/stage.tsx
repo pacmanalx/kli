@@ -86,7 +86,7 @@ export function Stage({ turn, t, steps, moving, waiting, answering, onPick }: { 
     const now = steps.findLast((s) => s.kind === "model")?.name ?? turn.model;
     edges.push({ from: prompt, to: hub, on: live && steps.length <= 1 && t < 4, used: true, paint: color(now) });
     edges.push({ from: hub, to: out, on: answering, used: answering || done, paint: color(now) });
-    orbs.push({ p: hub, model: now, steps, label: turn.kind === "runbook" && !now ? "runbook" : short(now), big: true, room: 34 });
+    orbs.push({ p: hub, model: now, steps, label: !now && turn.kind === "runbook" ? "runbook" : turn.kind === "merge" ? "merged" : short(now), big: true, room: 34 });
     const all = [...uses.keys()];
     const kept = all.length <= TOOLS ? all : new Set([...uses].sort((a, b) => b[1] - a[1]).slice(0, TOOLS - 1).map(([n]) => n));
     const names = all.length <= TOOLS ? all : [...all.filter((n) => (kept as Set<string>).has(n)), ""];
@@ -150,7 +150,7 @@ export function Stage({ turn, t, steps, moving, waiting, answering, onPick }: { 
 
   const doing = (list: Shown[]) => {
     const s = list.findLast((x) => x.running && x.kind === "tool") ?? list.findLast((x) => x.running);
-    if (!s) return live ? "working" : turn.status === "interrupted" ? "stopped" : list.length ? turn.status : "nothing kept";
+    if (!s) return live ? "working" : turn.status === "interrupted" ? "stopped" : list.length ? turn.status : turn.kind === "merge" ? "another session" : "nothing kept";
     return s.kind === "tool" ? cut(`in ${toolName(s.name)}`, 18) : answering ? "answering" : "thinking";
   };
 

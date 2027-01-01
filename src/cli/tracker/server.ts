@@ -131,6 +131,8 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
     trace.onEvent = undefined;
     trace = next;
     log = logOf(dir, trace.id);
+    // a session that goes on and was not written to yet: nothing of it runs here
+    if (trace.untouched) log.over();
     if (!live.state.busy) log.idle();
     trace.onEvent = (e) => {
       const t = log.add(e);

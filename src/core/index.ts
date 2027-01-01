@@ -298,6 +298,11 @@ export class Core {
     return new Trace(this.sessionsDir, { user: this.user, surface, root }, this.config.sessions?.content ?? true);
   }
 
+  /** The trace of a session that goes on (/timemachine), in its own file, wherever the config it came from keeps them. */
+  resumeTrace(dir: string, id: string, surface = "cli", root = process.cwd()): Trace {
+    return new Trace(dir, { user: this.user, surface, root }, this.config.sessions?.content ?? true, id, true);
+  }
+
   /** A stack ready to take prompts; with `root`, its nodes read the files there, and where `passes` lets its links lead. */
   stack(name: string, surface = "cli", root?: string, trace = this.trace(surface), passes?: Passage[]): StackRunner {
     const stack = this.config.stacks?.[name];
@@ -370,6 +375,8 @@ export { HERE, lookAround, starterConfig, STARTER_APIS, type Found } from "./sta
 export type { Excerpt } from "./sources/index.ts";
 export { adherence, joinPrompt, nodeModel, readContributions, readVerdict, stackOrder, stackOutputs, stackProblems, writesInFolder, type Grounding, type Mark, type Verdict } from "./stack.ts";
 export type { GroundResult } from "./ground.ts";
+export { mergedPast, mergeOf, pastOf, sessionSummaries, type Past, type SessionSummary } from "./resume.ts";
+export { shellNote } from "./notes.ts";
 export { heardNote, readTriage, triage, triageInput, triageMessages, type Exchange, type Route, type TriageResult } from "./triage.ts";
 export { StackRunner, WAITING, type ChoiceRequest, type NodeResult, type StackEvent, type StackOptions, type StackResult } from "./stack-run.ts";
 export type { Changes, CommandResult } from "./copies.ts";

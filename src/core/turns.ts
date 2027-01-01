@@ -76,8 +76,8 @@ export type TurnStatus = "running" | "done" | "failed" | "interrupted";
 
 export interface Turn {
   id: number;
-  /** `later`: a CLI that stayed after its answer took a turn of its own. */
-  kind: "prompt" | "runbook" | "later";
+  /** `later`: a CLI that stayed after its answer took a turn of its own. `merge`: another session came into this one. */
+  kind: "prompt" | "runbook" | "later" | "merge";
   prompt: string;
   /** One, or each of a stack's that answers side by side. */
   answers: { node?: string; text: string }[];
@@ -112,6 +112,10 @@ export function splitLabel(tool: string, label: string): [string, string] {
   if (mcp) return [mcp[1]!, mcp[2] ?? ""];
   return [tool, label === tool ? "" : label];
 }
+
+/** What a wake-up sent in the place of the person's words. */
+const WAKE = '<note from="kli">';
+export const isWake = (prompt: string) => prompt.startsWith(WAKE);
 
 /** A turn without what went in and out of its steps and marks, which can be long. */
 export const lite = (t: Turn): Turn => ({ ...t, steps: t.steps.map(({ input, output, ...s }) => s), ...(t.marks && { marks: t.marks.map(({ input, output, ...m }) => m) }) });
@@ -188,6 +192,11 @@ export class TurnLog {
   /** Takes the next event; gives the turn it changed. */
   add(e: StoredEvent): Turn | undefined {
     if (e.type === "start") return void (this.root = e.root);
+    if (e.type === "resume") {
+      // what the kli before it left running ended with it
+      this.over();
+      return void (this.root = e.root ?? this.root);
+    }
     if (e.type === "triage" || (e.node === "triage" && e.stack)) return void this.held.push(e);
     if (e.type === "prompt" && !e.node && !e.runbook && !e.rescue) return this.begin(e, "prompt", e.content ?? "");
     if (e.type === "runbook" && e.phase === "start") {
@@ -199,6 +208,7 @@ export class TurnLog {
       return t;
     }
     if (e.type === "later") return this.later(e);
+    if (e.type === "merge") return this.merge(e);
     const t = e.runbook ? this.runOf(e) : this.current;
     if (t) this.apply(t, e);
     return t;
@@ -271,6 +281,23 @@ export class TurnLog {
     if (e.content) t.answers = [{ text: e.content }];
     if (e.error) t.error = e.error;
     this.end(t, e.error ? "failed" : "done");
+    return t;
+  }
+
+  /** A session that came into this one is one turn, with what was asked and answered there as its text. */
+  private merge(e: StoredEvent & { type: "merge" }): Turn {
+    const inner = new TurnLog();
+    for (const x of e.events ?? []) inner.add(x);
+    inner.over();
+    const n = inner.turns.length;
+    const t = this.begin(e, "merge", `Merged the session ${e.from}${e.root ? `, from ${e.root}` : ""}${e.events ? ` · ${n} turn${n === 1 ? "" : "s"}` : ""}`);
+    const text = inner.turns.map((x) => {
+      const asked = isWake(x.prompt) ? "(work in the background ended)" : x.prompt || (x.kind === "later" ? "(it went on in the background)" : "(its text was not kept)");
+      const came = x.answers.map((a) => (x.answers.length > 1 && a.node ? `[${a.node}]\n${a.text}` : a.text)).join("\n\n");
+      return `**${asked.trim()}**\n\n${came || x.error || "(no answer)"}`;
+    });
+    if (text.length) t.answers = [{ text: text.join("\n\n---\n\n") }];
+    this.end(t, "done");
     return t;
   }
 

@@ -1,7 +1,7 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, mergedPast, mergeOf, MODES, pastOf, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, readTrace, rescuers, sessionSummaries, shellNote, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { applyRunbookEvent, dryRun, measuresRows, returned, runbookFooter, runbookProblem, runbookRows, runbookView, seedLine, type RunbookView } from "./runbook-view.ts";
 import type { Session } from "../core/session.ts";
 import { EditorLink, editorsFor, readLock, selectedLines, type EditorLock } from "../core/editor.ts";
@@ -28,7 +28,8 @@ import { openBrowser } from "./model-browser.ts";
 import { answered, arriving, formQuestion, pageQuestion, pageWait } from "./elicit-view.ts";
 import { askApproval, openMcp, stateWords, type OverlayHost } from "./mcp-view.ts";
 import { diffRows, permissionOverlay } from "./permission.ts";
-import { runYourself, shellNote } from "./shell-mode.ts";
+import { runYourself } from "./shell-mode.ts";
+import { pastEntries, timeMachineOverlay } from "./timemachine.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/server.ts";
 import { Live, type LiveTerminal } from "./tracker/live.ts";
@@ -99,6 +100,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/tracker [id]", "a page in the browser to keep beside the terminal: this session live, each turn step by step; what you type here you can type there, / and ! commands too (an id opens an older session, to read)"],
       ["/trackmode [on|off]", "on: the /tracker page opens by itself with each session, from now on (saved in the config); off: only when you ask"],
       ["/folder [path]", "go to another folder: Kli starts again in the one you choose, with a new session, as if you had run it there (/folder ~/dev/site goes at once)"],
+      ["/timemachine [id]", "the sessions of every folder: find one by what you wrote in it, and go on with it where it stopped, in its folder (m merges it into this one; → opens it in the browser, to read; an id goes at once)"],
       ["/mcp", "the MCP servers (the config's and this folder's .mcp.json): how each is, its tools; connect again, sign in, approve (kli mcp add adds one)"],
       ["/ide [off]", "link to VS Code (with Kli's extension): edits open there as a diff to accept, the file and the lines selected go with your message, its problems are a tool; in its terminal Kli links by itself"],
       ["/jobs [id]", "the commands, CLI agents and runbooks in the background; /jobs b1 follows one live, with its whole output (/jobs stop b1, /jobs stop all)"],
@@ -258,26 +260,31 @@ export class KeyReader {
   }
 }
 
-/** A session that ended to go on in another folder (/folder). */
+/** A session that ended for another to start: in another folder (/folder), or one from before that goes on (/timemachine). */
 export interface Moved {
   folder: string;
+  /** The session that goes on, and the folder its trace is in. */
+  resume?: { dir: string; id: string };
   /** Its /tracker page was open: the next session opens its own. */
   tracker: boolean;
 }
 
-/** One session, until the person leaves (the exit code) or goes to another folder. `page`: the /tracker page opens with it. */
-export async function fullscreen(core: Core, model?: string, tokens: Tokens = TOKENS.dark, page = false): Promise<number | Moved> {
+/** One session, until the person leaves (the exit code) or goes to another folder. `page`: the /tracker page opens with it. `resume`: it goes on from one of before. */
+export async function fullscreen(core: Core, model?: string, tokens: Tokens = TOKENS.dark, page = false, resume?: Moved["resume"]): Promise<number | Moved> {
   const out = process.stdout;
   const input = process.stdin;
   const editor = new PromptInput();
   // the folder where kli runs is where the tools work; they ask here, in the terminal
   const workspace = new Workspace(process.cwd());
   // one trace per session, whoever answers in it: the model or a stack
-  let trace = core.trace("tui");
+  let trace = resume ? core.resumeTrace(resume.dir, resume.id, "tui") : core.trace("tui");
+  /** What a session that goes on had; none after /new. */
+  let past = resume && pastOf(readTrace(resume.dir, resume.id));
   // the MCP servers start with the session; the first message waits for them
   workspace.mcp = core.mcp(workspace.root, pkg.version, trace);
   let session: Session = core.session("tui", workspace, trace);
   if (model) session.use(model);
+  if (past) session.restore(past);
   // the stack chosen with /stack answers instead of the model (a model named with -m wins this time)
   let stackName = model ? undefined : core.config.stack;
   let runner: StackRunner | undefined;
@@ -292,17 +299,20 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     pageDrawn = new WeakMap();
     schedule();
   };
-  let entries: Entry[] = [];
+  let entries: Entry[] = past ? pastEntries(past.turns, resume!.id) : [];
   let status: Status = { kind: "ready" };
   let last: RoutedResponse | undefined;
   let lastStack: StackResult | undefined;
   /** The last message and the answer it got, from the model or a stack: the triage reads it with the next message. */
-  let lastExchange: Exchange | undefined;
+  let lastExchange: Exchange | undefined = past?.exchanges.at(-1) ?? past?.merged.at(-1);
+  /** What the sessions merged into this one had, for a stack's nodes. */
+  let merged = past?.merged ?? [];
   /** What a stack answered that the model's conversation has not heard yet: it hears it with its next message. */
   let missed: string[] = [];
   /** The message the triage sent to one model, until the next one: /stack again runs it on the whole stack. */
   let triaged: { text: string; mentions?: Mentioned } | undefined;
-  let totals = { prompts: 0, tokens: 0 };
+  let totals = { prompts: past?.exchanges.length ?? 0, tokens: past?.tokens ?? 0 };
+  for (const e of past?.exchanges ?? []) editor.remember(e.prompt);
   let controller: AbortController | undefined;
   /** A prompt is being answered (the person's, or a wake-up): nothing else starts until it ends. */
   let turns = 0;
@@ -1049,32 +1059,39 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
   }
 
+  /** The stack's runner, made on its first message; in a session that goes on, its nodes hear how it was going. */
+  function stackRunner(name: string): StackRunner {
+    const made = core.stack(name, "tui", workspace.root, trace, workspace.passes);
+    for (const { who, ...exchange } of [...merged.slice(-MISSED), ...(past?.exchanges.slice(-MISSED) ?? [])]) made.note(exchange, who);
+    return made;
+  }
+
   /** The stack answers: its tree fills in as the nodes work, and its answers come side by side when there are two. */
   async function sendStack(name: string, text: string, whole = false, more: More = {}): Promise<void> {
     if (!more.onScreen) entries.push({ kind: "user", text: more.shown ?? text });
     const { mentions } = more;
     try {
-      runner ??= core.stack(name, "tui", workspace.root, trace, workspace.passes);
+      runner ??= stackRunner(name);
     } catch (e) {
       entries.push({ kind: "error", text: `${(e as Error).message} · /stack chooses another, /stack off lets the model answer` });
       return schedule();
     }
-    const stackRunner = runner;
+    const answering = runner;
     triaged = undefined;
-    if (!whole && stackRunner.triages) {
-      const route = await triageFirst(stackRunner, text);
+    if (!whole && answering.triages) {
+      const route = await triageFirst(answering, text);
       if (!route) return;
       if (route === "one") {
         triaged = { text, ...(mentions && { mentions }) };
-        return sendModel(text, stackRunner, undefined, { mentions });
+        return sendModel(text, answering, undefined, { mentions });
       }
     }
-    const problem = stackRunner.reviewProblem(text);
+    const problem = answering.reviewProblem(text);
     if (problem) {
       entries.push({ kind: "error", text: problem });
       return schedule();
     }
-    const r = await showStack(name, stackRunner, stackView(name, stackRunner.stack, Date.now()), (options) => stackRunner.send(text, { ...options, ...(mentions && { mentions }) }));
+    const r = await showStack(name, answering, stackView(name, answering.stack, Date.now()), (options) => answering.send(text, { ...options, ...(mentions && { mentions }) }));
     if (!r) return;
     if (!r.outputs.some((o) => o.status === "ok") && core.fallback) {
       // no answer came: the fallback answers the prompt alone (the stack's nodes hear it), or explains what failed
@@ -1082,7 +1099,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const cover = core.coverSession(workspace, trace, failure);
       if (!cover) return explainOnScreen(failure);
       entries.push({ kind: "info", text: rescueLine("stack", "cover", cover.session.model!, true) });
-      return sendModel(text, stackRunner, cover, { mentions });
+      return sendModel(text, answering, cover, { mentions });
     }
     const answer = stackAnswer(r);
     lastExchange = { prompt: text, answer };
@@ -1927,10 +1944,63 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     entries.push({ kind: "info", text: `tracker ${opened ? "opened in your browser" : "is up"}: ${url}\n${id ? "an older session, to read" : "this session, live · what you type here you can type there, commands too: keep the address to yourself"} · it stays up while this session is open` });
   }
 
+  /** What stops when this session ends for another, said before it does. */
+  function jobsWarning(): string | undefined {
+    const running = background.all().filter((j) => j.running).length;
+    return running ? `${running} job${running === 1 ? "" : "s"} in the background (/jobs) will stop` : undefined;
+  }
+
+  /**
+   * /timemachine: the sessions of every folder, to go on with one: this one ends, and Kli starts again in that one's
+   * folder, with its conversation. An id (or its start) goes at once, unless there is something to say first.
+   */
+  function timeMachine(id?: string): void {
+    // the next session starts in another folder: a relative path would lead elsewhere
+    const dir = resolve(core.sessionsDir);
+    const warning = jobsWarning();
+    const sessions = sessionSummaries(dir);
+    const asked = id ? sessions.filter((s) => s.id.startsWith(id)) : sessions;
+    if (!asked.length) {
+      entries.push({ kind: id ? "error" : "info", text: id ? `no session with a conversation starts with ${id} · /timemachine lists them` : "no sessions yet: what you ask here starts the first one" });
+      return;
+    }
+    const overlay = timeMachineOverlay({
+      sessions: asked,
+      current: session.id,
+      here: workspace.root,
+      ...(warning && { warning }),
+      go: (s, folder) => finish({ folder, tracker: !!tracker, resume: { dir, id: s.id } }),
+      merge: (s) => mergeSession(dir, s.id),
+      read: (s) => openTracker(s.id),
+      close: () => void (overlays = overlays.filter((o) => o !== overlay)),
+    });
+    overlays.push(overlay);
+    if (id && asked.length === 1 && !warning) overlay.key("\r");
+  }
+
+  /** m in /timemachine: what was said in that session comes into this one, which goes on. Says why not, when it cannot. */
+  function mergeSession(dir: string, id: string): string | undefined {
+    // the turn being answered would take it for its own
+    if (controller || turns) return "still answering · Esc stops it";
+    let other: ReturnType<typeof mergedPast>;
+    try {
+      const event = mergeOf(dir, id, { id: trace.id, events: readTrace(dirname(trace.file), trace.id) });
+      other = mergedPast(event);
+      trace.record(event);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    session.merge(other);
+    merged = [...merged, ...other.told];
+    lastExchange ??= other.told.at(-1);
+    for (const { who, ...exchange } of other.told.slice(-MISSED)) runner?.note(exchange, who);
+    const n = other.told.length;
+    entries.push({ kind: "info", text: `merged the session ${id} into this one: ${n} turn${n === 1 ? "" : "s"}, which the model has from your next message on · that session stays as it was` });
+  }
+
   /** /folder: the list of folders; /folder <path>: that one. Kli starts again there, as `cd there && kli` would. */
   function folderCommand(wanted: string): void {
-    const running = background.all().filter((j) => j.running).length;
-    const warning = running ? `${running} job${running === 1 ? "" : "s"} in the background (/jobs) will stop` : undefined;
+    const warning = jobsWarning();
     /** Ends this session to start the next one in `path`, or says why not. */
     const move = (path: string): string | undefined => {
       if (sameFolder(path, workspace.root)) return `Kli is in ${shownFolder(workspace.root)} already · /new starts a new session here`;
@@ -2244,7 +2314,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   function warmTriage(): void {
     if (!stackName) return;
     try {
-      runner ??= core.stack(stackName, "tui", workspace.root, trace, workspace.passes);
+      runner ??= stackRunner(stackName);
       runner.warmTriage();
     } catch {} // a stack that does not load says so on the first message
   }
@@ -2275,6 +2345,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (name === "/runbookbuilder") return openRunbookBuilder(line.split(/\s+/)[1]);
     if (name === "/tracker") return openTracker(line.split(/\s+/)[1]);
     if (name === "/folder") return folderCommand(line.slice(name.length).trim());
+    if (name === "/timemachine") return timeMachine(line.split(/\s+/)[1]);
     if (name === "/trackmode") return trackmodeCommand(line.split(/\s+/).slice(1).filter(Boolean));
     if (name === "/model") {
       const wanted = line.split(/\s+/)[1];
@@ -2299,6 +2370,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       const chosen = session.model;
       workspace.forget();
       trace = core.trace("tui");
+      past = undefined;
+      merged = [];
       feed.begin(false);
       tracker?.follow(trace);
       session = core.session("tui", workspace, trace);
