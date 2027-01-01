@@ -1,4 +1,4 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, Job, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { duration, entropyName, entropyUrl, envFile, heardNote, MODES, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, rescuers, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -19,7 +19,8 @@ import { markdown, type Rendered } from "./markdown.ts";
 import { editKey, PromptInput, rowText } from "./input.ts";
 import { complete, mentionAt, mentionText, menuRows, MENU_ROWS, offered, projectPaths, suggest, type Menu } from "./mention-menu.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
-import { agentListed, jobView, jobViewKey, jobViewRows, LISTED_LINES, type Followed } from "./job-view.ts";
+import { agentListed, jobView, jobViewKey, jobViewRows, type Followed } from "./job-view.ts";
+import { JobsList, type BackgroundRunbook } from "./jobs-list.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { applyStackEvent, stackRows, stackView, type StackView } from "./stack-view.ts";
 import { openBrowser } from "./model-browser.ts";
@@ -30,7 +31,7 @@ import { runYourself, shellNote } from "./shell-mode.ts";
 import { openInBrowser, startBuilder, type Builder } from "./stackbuilder/server.ts";
 import { startRunbookBuilder, type RunbookBuilder } from "./runbookbuilder/server.ts";
 import { Live, type LiveTerminal } from "./tracker/live.ts";
-import { startTracker, type Tracker } from "./tracker/server.ts";
+import { startTracker, type Tracker, type TrackerOptions } from "./tracker/server.ts";
 
 /**
  * The session on the full terminal, like Claude Code: the conversation goes into the terminal's own scrollback, so
@@ -332,11 +333,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** That command, and what stops it from the /tracker page (here, Ctrl+C is its own). */
   let lent: { command: string; stop: AbortController } | undefined;
   /** The runbook running on screen: Ctrl+B sends it to the background. */
-  let foreground: { toBackground: () => void } | undefined;
+  let foreground: { name: string; toBackground: () => void } | undefined;
   /** A CLI agent at work on an answer: Ctrl+B sends it to the background, and the rest of its turn comes later. */
   let cliAtWork: (() => boolean) | undefined;
-  /** The runbooks in the background (r1, r2…), until they end. */
-  const runbooks = new Map<string, { view: RunbookView; stop: AbortController }>();
+  /** The runbooks sent to the background (r1, r2…), the ones that ended too. */
+  const runbooks = new Map<string, BackgroundRunbook>();
   let nextRunbook = 1;
   /** The job /jobs b1 follows, in the place of the prompt, until Esc (a runbook that ends closes it). */
   let following: { id: string; close: () => void; refresh: ReturnType<typeof setInterval> } | undefined;
@@ -600,7 +601,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     const overlay = overlays.at(-1);
     menuShown = undefined;
     const mode = MODE_LINE[workspace.mode];
-    const behind = [...workspace.jobs.values(), ...workspace.agents.values()].filter((j) => j.running).length;
+    const behind = [...workspace.jobs.values(), ...workspace.agents.values(), ...[...runbooks.values()].map((r) => ({ running: !r.result }))].filter((j) => j.running).length;
     const jobsNote = behind ? clay(`${behind} in the background`, true) + dim(" (/jobs) · ", true) : "";
     const linked = editorNote();
     const hints = editor.chars[0] === "!" ? yellow("! runs it yourself in this terminal (passwords, sudo and logins work) · the model sees it with your next message", true) : dim(HINTS, true);
@@ -1449,30 +1450,41 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     maybeWake();
   };
 
+  /** All of it, for /jobs and for the /tracker page. */
+  const background = new JobsList(workspace, runbooks);
+
+  /** What Ctrl+B would send to the background now: the runbook on screen, the command the model waits for, the CLI agent at work. */
+  function sendable(): string | undefined {
+    // a question or a menu has the keys, and the terminal may be lent
+    if (closed || suspended || overlays.length) return undefined;
+    return foreground?.name ?? workspace.waitedCommand ?? (cliAtWork && "the CLI agent at work");
+  }
+
+  /**
+   * Ctrl+B, here or on the page: it goes on in the background. A CLI agent runs its commands itself, so the whole
+   * agent goes (its line comes with the answer). False when there is nothing to send.
+   */
+  function toBackground(): boolean {
+    if (foreground) {
+      foreground.toBackground();
+      return true;
+    }
+    const job = workspace.background();
+    if (job) entries.push({ kind: "info", text: `${job.id} goes on in the background · /jobs ${job.id} follows it` });
+    return !!job || !!cliAtWork?.();
+  }
+
   /** /jobs: what runs in the background, with the end of its output; /jobs stop b1 (or all) stops it. */
   function jobs(args: string[]): void {
-    const all = [...workspace.jobs.values(), ...workspace.agents.values()];
     if (args[0] === "stop") {
-      const rbs = [...runbooks].filter(([id]) => args[1] === "all" || id === args[1]);
-      for (const [, r] of rbs) r.stop.abort();
-      const which = args[1] === "all" ? all.filter((j) => j.running) : all.filter((j) => j.id === args[1]);
-      if (rbs.length && !which.length) {
-        entries.push({ kind: "info", text: `stopping ${rbs.map(([id]) => id).join(", ")}` });
-        return;
-      }
-      if (!which.length) {
-        entries.push({ kind: "error", text: args[1] ? `nothing called ${args[1]} running in the background · /jobs lists them` : "/jobs stop b1, or /jobs stop all" });
-        return;
-      }
-      for (const j of which) void j.stop();
-      entries.push({ kind: "info", text: `stopping ${which.map((j) => j.id).join(", ")}` });
+      const stopping = args[1] ? background.stop(args[1]) : [];
+      if (stopping.length) entries.push({ kind: "info", text: `stopping ${stopping.join(", ")}` });
+      else entries.push({ kind: "error", text: !args[1] ? "/jobs stop b1, or /jobs stop all" : args[1] === "all" ? "nothing is running in the background" : `nothing called ${args[1]} running in the background · /jobs lists them` });
       return;
     }
     if (args[0]) {
-      const job = all.find((j) => j.id === args[0]);
-      const rb = runbooks.get(args[0]);
-      if (job) follow(followedJob(job));
-      else if (rb) follow(followedRunbook(args[0], rb));
+      const job = background.get(args[0]);
+      if (job) follow(job);
       else entries.push({ kind: "error", text: `nothing called ${args[0]} in the background · /jobs lists them` });
       return;
     }
@@ -1486,8 +1498,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           width >= PORTRAIT_WIDTH + 3 + JOBS_BESIDE ? beside(portraitRows(tokens !== TOKENS.light), PORTRAIT_WIDTH, blockRows(blocks, width - PORTRAIT_WIDTH - 3, true)) : blockRows(blocks, width, true),
         ),
       });
-    const rbs = [...runbooks].map(([id, r]): Pair => [id, `running ${duration(Date.now() - r.view.started)} · runbook ${r.view.name}${r.view.args ? ` (${r.view.args})` : ""} · ${r.view.inferences} inferences`]);
-    if (!all.length && !rbs.length) {
+    const all = background.all();
+    if (!all.length) {
       withPortrait([
         {
           title: "Nothing in the background",
@@ -1502,16 +1514,14 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     // each job: what it is, and under it the end of what it printed; a long line is cut at 160 and wraps under its │.
     // A CLI agent: what was asked, and the end of what it said in markdown, drawn at the width (agentListed).
-    const cut = (l: string) => (l.length > 160 ? l.slice(0, 159).trimEnd() + "…" : l);
-    const jobPairs = all.map(
-      (j): Pair =>
-        j instanceof Job
-          ? [j.id, [`${j.status()} · ${j.command}`, ...j.output().replace(/\t/g, "    ").trimEnd().split("\n").filter(Boolean).slice(-LISTED_LINES).map((l) => GUTTER + cut(l))].join("\n")]
-          : [j.id, `${j.status()} · ${j.provider} (CLI agent)`, (width, color) => agentListed(j, width, color)],
-    );
-    const first = all[0]?.id ?? [...runbooks.keys()][0]!;
+    const pairs = all.map((j): Pair => {
+      const line = `${j.status(Date.now())} · ${j.what}`;
+      if (j.kind === "agent") return [j.id, line, (width, color) => agentListed({ asked: j.asked, output: () => j.output!() }, width, color)];
+      return [j.id, [line, ...(j.kind === "command" ? j.tail().map((l) => GUTTER + l) : [])].join("\n")];
+    });
+    const first = all[0]!.id;
     withPortrait([
-      { title: "In the background", pairs: [...rbs, ...jobPairs] },
+      { title: "In the background", pairs },
       { title: "Commands", pairs: [[`/jobs ${first}`, "follows it live, with its whole output"], [`/jobs stop ${first}`, "stops that one"], ["/jobs stop all", "stops them all"]] },
     ]);
   }
@@ -1542,34 +1552,6 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     following = { id: job.id, close, refresh };
     overlays.push(overlay);
   }
-
-  /** A command (b1) or a CLI agent (a1), as /jobs b1 follows it. */
-  const followedJob = (j: Job | CliJobLike): Followed => ({
-    id: j.id,
-    what: j instanceof Job ? j.command : `${j.provider} (CLI agent)`,
-    ...(!(j instanceof Job) && { markdown: true, ...(j.asked && { asked: j.asked }) }),
-    get running() {
-      return j.running;
-    },
-    get code() {
-      return j.code;
-    },
-    status: (now) => j.status(now),
-    output: () => j.output(),
-    stop: () => void j.stop(),
-  });
-
-  /** A runbook in the background (r1): its tree as it runs, without the head the view already says. */
-  const followedRunbook = (id: string, r: { view: RunbookView; stop: AbortController }): Followed => ({
-    id,
-    what: `runbook ${r.view.name}${r.view.args ? ` (${r.view.args})` : ""}`,
-    get running() {
-      return runbooks.has(id);
-    },
-    status: (now) => `running for ${duration(now - r.view.started)} · ${r.view.inferences} inference${r.view.inferences === 1 ? "" : "s"}`,
-    rows: (cols, room) => runbookRows({ ...r.view, background: undefined }, cols, Date.now(), true, room + 1).slice(1),
-    stop: () => r.stop.abort(),
-  });
 
   /** A runbook as the screen names it: its path from here, or with ~. */
   const shownPath = (path: string) => {
@@ -1722,7 +1704,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     ticker = setInterval(schedule, 100);
     let toBackground: () => void = () => {};
     const sent = new Promise<"background">((done) => (toBackground = () => done("background")));
-    foreground = { toBackground };
+    foreground = { name: `runbook ${runner.name}`, toBackground };
     const running = runner.run(values, vars);
     const first = await Promise.race([running, sent]);
     foreground = undefined;
@@ -1732,9 +1714,10 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (first === "background") {
       const id = `r${nextRunbook++}`;
       view.background = id;
-      runbooks.set(id, { view, stop });
+      const kept: BackgroundRunbook = { view, stop };
+      runbooks.set(id, kept);
       void running.then((r) => {
-        runbooks.delete(id);
+        kept.result = r;
         if (closed) return;
         // followed with /jobs r1: its tree and what it returned come into the conversation, as on screen
         if (following?.id === id) following.close();
@@ -1915,7 +1898,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    */
   function openTracker(id?: string): void {
     try {
-      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, keys: keysFromPage, stop: stopFromPage });
+      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, keys: keysFromPage, stop: stopFromPage, jobs: jobsForPage });
     } catch (e) {
       entries.push({ kind: "error", text: `the tracker did not start: ${(e as Error).message}` });
       return;
@@ -1988,6 +1971,26 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     return undefined;
   }
+
+  /** What is in the background, for the page's window: it lists and stops also during an answer, as the view of /jobs b1. */
+  const jobsForPage: TrackerOptions["jobs"] = {
+    list: () => {
+      const going = sendable();
+      return { list: background.live(), ...(going && { sendable: going }) };
+    },
+    output: (id) => background.get(id)?.page(),
+    stop: (id) => {
+      const stopping = background.stop(id);
+      if (stopping.length) entries.push({ kind: "info", text: `stopping ${stopping.join(", ")}` });
+      schedule();
+      return stopping;
+    },
+    send: () => {
+      if (!sendable() || !toBackground()) return "nothing to send to the background now";
+      schedule();
+      return undefined;
+    },
+  };
 
   /** Esc, from the page: an open permission is refused, and the turn stops. */
   function stopFromPage(): boolean {
@@ -2453,15 +2456,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
           if (busy) controller!.abort();
           break;
         case "\x02": {
-          // Ctrl+B: the runbook on screen, the command the model waits for, or the CLI agent at work goes on in the
-          // background; a CLI agent runs its commands itself, so the whole agent goes (its line comes with the answer)
-          if (foreground) {
-            foreground.toBackground();
-            break;
-          }
-          const job = workspace.background();
-          if (job) entries.push({ kind: "info", text: `${job.id} goes on in the background · /jobs ${job.id} follows it` });
-          else if (!cliAtWork?.()) entries.push({ kind: "info", text: "nothing to send to the background · ctrl+b takes a command the model waits for, a runbook or a CLI agent at work" });
+          if (!toBackground()) entries.push({ kind: "info", text: "nothing to send to the background · ctrl+b takes a command the model waits for, a runbook or a CLI agent at work" });
           break;
         }
         case "\x1b[Z": // Shift+Tab: ask before edits → accept edits → plan (read only)

@@ -154,6 +154,34 @@ select.btn { height: 22px; padding: 0 4px; cursor: pointer; }
 .turns .when { grid-column: 2; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .none { padding: 12px; margin: 0; }
 
+/* what runs in the background, in its own window too */
+.n { color: var(--warn) !important; font-variant-numeric: tabular-nums; }
+.jobs { height: 100%; display: flex; flex-direction: column; }
+.jobs header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--band) top / 100% 3px no-repeat, var(--panel); border-bottom: 1px solid var(--line); }
+.jobs .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.jobs .when { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.jobs .beat { animation: pulse 1.6s infinite; }
+.jobs .sure { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 10px 0; padding: 6px 10px; border: 1px solid var(--warn); border-radius: 8px; }
+.jobs .list { flex: 1; min-height: 0; overflow-y: auto; }
+.job { display: flex; gap: 8px; align-items: flex-start; padding: 2px 10px 2px 2px; border-bottom: 1px solid var(--line); }
+.job > .btn { margin-top: 7px; }
+.job .open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 6px 8px; border: 0; border-radius: 4px; background: none; text-align: left; }
+.job .open:hover { background: var(--chip); }
+.job .what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.job .asks { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asks { color: var(--ink-2); }
+.job .tail { display: grid; margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: 11.5px/1.45 var(--mono); color: var(--ink-3); }
+.job .tail span { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.jobs .about { padding: 6px 12px; border-bottom: 1px solid var(--line); max-height: 22vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.jobs .out { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; overflow-anchor: none; }
+.jobs .out:focus-visible { outline-offset: -2px; }
+.jobs .out p.muted { margin: 0 0 6px; }
+.jobs .text, .jobs .tree { font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.jobs .tree > div { min-height: 1.45em; }
+.jobs .tree + .text { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.jobs .foot { padding: 5px 10px; border-top: 1px solid var(--line); font-size: 12px; }
+
 .scroll { overflow-y: auto; min-height: 0; }
 .col { padding: 8px 12px 12px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); align-content: start; }
 /* upright, the answer comes before the steps; side by side when there is room */

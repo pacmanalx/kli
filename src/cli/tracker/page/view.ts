@@ -1,3 +1,4 @@
+import type { LiveJob } from "../live.ts";
 import type { Mark, Step, Turn } from "../../../core/turns.ts";
 
 /** What the page works out of a turn: it at a moment, its colors, its speed, its columns. No React here. */
@@ -204,8 +205,11 @@ export function clickKeys(rows: string[], row: number): string[] | undefined {
 /** A folder's own name, the last of its path: where the session is. */
 export const folderName = (path: string) => path.replace(/(.)\/+$/, "$1").split("/").pop() || path;
 
+/** "running 1m 12s", or how it ended, beside a job. */
+export const jobStatus = (j: LiveJob, now: number) => j.status ?? `running ${secs(Math.max(0, now - j.started) / 1000)}`;
+
 /** The browser tab's title: the folder's own name first, since a narrow tab shows only the start. */
-export function tabTitle(page: "tracker" | "turns", session?: { id: string; folder?: string; past: boolean }): string {
+export function tabTitle(page: "tracker" | "turns" | "jobs", session?: { id: string; folder?: string; past: boolean }): string {
   return [session?.folder && folderName(session.folder), session?.past && session.id, `kli ${page}`].filter(Boolean).join(" · ");
 }
 

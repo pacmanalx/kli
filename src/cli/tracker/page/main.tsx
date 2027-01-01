@@ -2,12 +2,12 @@ import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Mark as Asked, Step, Turn } from "../../../core/turns.ts";
-import type { LiveAsk, LiveState, LiveTerminal } from "../live.ts";
+import type { JobOutput, LiveAsk, LiveJob, LiveJobs, LiveState, LiveTerminal } from "../live.ts";
 import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../search.ts";
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, folderName, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, folderName, jobStatus, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -40,6 +40,8 @@ interface Session {
   texts: Record<string, string>;
   /** The prompts and commands sent, here or in the terminal: what ↑ brings back. */
   sent: string[];
+  /** What is in the background; none in an older session. */
+  jobs?: LiveJobs;
 }
 /** ended: Kli left and said so; lost: it stopped answering. */
 type Link = { state: "connecting" | "open" | "lost" | "ended"; error?: string };
@@ -49,7 +51,7 @@ const samples = new Map<number, Sample[]>();
 function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
   if (m.type === "hello") {
     paint(m.turns);
-    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, terminal: m.terminal, texts: m.texts, sent: m.sent };
+    return { id: m.session, folder: m.folder, version: m.version, past: m.past, turns: m.turns, live: m.live, terminal: m.terminal, texts: m.texts, sent: m.sent, jobs: m.jobs };
   }
   if (m.type === "tick" || m.type === "bye" || !s) return s;
   const next = { ...s };
@@ -60,6 +62,7 @@ function take(s: Session | undefined, m: TrackerMessage): Session | undefined {
   }
   if (m.live) next.live = m.live;
   if (m.terminal) next.terminal = m.terminal;
+  if (m.jobs) next.jobs = m.jobs;
   if (m.sent) next.sent = [...s.sent, ...m.sent];
   if (m.begin) next.texts = {};
   if (m.text) {
@@ -124,15 +127,15 @@ function useSteady<A extends unknown[]>(f: (...args: A) => void): (...args: A) =
   return useMemo(() => (...args: A) => last.current(...args), []);
 }
 
-/** The time, again every so often while `on`. */
-function useNow(on: boolean): number {
+/** The time, again every so often while `on`; `win`: the window it shows in, since a browser slows the clock of a hidden one. */
+function useNow(on: boolean, win: Window = window): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!on) return;
     setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, [on]);
+    const id = win.setInterval(() => setNow(Date.now()), 100);
+    return () => win.clearInterval(id);
+  }, [on, win]);
   return on ? Math.max(now, Date.now()) : now;
 }
 
@@ -143,10 +146,11 @@ function dress(doc: Document, theme: Theme): void {
   else doc.documentElement.dataset.theme = theme;
 }
 
-/** The turns' own window: a page of this one, drawn from here, so it knows what this one knows. */
+/** A window of its own (the turns', the jobs'): a page of this one, drawn from here, so it knows what this one knows. */
 interface Side { body?: HTMLElement; blocked: boolean; open: () => Promise<void> }
 
-function useSide(theme: Theme, title: string): Side {
+/** `down`: how far below the page's top it opens, so one does not cover the other. */
+function useSide(theme: Theme, title: string, down = 0): Side {
   const [body, setBody] = useState<HTMLElement>();
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
@@ -171,7 +175,7 @@ function useSide(theme: Theme, title: string): Side {
   const open = async () => {
     const before = body?.ownerDocument.defaultView;
     if (before && !before.closed) return before.focus();
-    const win = window.open("", "_blank", `popup,width=440,height=${Math.min(820, screen.availHeight)},left=${screenX + outerWidth},top=${screenY}`);
+    const win = window.open("", "_blank", `popup,width=440,height=${Math.min(820, screen.availHeight)},left=${screenX + outerWidth},top=${screenY + down}`);
     setBlocked(!win);
     if (!win) return;
     const doc = win.document;
@@ -199,12 +203,13 @@ function App() {
   const [session, link] = useSession();
   const [theme, setTheme] = useState(() => themeIn(document.cookie));
   const side = useSide(theme, tabTitle("turns", session));
+  const jobs = useSide(theme, tabTitle("jobs", session), 60);
   const title = tabTitle("tracker", session);
   useEffect(() => void (document.title = title), [title]);
   const ended = link.state === "ended";
   useEffect(() => {
     if (!ended) return;
-    side.body?.ownerDocument.defaultView?.close();
+    for (const s of [side, jobs]) s.body?.ownerDocument.defaultView?.close();
     // a browser may keep a tab it did not open from a page: then the page stays, and says the session ended
     window.close();
   }, [ended]);
@@ -213,9 +218,11 @@ function App() {
     dress(document, t);
     setTheme(t);
   };
-  if (session?.turns.length) return <Tracker session={session} link={link} theme={theme} onTheme={wear} side={side} />;
+  // it stays open over a first turn and a /new
+  const jobsWindow = jobs.body && session?.jobs && createPortal(<Jobs jobs={session.jobs} lost={link.state !== "open"} win={jobs.body.ownerDocument.defaultView!} />, jobs.body);
+  if (session?.turns.length) return <><Tracker session={session} link={link} theme={theme} onTheme={wear} side={side} jobs={jobs} />{jobsWindow}</>;
   return (
-    <div className="empty">
+    <><div className="empty">
       {side.body && createPortal(<p className="none muted">No turns yet.</p>, side.body)}
       <Name version={session?.version} />
       {session?.folder && <p className="muted" title={session.folder}>{folderName(session.folder)}</p>}
@@ -226,10 +233,11 @@ function App() {
       ) : (
         <>
           <p>This session has no turns yet. Ask something in the terminal or here, and it shows up.</p>
+          {!session.past && <p><JobsButton jobs={session.jobs} side={jobs} /></p>}
           {!session.past && <Foot session={session} />}
         </>
       )}
-    </div>
+    </div>{jobsWindow}</>
   );
 }
 
@@ -240,7 +248,7 @@ function Name({ version }: { version?: string }) {
 
 type Replay = { t: number; playing: boolean; speed: number };
 
-function Tracker({ session, link, theme, onTheme, side }: { session: Session; link: Link; theme: Theme; onTheme: (t: Theme) => void; side: Side }) {
+function Tracker({ session, link, theme, onTheme, side, jobs }: { session: Session; link: Link; theme: Theme; onTheme: (t: Theme) => void; side: Side; jobs: Side }) {
   const { turns, live, texts } = session;
   /** null: follow what runs. */
   const [picked, setPicked] = useState<number | null>(null);
@@ -333,9 +341,10 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
       <header className="top">
         <Name version={session.version} />
         <span className="grow muted" title={`${session.folder ? `${session.folder}\n` : ""}session ${session.id}`}>{session.folder ? folderName(session.folder) : "folder not kept"} · {session.id}</span>
-        {side.blocked && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
+        {(side.blocked || jobs.blocked) && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
         <button className="btn" aria-expanded={query !== null} onClick={() => (query === null ? seek() : unseek())} title={`Search the whole session (${MAC ? "⌘K" : "Ctrl+K"})`}>Search</button>
         <button className="btn" onClick={side.open} title="Every prompt of the session, in a window of its own">Turns</button>
+        <JobsButton jobs={session.jobs} side={jobs} />
         <select className="btn" aria-label="Colors" title="Colors" value={theme} onChange={(e) => onTheme(e.target.value as Theme)}>
           {Object.entries(THEMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
@@ -391,6 +400,179 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
       {!session.past && link.state !== "ended" && <Foot session={session} />}
       {side.body && createPortal(<TurnList key={session.id} turns={turns} current={turn.id} now={now} onPick={pick} />, side.body)}
     </div>
+  );
+}
+
+// ---------- what runs in the background ----------
+
+/** Not in an older session: nothing runs there. */
+function JobsButton({ jobs, side }: { jobs?: LiveJobs; side: Side }) {
+  if (!jobs) return null;
+  const running = jobs.list.filter((j) => j.state === "running").length;
+  return <button className="btn" onClick={side.open} title="The commands, CLI agents and runbooks in the background, in a window of their own">Jobs{running > 0 && <b className="n"> {running}</b>}</button>;
+}
+
+/** Ctrl+B, here: only while there is something to send. */
+function ToBackground({ sendable, onNote }: { sendable?: string; onNote: (n: string) => void }) {
+  if (!sendable) return null;
+  return <button className="btn" title={`Ctrl+B in the terminal: ${sendable} goes on in the background`} onClick={async () => onNote((await post("/api/background")) ?? "")}>Send to background</button>;
+}
+
+const STATE: Record<LiveJob["state"], [string, string]> = { running: ["●", "s-warn"], ok: ["✓", "s-ok"], stopped: ["■", "s-warn"], failed: ["✕", "s-bad"] };
+const JobMark = ({ state }: { state: LiveJob["state"] }) => <span className={`${STATE[state][1]} ${state === "running" ? "beat" : ""}`} aria-label={state}>{STATE[state][0]}</span>;
+
+/** What the jobs' window has: the list, or the one that is open. Kli lists and stops them, as /jobs does. */
+function Jobs({ jobs: { list, sendable }, lost, win }: { jobs: LiveJobs; lost: boolean; win: Window }) {
+  const [open, setOpen] = useState<string>();
+  /** Told to stop, and not ended yet. */
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  const [sure, setSure] = useState(false);
+  const [note, setNote] = useState("");
+  const running = list.filter((j) => j.state === "running");
+  const now = useNow(running.length > 0 && !lost, win);
+  const job = list.find((j) => j.id === open);
+  const stop = async (id: string) => {
+    setSure(false);
+    setNote("");
+    const ids = id === "all" ? running.map((j) => j.id) : [id];
+    setStopping((s) => new Set([...s, ...ids]));
+    const no = await post("/api/job/stop", { id });
+    if (!no) return;
+    setNote(no);
+    setStopping((s) => new Set([...s].filter((x) => !ids.includes(x))));
+  };
+  const stopOf = (j: LiveJob) => j.state === "running" && <button className="btn" disabled={lost || stopping.has(j.id)} aria-label={`Stop ${j.id}`} onClick={() => stop(j.id)}>{stopping.has(j.id) ? "Stopping…" : "Stop"}</button>;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      setSure(false);
+      setOpen(undefined);
+    };
+    win.addEventListener("keydown", key);
+    return () => win.removeEventListener("keydown", key);
+  }, [win]);
+  useEffect(() => {
+    if (!running.length) setSure(false);
+  }, [!running.length]);
+  const said = lost ? "kli is not answering" : note;
+  return (
+    <div className="jobs">
+      {job ? <JobOpen key={job.id} job={job} now={now} lost={lost} win={win} stop={stopOf(job)} onBack={() => setOpen(undefined)} /> : (
+        <>
+          <header>
+            <span className="grow">{running.length ? `${running.length} running` : "Nothing running"}</span>
+            <ToBackground sendable={lost ? undefined : sendable} onNote={setNote} />
+            {running.length > 1 && !sure && <button className="btn" disabled={lost} onClick={() => setSure(true)}>Stop all</button>}
+          </header>
+          {sure && (
+            <div className="sure" role="alertdialog" aria-label="Stop all">
+              <span>Stop the {running.length} that are running?</span>
+              <button className="btn primary" autoFocus onClick={() => stop("all")}>Stop them</button>
+              <button className="btn" onClick={() => setSure(false)}>Keep them</button>
+            </div>
+          )}
+          <div className="list">
+            {!list.length && <p className="none muted">Nothing in the background. The model starts commands there, and Ctrl+B in the terminal, or “Send to background” here, sends what is at work.</p>}
+            {list.map((j) => (
+              <div key={j.id} className={`job ${j.state}`}>
+                <button className="open" title={j.what} onClick={() => setOpen(j.id)}>
+                  <span><JobMark state={j.state} /> <b>{j.id}</b> <span className="when">{jobStatus(j, now)}</span></span>
+                  <span className={`what ${j.kind === "command" ? "mono" : ""}`}>{j.what}</span>
+                  {j.asked && <span className="asks">› {j.asked}</span>}
+                  {!!j.tail.length && <span className="tail">{j.tail.map((l, i) => <span key={i}>{l}</span>)}</span>}
+                </button>
+                {stopOf(j)}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {said && <div className={`foot ${lost ? "s-bad" : "muted"}`} role="status">{said}</div>}
+    </div>
+  );
+}
+
+/** How often what a job prints is asked for, while it is open. */
+const JOB_MS = 500;
+
+/** The older way to copy, which asks for no permission: from a field that is selected. */
+function copyOld(doc: Document, text: string): boolean {
+  const back = doc.activeElement as HTMLElement | null;
+  const field = doc.createElement("textarea");
+  field.value = text;
+  field.style.cssText = "position:fixed;opacity:0";
+  doc.body.append(field);
+  field.select();
+  const ok = doc.execCommand("copy");
+  field.remove();
+  back?.focus();
+  return ok;
+}
+
+/** One job with its output, as it comes: the view follows the end until it is scrolled up. */
+function JobOpen({ job, now, lost, win, stop, onBack }: { job: LiveJob; now: number; lost: boolean; win: Window; stop: React.ReactNode; onBack: () => void }) {
+  const [got, setGot] = useState<JobOutput>();
+  const [note, setNote] = useState("");
+  const [follows, setFollows] = useState(true);
+  const box = useRef<HTMLDivElement>(null);
+  const last = useRef<JobOutput>(undefined);
+  const running = job.state === "running";
+  // the start of a long output goes as more comes: what is being read would move, so it waits
+  const held = !follows && !!got?.cut;
+  useEffect(() => {
+    if (lost || held) return;
+    let on = true;
+    let timer = 0;
+    const ask = async () => {
+      try {
+        const r = await fetch(`/api/job?id=${job.id}&have=${last.current?.version ?? ""}`, { headers });
+        const x = (await r.json()) as JobOutput & { error?: string };
+        if (!on) return;
+        if (!r.ok) return setNote(x.error ?? "");
+        if (x.version !== last.current?.version) setGot((last.current = x));
+      } catch {} // the page says when Kli does not answer
+      if (on && running) timer = win.setTimeout(ask, JOB_MS);
+    };
+    void ask();
+    return () => {
+      on = false;
+      win.clearTimeout(timer);
+    };
+  }, [job.id, running, lost, held, win]);
+  useLayoutEffect(() => {
+    if (follows) box.current!.scrollTop = box.current!.scrollHeight;
+  }, [got, follows]);
+  const copy = async () => {
+    const text = [...(got?.rows?.map((r) => pieces(r).map((p) => p.text).join("")) ?? []), ...(got?.text ? [got.text] : [])].join("\n");
+    try {
+      await win.navigator.clipboard.writeText(text);
+      setNote("Copied");
+    } catch {
+      setNote(copyOld(win.document, text) ? "Copied" : "The browser did not let it copy");
+    }
+  };
+  const empty = got && !got.text?.trim() && !got.rows?.length;
+  return (
+    <>
+      <header>
+        <button className="btn" autoFocus onClick={onBack} title="Back to the list (Esc)">‹ Jobs</button>
+        <span className="grow"><JobMark state={job.state} /> <b>{job.id}</b> <span className="when">{jobStatus(job, now)}</span></span>
+        <span className="muted" role="status">{note}</span>
+        <button className="btn" disabled={!got || empty} onClick={copy} title="Copies what is shown here">Copy</button>
+        {stop}
+      </header>
+      <div className="about">
+        <div className={job.kind === "command" ? "mono" : ""}>{job.what}</div>
+        {job.asked && <div className="asks">› {job.asked}</div>}
+      </div>
+      <div className="out" ref={box} tabIndex={0} role="log" aria-label={`Output of ${job.id}`} onScroll={(e) => { const b = e.currentTarget; setFollows(b.scrollHeight - b.scrollTop - b.clientHeight < 12); }}>
+        {got?.cut && <p className="muted">The start is not here: it is too long.</p>}
+        {empty && <p className="muted">{job.kind === "agent" ? (running ? "Nothing said yet: what it says comes when its turn ends." : "It said nothing more.") : running ? "Nothing printed yet." : "It printed nothing."}</p>}
+        {!!got?.rows?.length && <div className="tree"><Rows rows={got.rows} /></div>}
+        {got?.text && (got.markdown ? <div className="answer"><Markdown text={got.text} /></div> : <div className="text">{got.text}</div>)}
+      </div>
+      {!follows && running && <div className="foot"><button className="btn" onClick={() => setFollows(true)}>↓ Follow the end</button>{held && <span className="muted"> Paused while you read</span>}</div>}
+    </>
   );
 }
 
@@ -1013,7 +1195,7 @@ function useWidth(session: string): React.RefObject<HTMLElement | null> {
   return foot;
 }
 
-function Foot({ session: { id, live, terminal, sent } }: { session: Session }) {
+function Foot({ session: { id, live, terminal, sent, jobs } }: { session: Session }) {
   const foot = useWidth(id);
   const [note, setNote] = useState("");
   /** What Kli said, closed here: the next command's opens again. */
@@ -1041,7 +1223,7 @@ function Foot({ session: { id, live, terminal, sent } }: { session: Session }) {
       )}
       {menu && <Menu menu={menu} />}
       {lent !== undefined && <div className="permit" role="status"><b className="mono">! {lent}</b><div className="muted">Running in the terminal. A password or a question of its own is answered there; what it prints comes here when it ends.</div></div>}
-      <Compose sent={sent} busy={live.busy || lent !== undefined} onNote={setNote} />
+      <Compose sent={sent} busy={live.busy || lent !== undefined} sendable={jobs?.sendable} onNote={setNote} />
       <div className="hint" role="status">{note}</div>
     </footer>
   );
@@ -1102,7 +1284,7 @@ function fit(field: HTMLTextAreaElement) {
   field.scrollTop = top;
 }
 
-function Compose({ sent, busy, onNote }: { sent: string[]; busy: boolean; onNote: (n: string) => void }) {
+function Compose({ sent, busy, sendable, onNote }: { sent: string[]; busy: boolean; sendable?: string; onNote: (n: string) => void }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   /** The prompt ↑ brought back; undefined: what is being typed. */
@@ -1157,6 +1339,7 @@ function Compose({ sent, busy, onNote }: { sent: string[]; busy: boolean; onNote
   return (
     <div className="compose">
       <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
+      {busy && <ToBackground sendable={sendable} onNote={onNote} />}
       {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
     </div>
   );
