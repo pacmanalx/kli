@@ -368,10 +368,10 @@ test("↑ and ↓ on the page go through what was sent, and what was being typed
 
 test("the browser tab begins with the folder's name, and an older session says which one", () => {
   const session = { id: "20270101-1000", past: false };
-  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop" })).toBe("shop · ~/dev · kli tracker");
-  expect(tabTitle("turns", { ...session, folder: "~/dev/shop/" })).toBe("shop · ~/dev · kli turns");
-  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop", past: true })).toBe("shop · 20270101-1000 · ~/dev · kli tracker");
-  expect(tabTitle("tracker", { ...session, folder: "/srv" })).toBe("srv · / · kli tracker");
+  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop" })).toBe("shop · kli tracker");
+  expect(tabTitle("turns", { ...session, folder: "~/dev/shop/" })).toBe("shop · kli turns");
+  expect(tabTitle("tracker", { ...session, folder: "~/dev/shop", past: true })).toBe("shop · 20270101-1000 · kli tracker");
+  expect(tabTitle("tracker", { ...session, folder: "/srv" })).toBe("srv · kli tracker");
   expect(tabTitle("tracker", { ...session, folder: "~" })).toBe("~ · kli tracker");
   expect(tabTitle("tracker", { ...session, folder: "/" })).toBe("/ · kli tracker");
   // a session from before 1.8.0 did not keep its folder
