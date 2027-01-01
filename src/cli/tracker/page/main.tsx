@@ -7,7 +7,7 @@ import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../sea
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, folderName, jobStatus, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, folderName, jobStatus, menuParts, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -307,8 +307,8 @@ function Tracker({ session, link, theme, onTheme, side, jobs }: { session: Sessi
     else document.querySelector<HTMLInputElement>(".find input")?.select();
   };
   const unseek = () => (setQuery(null), setHit(null));
-  const main = useRef<HTMLElement>(null);
-  useFound(main, query, hit);
+  const page = useRef<HTMLDivElement>(null);
+  useFound(page, query, hit);
   const play = () => setReplay((r) => (r?.playing ? { ...r, playing: false } : { t: !r || r.t >= turn.dur ? 0 : r.t, playing: true, speed: r?.speed ?? 4 }));
   useEffect(() => {
     if (!replay?.playing) return;
@@ -366,37 +366,42 @@ function Tracker({ session, link, theme, onTheme, side, jobs }: { session: Sessi
         <Trail turns={turns} current={turn.id} now={now} onPick={pick} />
         {query !== null && <Search key={session.id} query={query} rev={`${turns.length} ${turns.filter((x) => x.status === "running").length}`} onQuery={setQuery} onGo={go} onClose={unseek} />}
       </div>
-      <main className="scroll" key={session.id} ref={main}>
-        <div className="col">
+      <div className="turn" key={session.id} ref={page}>
+        {/* these stay in view: only what is under them scrolls */}
+        <div className="pinned">
+          <div className="stage">
+            <Stage turn={turn} t={t} steps={steps} moving={moving} waiting={waiting} answering={answering} onPick={setOpen} />
+            <div className="player">
+              {running ? (
+                <span className="time">{waiting ? `Waiting for you: ${live.asking}` : `Live, ${secs(t)}`}</span>
+              ) : (
+                <>
+                  <button className="btn" disabled={turn.dur <= 0} onClick={play}>{replay?.playing ? "Pause" : "Replay"}</button>
+                  <input type="range" aria-label="Time in the turn" min={0} max={Math.max(turn.dur, 0.05)} step="any" value={t} onChange={(e) => setReplay({ t: Number(e.target.value), playing: false, speed: replay?.speed ?? 4 })} />
+                  <span className="time">{secs(t)} / {secs(turn.dur)}</span>
+                  <button className="btn" title="Replay speed" onClick={() => setReplay({ t, playing: replay?.playing ?? false, speed: ({ 1: 4, 4: 16, 16: 60 } as Record<number, number>)[replay?.speed ?? 4] ?? 1 })}>{replay?.speed ?? 4}×</button>
+                </>
+              )}
+            </div>
+          </div>
           <section className="q">
             <Prompt turn={turn} whole={hit?.kind === "prompt" && hit.turn === turn.id} />
             <Byline turn={turn} />
           </section>
-          <div className="work">
-            <div className="stage">
-              <Stage turn={turn} t={t} steps={steps} moving={moving} waiting={waiting} answering={answering} onPick={setOpen} />
-              <div className="player">
-                {running ? (
-                  <span className="time">{waiting ? `Waiting for you: ${live.asking}` : `Live, ${secs(t)}`}</span>
-                ) : (
-                  <>
-                    <button className="btn" disabled={turn.dur <= 0} onClick={play}>{replay?.playing ? "Pause" : "Replay"}</button>
-                    <input type="range" aria-label="Time in the turn" min={0} max={Math.max(turn.dur, 0.05)} step="any" value={t} onChange={(e) => setReplay({ t: Number(e.target.value), playing: false, speed: replay?.speed ?? 4 })} />
-                    <span className="time">{secs(t)} / {secs(turn.dur)}</span>
-                    <button className="btn" title="Replay speed" onClick={() => setReplay({ t, playing: replay?.playing ?? false, speed: ({ 1: 4, 4: 16, 16: 60 } as Record<number, number>)[replay?.speed ?? 4] ?? 1 })}>{replay?.speed ?? 4}×</button>
-                  </>
-                )}
-              </div>
-            </div>
-            {turn.marks && <Questions key={`q${turn.at}`} turn={turn} t={t} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} open={asked} onOpen={setAsked} onStep={setOpen} />}
-            <Waterfall key={turn.id} turn={turn} steps={steps} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} t={t} open={open} onOpen={setOpen} />
-          </div>
-          <section className="a">
-            <h2>Answer</h2>
-            <Answer turn={turn} texts={turn === newest ? texts : {}} early={!running && t < turn.dur} />
-          </section>
         </div>
-      </main>
+        <main className="scroll">
+          <div className="col">
+            <div className="work">
+              {turn.marks && <Questions key={`q${turn.at}`} turn={turn} t={t} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} open={asked} onOpen={setAsked} onStep={setOpen} />}
+              <Waterfall key={turn.id} turn={turn} steps={steps} total={running ? Math.max(t, 1) : Math.max(turn.dur, 0.1)} t={t} open={open} onOpen={setOpen} />
+            </div>
+            <section className="a">
+              <h2>Answer</h2>
+              <Answer turn={turn} texts={turn === newest ? texts : {}} early={!running && t < turn.dur} />
+            </section>
+          </div>
+        </main>
+      </div>
       {!session.past && link.state !== "ended" && <Foot session={session} />}
       {side.body && createPortal(<TurnList key={session.id} turns={turns} current={turn.id} now={now} onPick={pick} />, side.body)}
     </div>
@@ -662,7 +667,7 @@ if ("highlights" in CSS) {
 const SPOT: Record<Hit["kind"], string> = { prompt: ".q .ask", answer: ".a .answer", error: ".a .error", step: ".steps .detail", mark: ".asked .detail" };
 
 /** Paints what is searched for in the turn on the page, and brings the hit into view, in a long output too. */
-function useFound(main: React.RefObject<HTMLElement | null>, query: string | null, hit: Hit | null): void {
+function useFound(page: React.RefObject<HTMLElement | null>, query: string | null, hit: Hit | null): void {
   const wanted = useRef<{ hit: Hit; until: number }>(undefined);
   useEffect(() => {
     // what went in and out comes after the step opens
@@ -670,7 +675,7 @@ function useFound(main: React.RefObject<HTMLElement | null>, query: string | nul
   }, [hit]);
   useEffect(() => {
     const q = fold((query ?? "").normalize("NFC").trim());
-    const el = main.current;
+    const el = page.current;
     // a browser without it (Firefox before 140) still goes to the place
     const paints = "highlights" in CSS;
     if (!el || q.length < QUERY_MIN) return;
@@ -682,7 +687,7 @@ function useFound(main: React.RefObject<HTMLElement | null>, query: string | nul
         const w = wanted.current;
         if (!w || !ranges.length || !box.matches(SPOT[w.hit.kind])) continue;
         wanted.current = undefined;
-        if (Date.now() < w.until) show(ranges[0]!, el);
+        if (Date.now() < w.until) show(ranges[0]!);
       }
       if (paints) CSS.highlights.set("found", new Highlight(...all));
     };
@@ -724,15 +729,14 @@ function rangesIn(box: Element, q: string): Range[] {
   });
 }
 
-/** Scrolls to a range: first the box of its own it is in, then the page. */
-function show(range: Range, page: HTMLElement): void {
+/** Scrolls to a range: first the box of its own it is in, then the part of the page that scrolls. */
+function show(range: Range): void {
   const center = (box: HTMLElement) => {
     const [r, b] = [range.getBoundingClientRect(), box.getBoundingClientRect()];
     if (r.top < b.top + 8 || r.bottom > b.bottom - 8) box.scrollTo({ top: box.scrollTop + r.top - b.top - b.height / 2, behavior: "instant" });
   };
-  const pre = range.startContainer.parentElement?.closest("pre");
-  if (pre) center(pre);
-  center(page);
+  const at = range.startContainer.parentElement;
+  for (const box of [at?.closest("pre"), at?.closest<HTMLElement>(".q, .scroll")]) if (box) center(box);
 }
 
 /** What the turns' window has: each prompt, to click; the page shows the turn. */
@@ -1113,10 +1117,10 @@ function press(keys: string[]): void {
   });
 }
 
-/** Rows as the terminal drew them. */
+/** Rows as the terminal drew them; with `onRow`, they are a menu's options. */
 const Rows = memo(function Rows({ rows, onRow }: { rows: string[]; onRow?: (row: number) => void }) {
   return rows.map((r, i) => (
-    <div key={i} className={onRow && clickKeys(rows, i) ? "pickable" : undefined} onClick={onRow && (() => onRow(i))}>
+    <div key={i} className={`line ${onRow && clickKeys(rows, i) ? "pickable" : ""}`} onClick={onRow && (() => onRow(i))}>
       {pieces(r).map((p, j) => (
         <span key={j} style={{ color: p.color ?? (p.dim ? "var(--ink-3)" : undefined), background: p.back, fontWeight: p.bold ? 650 : undefined, fontStyle: p.italic ? "italic" : undefined, textDecoration: [p.underline && "underline", p.strike && "line-through"].filter(Boolean).join(" ") || undefined }}>{p.text}</span>
       ))}
@@ -1133,6 +1137,23 @@ function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
     if (!((at instanceof HTMLTextAreaElement && at.value) || at?.closest(".find"))) keys.current?.focus();
     return () => document.querySelector<HTMLTextAreaElement>(".compose textarea")?.focus();
   }, []);
+  // the terminal's window is taller than this box: what the menu is at is brought into view here too
+  const box = useRef<HTMLDivElement>(null);
+  const { from, to, at, place } = menuParts(menu.rows);
+  const options = menu.rows.slice(from, to);
+  useLayoutEffect(() => {
+    const b = box.current!;
+    const row = b.querySelector<HTMLElement>(".line")!.offsetHeight;
+    const [head, foot] = [from * row, (menu.rows.length - to) * row];
+    // the title and the keys stay in view around the options, when they leave room for them
+    const held = head + foot <= b.clientHeight / 2;
+    b.classList.toggle("held", held);
+    if (at === undefined) return;
+    const top = at * row - (held ? head : 0);
+    const bottom = (at + 1) * row + (held ? foot : 0) - b.clientHeight;
+    if (b.scrollTop > top) b.scrollTop = top;
+    else if (b.scrollTop < bottom) b.scrollTop = bottom;
+  }, [place]);
   const type = (el: HTMLTextAreaElement) => {
     const text = el.value.replace(/[\x00-\x1f\x7f]+/g, " ");
     el.value = "";
@@ -1140,27 +1161,29 @@ function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
   };
   return (
     <div className="term menu" role="dialog" aria-label="Menu" onClick={() => getSelection()?.isCollapsed !== false && keys.current?.focus()}>
-      <div className="rows">
-        <Rows rows={menu.rows} onRow={(i) => { const k = clickKeys(menu.rows, i); if (k && getSelection()?.isCollapsed !== false) press(k); }} />
+      <div className="rows" ref={box}>
+        {from > 0 && <div className="head"><Rows rows={menu.rows.slice(0, from)} /></div>}
+        <Rows rows={options} onRow={(i) => { const k = clickKeys(options, i); if (k && getSelection()?.isCollapsed !== false) press(k); }} />
+        {to < menu.rows.length && <div className="tail"><Rows rows={menu.rows.slice(to)} /></div>}
         {menu.cursor && <i className="caret" style={{ left: `${menu.cursor[1]}ch`, top: `calc(${menu.cursor[0]} * var(--row))` }} />}
-        <textarea ref={keys} className="keys" aria-label="Keys for the menu" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            const k = terminalKey(e);
-            if (k === undefined) return;
-            e.preventDefault();
-            e.stopPropagation();
-            press([k]);
-          }}
-          onInput={(e) => { if (!(e.nativeEvent as InputEvent).isComposing) type(e.currentTarget); }}
-          onCompositionEnd={(e) => type(e.currentTarget)}
-          onPaste={(e) => {
-            e.preventDefault();
-            const text = e.clipboardData.getData("text").replaceAll("\x1b", "");
-            if (text) press([`paste:${text}`]);
-          }}
-        />
       </div>
+      <textarea ref={keys} className="keys" aria-label="Keys for the menu" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          const k = terminalKey(e);
+          if (k === undefined) return;
+          e.preventDefault();
+          e.stopPropagation();
+          press([k]);
+        }}
+        onInput={(e) => { if (!(e.nativeEvent as InputEvent).isComposing) type(e.currentTarget); }}
+        onCompositionEnd={(e) => type(e.currentTarget)}
+        onPaste={(e) => {
+          e.preventDefault();
+          const text = e.clipboardData.getData("text").replaceAll("\x1b", "");
+          if (text) press([`paste:${text}`]);
+        }}
+      />
       <div className="acts">
         {([["↑", "\x1b[A", "Up"], ["↓", "\x1b[B", "Down"], ["Tab", "\t", "Tab"], ["Enter", "\r", "Enter"], ["Esc", "\x1b", "Escape"]] as const).map(([name, key, label]) => (
           <button key={name} className="btn" aria-label={label} onClick={() => press([key])}>{name}</button>

@@ -2945,6 +2945,10 @@ sessions`). Funciona também com uma resposta em andamento.
     e o fim, e o que ainda está sendo escrito entra quando a chamada termina.
   - É uma sessão por vez, a que está na página. No Firefox antes do 140 o trecho não fica marcado, mas a página vai até
     ele.
+- **O gráfico e o prompt ficam parados** (Kli 1.15.2): o palco do turno fica fixo no alto, com o prompt logo abaixo, e só
+  a resposta e os passos rolam, para o gráfico continuar à vista enquanto se lê ou se abre um passo. A parte que rola
+  tem sempre pelo menos 40% da altura: numa janela baixa, ou com um menu aberto, o gráfico encolhe inteiro. Um prompt
+  longo aberto com **Show all** rola no próprio espaço. Até a 1.15.1 o prompt vinha antes do gráfico e tudo rolava junto.
 - **Densa de propósito:** ela fica em meia tela, então os instrumentos cabem numa linha, o prompt abre em três e o
   palco tem só a altura que as ferramentas ou os nós pedem. O espaço vai para os passos e a resposta, que a partir de
   1000 px ficam lado a lado.
@@ -2958,6 +2962,10 @@ sessions`). Funciona também com uma resposta em andamento.
   - **Os menus, os formulários e as perguntas** (`/model`, `/stack`, `/mcp`, `/jobs b1`, a escolha numa stack, um
     servidor MCP) aparecem como estão no terminal, abertos de um lado ou do outro, e aceitam o teclado, o clique numa
     opção e os botões ↑ ↓ Tab Enter Esc.
+  - **A lista acompanha a opção marcada** (Kli 1.15.2): a caixa da página é mais baixa que o terminal, e rola sozinha até
+    a opção ou o campo em que o menu está. O título, o filtro, as mensagens e as teclas ficam à vista em volta das
+    opções, quando há altura para isso. Até a 1.15.1, ao descer, a marcada sumia embaixo, e com ela a pergunta do `m`
+    do `/timemachine`.
   - **`!comando`** roda no terminal, sem pedir permissão, como quando se digita lá, e o que ele imprimiu vem para a
     página no fim. Uma senha ou uma pergunta do próprio comando se responde no terminal; **Stop** o encerra.
   - **`/exit`** (ou `exit`, `quit`) encerra o Kli e fecha a página; `/new` passa a página para a sessão nova.

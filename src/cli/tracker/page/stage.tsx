@@ -155,8 +155,8 @@ export function Stage({ turn, t, steps, moving, waiting, answering, onPick }: { 
   };
 
   return (
-    <div ref={box}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ height: H }} role="img" aria-label={`Turn ${turn.id} at ${secs(t)}`}>
+    <div ref={box} className="scene" style={{ height: H }}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Turn ${turn.id} at ${secs(t)}`}>
         {edges.map((e, i) => {
           const [a, b, m, z] = bend(e);
           return <path key={i} d={`M${a.x},${a.y}C${b.x},${b.y} ${m.x},${m.y} ${z.x},${z.y}`} fill="none" stroke={e.on ? e.paint : e.used ? "var(--ink-3)" : "var(--line)"} strokeWidth={e.on ? 2 : 1.4} opacity={e.on || !e.used ? 1 : 0.55} />;
@@ -223,7 +223,7 @@ export function Stage({ turn, t, steps, moving, waiting, answering, onPick }: { 
           );
         })}
       </svg>
-      <canvas ref={canvas} style={{ height: H }} aria-hidden />
+      <canvas ref={canvas} aria-hidden />
     </div>
   );
 }
