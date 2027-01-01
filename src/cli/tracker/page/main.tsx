@@ -7,7 +7,7 @@ import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../sea
 import type { TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, folderName, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -218,7 +218,7 @@ function App() {
     <div className="empty">
       {side.body && createPortal(<p className="none muted">No turns yet.</p>, side.body)}
       <Name version={session?.version} />
-      {session?.folder && <p className="muted">{session.folder}</p>}
+      {session?.folder && <p className="muted" title={session.folder}>{folderName(session.folder)}</p>}
       {ended ? (
         <p>{ENDED}</p>
       ) : !session || (link.state === "lost" && !session.past) ? (
@@ -332,7 +332,7 @@ function Tracker({ session, link, theme, onTheme, side }: { session: Session; li
     <div className="app">
       <header className="top">
         <Name version={session.version} />
-        <span className="grow muted" title={`session ${session.id}`}>{session.folder ?? "folder not kept"} · {session.id}</span>
+        <span className="grow muted" title={`${session.folder ? `${session.folder}\n` : ""}session ${session.id}`}>{session.folder ? folderName(session.folder) : "folder not kept"} · {session.id}</span>
         {side.blocked && <span className="s-warn" role="status">The browser blocked the window: allow pop-ups here</span>}
         <button className="btn" aria-expanded={query !== null} onClick={() => (query === null ? seek() : unseek())} title={`Search the whole session (${MAC ? "⌘K" : "Ctrl+K"})`}>Search</button>
         <button className="btn" onClick={side.open} title="Every prompt of the session, in a window of its own">Turns</button>
@@ -1089,11 +1089,37 @@ function caretRow(field: HTMLTextAreaElement): { first: boolean; last: boolean }
   return { first: c - a < slack, last: z - c < slack };
 }
 
+/** The field as tall as its text, wrapped rows included; the style sheet has the least and the most. */
+function fit(field: HTMLTextAreaElement) {
+  const around = field.parentElement!;
+  const top = field.scrollTop;
+  // what is above must not move while the field is measured, nor a scrollbar take room from the text
+  around.style.height = `${around.offsetHeight}px`;
+  Object.assign(field.style, { height: "0", minHeight: "0", overflow: "hidden" });
+  const height = field.scrollHeight + 2; // its borders
+  Object.assign(field.style, { height: `${height}px`, minHeight: "", overflow: "" });
+  around.style.height = "";
+  field.scrollTop = top;
+}
+
 function Compose({ sent, busy, onNote }: { sent: string[]; busy: boolean; onNote: (n: string) => void }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   /** The prompt ↑ brought back; undefined: what is being typed. */
   const [place, setPlace] = useState<Recall>();
+  useLayoutEffect(() => fit(field.current!), [text]);
+  // another width wraps the text elsewhere
+  useEffect(() => {
+    let width = field.current!.clientWidth;
+    const watch = new ResizeObserver(() => {
+      const f = field.current;
+      if (!f || f.clientWidth === width) return;
+      fit(f);
+      width = f.clientWidth;
+    });
+    watch.observe(field.current!);
+    return () => watch.disconnect();
+  }, []);
   // a prompt brought back has the caret at its end, as in the terminal
   useLayoutEffect(() => {
     const f = field.current;
@@ -1130,7 +1156,7 @@ function Compose({ sent, busy, onNote }: { sent: string[]; busy: boolean; onNote
   };
   return (
     <div className="compose">
-      <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} style={{ height: Math.min(140, 32 + 19 * (text.split("\n").length - 1)) }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
+      <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
       {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
     </div>
   );

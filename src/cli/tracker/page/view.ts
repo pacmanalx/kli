@@ -201,13 +201,12 @@ export function clickKeys(rows: string[], row: number): string[] | undefined {
   return [...Array<string>(Math.abs(to - from)).fill(to > from ? "\x1b[B" : "\x1b[A"), "\r"];
 }
 
-/** The browser tab's title: the folder's own name first, since a narrow tab shows only the start; the rest is for the tab's tooltip. */
+/** A folder's own name, the last of its path: where the session is. */
+export const folderName = (path: string) => path.replace(/(.)\/+$/, "$1").split("/").pop() || path;
+
+/** The browser tab's title: the folder's own name first, since a narrow tab shows only the start. */
 export function tabTitle(page: "tracker" | "turns", session?: { id: string; folder?: string; past: boolean }): string {
-  const path = session?.folder?.replace(/(.)\/+$/, "$1");
-  const cut = path?.lastIndexOf("/") ?? -1;
-  const name = path && (path.slice(cut + 1) || path);
-  const parent = name === path ? undefined : path!.slice(0, cut) || "/";
-  return [name, session?.past && session.id, parent, `kli ${page}`].filter(Boolean).join(" · ");
+  return [session?.folder && folderName(session.folder), session?.past && session.id, `kli ${page}`].filter(Boolean).join(" · ");
 }
 
 /** A tool's input for reading: an edit as what goes and what comes, the rest field by field. */

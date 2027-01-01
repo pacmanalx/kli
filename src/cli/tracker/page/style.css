@@ -241,7 +241,7 @@ th, td { border: 1px solid var(--line); padding: 3px 7px; text-align: left; vert
 .permit .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
 .btn.wrap { white-space: normal; text-align: left; }
 .compose { display: flex; gap: 8px; align-items: flex-end; }
-.compose textarea { flex: 1; min-width: 0; resize: none; height: 32px; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 9px; }
+.compose textarea { flex: 1; min-width: 0; resize: none; height: 32px; min-height: 32px; max-height: calc(8lh + 12px); border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 9px; }
 .compose .btn { height: 32px; padding: 0 13px; }
 .hint { font-size: 12px; color: var(--ink-3); } .hint:not(:empty) { margin-top: 4px; }
 

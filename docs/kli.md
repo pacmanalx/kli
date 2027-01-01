@@ -2813,9 +2813,9 @@ sessions`). Funciona também com uma resposta em andamento.
   ou os nós da stack, com as ferramentas), a resposta e a cascata dos passos. Clicar num passo mostra o que entrou e o
   que saiu. Num turno que acabou, **Replay** repassa o que houve; as setas trocam de turno.
 - **Qual sessão é qual** (Kli 1.11.0): o topo mostra a versão do Kli que está aberto no terminal, ao lado da pasta e do id
-  da sessão. O título da aba começa pelo nome da pasta (`loja · ~/dev · kli tracker`), porque uma aba estreita só mostra
-  o começo; o caminho aparece ao passar o mouse. Uma sessão antiga traz também o id, e a janela **Turns** segue a mesma
-  ordem.
+  da sessão. Da pasta aparece só o nome, sem o caminho (Kli 1.11.1); no topo, o caminho inteiro aparece ao passar o
+  mouse. O título da aba começa por esse nome (`loja · kli tracker`), porque uma aba estreita só mostra o começo. Uma
+  sessão antiga traz também o id, e a janela **Turns** segue a mesma ordem.
 - **Um runbook, linha por linha** (Kli 1.9.0): o turno de um `/runbook` (ou a sessão de um `kli run`, com `/tracker
   <id>`) tem a seção **Questions and tasks**, com cada pergunta `?("…")` e cada tarefa `!("…")` na linha do programa:
   o que se perguntou, a resposta, quem respondeu e quando.
@@ -2867,6 +2867,8 @@ sessions`). Funciona também com uma resposta em andamento.
     que já foi enviado, com os comandos `/` e `!`. O que você digitava volta depois do mais novo. A lista é uma só: o
     que foi enviado na página aparece no ↑ do terminal, e o contrário. Ela vale enquanto o Kli está aberto, também
     depois do `/new`.
+  - **O campo cresce com o texto** (Kli 1.11.1), até 8 linhas, como no terminal; daí em diante ele rola. Contam também
+    as linhas que a largura quebra, não só as do Shift+Enter, e a altura se refaz quando a janela muda de largura.
   - **Só no terminal, por ora:** as outras teclas do prompt de lá, que são o Ctrl+B (mandar para o segundo plano), o
     Shift+Tab (o modo de permissão) e o menu do `@` (o `@arquivo` escrito inteiro funciona).
 - **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
