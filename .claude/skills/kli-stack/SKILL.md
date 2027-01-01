@@ -53,6 +53,7 @@ Para pedir uma dependência: diga o problema, por que a stack não resolve, e a 
 | Tela cheia | `src/cli/tui.ts`, mais `picker`, `form`, `overlay`, `permission`, `model-browser`, `output` (`clip` e `wrap`), `markdown` (a resposta do modelo, na tela e nas colunas da stack) e `input` (o prompt e os campos de texto, com as teclas do Claude Code) |
 | Página no navegador | `src/cli/stackbuilder/`: só em `127.0.0.1`, com token no endereço e conferência do `Host`; a lógica pura fica fora do React (`graph.ts`), testada em `test/` |
 | O que está em segundo plano (`/jobs` e a janela **Jobs** do `/tracker`) | `src/cli/jobs-list.ts`: os comandos, os CLIs e os runbooks numa lista só (`Background`), com o que a vista do `/jobs b1` (`job-view.ts`) e a página pedem; um tipo novo de job entra ali |
+| Trocar de pasta (`/folder`) | `src/cli/folder.ts` (a lista e o que impede a troca) e o `sessions` do `src/cli/main.ts`, que começa a sessão seguinte |
 | Triagem antes da stack | `src/core/triage.ts` (o texto medido), chamada pelo `StackRunner.triage` (skill `kli-stacks`, 2e) |
 | Fontes de entropia (o farol do NIST) | `src/core/entropy.ts`: o pulso e a conferência dele, com o `node:crypto` do Bun, sem dependência (skill `kli-runbooks`) |
 | Runbooks (`kli run`) | `src/core/runbook/` (`parser.ts`, `check.ts`, `ask.ts`, `run.ts`) e a tela em `src/cli/runbook-view.ts` (skill `kli-runbooks`); as vagas de cada servidor, para o `parallel foreach`, em `src/core/slots.ts`; exemplos em `examples/*.runbook`, e um solver de exemplo, em TypeScript, em `examples/solvers/` |

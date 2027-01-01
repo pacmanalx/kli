@@ -84,6 +84,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   o que foi liberado (edições, comandos, links, MCP) e os arquivos lidos. O modo do Shift+Tab fica. Autorização nova que
   valha "para a sessão" entra no `forget` e no teste dele; a lista dos links é esvaziada, nunca trocada, porque as stacks
   e os runbooks usam a mesma.
+- **O `/folder` troca a sessão e a pasta** (Kli 1.13.0, 01/01/2027): a tela termina por inteiro e devolve um `Moved`, e o
+  `sessions` do `main.ts` faz o `chdir` e começa outra, com `Core` e `Workspace` novos. Nunca mude o `root` de um
+  `Workspace` vivo: as permissões, as instruções, o MCP e as cercas são da pasta em que ele nasceu. O que a `tui.ts` ou o
+  `Core` ligar ao processo (um ouvinte, um relógio) precisa sair no fim da sessão, porque o processo agora continua. Só a
+  pessoa troca de pasta; o modelo não tem como pedir.
 - **Com um editor ligado** (seção 8), a pergunta de um Write ou de um Edit também abre a diferença no editor, e vale
   a primeira resposta, a do terminal ou a do editor (`Workspace.answer`): a outra se fecha. O editor só pergunta quando
   a tela perguntaria; ele nunca afrouxa nada: não tem o "allow all edits", não vê os comandos e, fechada a aba sem

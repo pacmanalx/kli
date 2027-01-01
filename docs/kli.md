@@ -112,7 +112,7 @@ Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` tro
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
 que responde quando algo falha (ver Reserva); `/entropy` aponta a API de um rfentropy, a fonte física da semente de
 um runbook (ver Runbooks, a quinta fatia, parte 6); `/runbook` lista os runbooks e
-`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/tracker` abre a sessão numa página ao lado do terminal (ver "A sessão numa página: `/tracker`"), e `/trackmode on` faz isso sozinho em cada sessão; `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
+`/runbook <nome> [nome=valor…]` roda um (ver Runbooks), e `/runbook <nome> --replay [sessão]` segue o rastro de uma rodada dele (ver Runbooks, a sétima fatia, parte 1); `/runbookbuilder` abre a página para escrevê-los; `/tracker` abre a sessão numa página ao lado do terminal (ver "A sessão numa página: `/tracker`"), e `/trackmode on` faz isso sozinho em cada sessão; `/folder` leva o Kli a outra pasta (abaixo); `/ide` liga o Kli ao VS Code (ver "O editor ligado"); `/stats` mostra os gráficos da sessão, `/jobs` os comandos, os CLIs e os runbooks em segundo plano (`/jobs b1` acompanha um deles ao vivo), `/new` (ou `/clear`), `/status`, `/help`, `/exit` (ou `/quit`, ou só `exit` ou `quit`, como no Claude Code); `!comando` roda um comando
 você mesmo; `@caminho` põe um arquivo ou uma pasta na mensagem, e `@servidor:endereço`, um recurso MCP (abaixo); Esc ou Ctrl+C interrompe só a resposta; Ctrl+B manda para o segundo plano o comando, o runbook ou o CLI que está trabalhando;
 o prompt edita como o do Claude Code (abaixo).
 
@@ -144,6 +144,22 @@ a resposta** que estava chegando. Agora o `ESC` seguido de Delete, de Enter ou d
 anda por grafemas (um emoji com tom de pele ou uma letra com acento contam como um), e o texto colado perde os
 caracteres de controle, menos a quebra de linha e o tab: um `ESC` colado redesenharia a tela. Os campos de texto dos
 formulários (o `/model`, os locais) editam com as mesmas teclas, numa linha.
+
+**Ir para outra pasta: `/folder`** (01/01/2027, Kli 1.13.0, pedido do Alexandre: "é como se rodássemos o kli pelo cli da
+pasta escolhida"). O `/folder` abre a lista das pastas a partir da atual: ↑/↓ e digitar acham uma, → olha dentro dela,
+← sobe, Enter escolhe e Esc desiste. Um ponto digitado traz as pastas escondidas, e um caminho digitado vale também. O
+`/folder ~/dev/site` vai direto.
+- **A sessão termina e outra começa na pasta escolhida,** como num `cd` seguido de `kli`: a conversa, as permissões, o
+  modo do Shift+Tab, as instruções (`AGENTS.md`, `CLAUDE.md`), a configuração (um `kli.json` dali), os servidores do
+  `.mcp.json` e a ligação com o editor são os de lá. Um `-m` da linha de comando valia só para a primeira sessão. A
+  conversa de antes fica no histórico do terminal e no rastro.
+- **O que não serve é dito antes,** e a sessão atual continua: a pasta que não existe ou não abre, a configuração dela
+  que não carrega, a pasta em que o Kli já está.
+- **O que roda em segundo plano para,** como no `/exit`. Por isso, com algum job rodando, a lista avisa quantos, e o
+  `/folder <caminho>` abre a lista nessa pasta e espera o Enter, em vez de ir direto.
+- **A página do `/tracker`,** se estava aberta, abre de novo para a sessão nova: cada sessão tem o próprio endereço.
+- **Durante uma resposta** ele não vale, como os outros comandos. Ao sair do Kli, o terminal está na pasta em que você o
+  abriu: um programa não muda a pasta do shell.
 
 **Um texto colado entra inteiro, de qualquer tamanho** (22/12/2026, Kli 1.6.6). O terminal entrega a colagem em blocos
 (no macOS, de cerca de 1 KB). Até a 1.6.5 o Kli lia cada bloco sozinho: do segundo em diante, o texto valia como

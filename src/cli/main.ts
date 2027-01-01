@@ -95,13 +95,31 @@ function openCore(): Core {
   return new Core(loadConfig(path), path);
 }
 
+/** The session on the full terminal, and after a /folder the next one, in the folder chosen: what `cd there && kli` does. */
+async function sessions(core: Core, model?: string): Promise<number> {
+  const tokens = TOKENS[await detectTheme()];
+  let end = await fullscreen(core, model, tokens);
+  while (typeof end !== "number") {
+    core.router.tunnels.close();
+    // a path given from the first folder is still that file
+    for (const name of ["KLI_CONFIG", "KLI_ENV", "KLI_IDE", "KLI_IDE_DIR"]) if (process.env[name]) process.env[name] = resolve(process.env[name]!);
+    process.env.OLDPWD = process.cwd();
+    process.chdir(end.folder);
+    process.env.PWD = process.cwd();
+    // the config, as the instructions and the .mcp.json, is the one a kli started there finds; -m was for the first
+    core = openCore();
+    end = await fullscreen(core, undefined, tokens, end.tracker);
+  }
+  return end;
+}
+
 async function prompt(core: Core, args: Args): Promise<number> {
   if (args.model) core.router.target(args.model); // fail early on a model the config does not have
   const input = process.stdin.isTTY ? "" : await Bun.stdin.text();
   if (!args.prompt && !input.trim()) {
     if (process.stdin.isTTY && !args.json && !args.print) {
       if (!process.stdout.isTTY) throw new ArgsError("an interactive session needs a terminal; use -p \"prompt\"");
-      return fullscreen(core, args.model, TOKENS[await detectTheme()]);
+      return sessions(core, args.model);
     }
     throw new ArgsError("missing prompt");
   }
