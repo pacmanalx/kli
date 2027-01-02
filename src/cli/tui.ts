@@ -45,7 +45,7 @@ const SPINNER = "◐◓◑◒";
 /** The most rows the prompt takes before it scrolls under the caret (Alexandre, 09/12/2026: "8 linhas, é o suficiente"). */
 const INPUT_ROWS = 8;
 const HINTS = "Enter send · Esc/Ctrl+C stop · ! command · @ file · /model · /stack · /stats · /new · /status · /help · /exit";
-/** How many of a stack's answers the model hears when it is asked again (the last ones). */
+/** How many of the last answers the other side hears: the model of a stack's, a stack that starts of everyone's. */
 const MISSED = 5;
 
 /** What a stack answered, as the other side of the conversation reads it: its answer, or each one side by side. */
@@ -307,6 +307,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let lastExchange: Exchange | undefined = past?.exchanges.at(-1) ?? past?.merged.at(-1);
   /** What the sessions merged into this one had, for a stack's nodes. */
   let merged = past?.merged ?? [];
+  /** The last turns answered here, by the model or a stack: a stack chosen along the way starts from them. */
+  let told = past?.exchanges.slice(-MISSED) ?? [];
   /** What a stack answered that the model's conversation has not heard yet: it hears it with its next message. */
   let missed: string[] = [];
   /** The message the triage sent to one model, until the next one: /stack again runs it on the whole stack. */
@@ -914,9 +916,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       last = r;
       lastStack = undefined;
       if (text) {
-        lastExchange = { prompt: text, answer: r.text };
-        triagedBy?.note(lastExchange);
-        if (cover) session.note(heardNote(lastExchange, `the fallback ${r.ref}, as the stack gave no answer`));
+        const exchange = { prompt: text, answer: r.text };
+        const who = cover ? `the fallback ${r.ref}, as the stack gave no answer` : r.ref;
+        keepTurn(exchange, who);
+        triagedBy?.note(exchange);
+        if (cover) session.note(heardNote(exchange, who));
       }
       totals = { prompts: totals.prompts + (cover ? 0 : 1), tokens: totals.tokens + (r.inputTokens ?? 0) + (r.outputTokens ?? 0) };
       if (r.notice) entries.push({ kind: "info", text: r.notice });
@@ -1058,10 +1062,16 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
   }
 
-  /** The stack's runner, made on its first message; in a session that goes on, its nodes hear how it was going. */
+  /** A turn was answered: the next triage reads it, and a stack that starts later hears it. */
+  function keepTurn(exchange: Exchange, who: string): void {
+    lastExchange = exchange;
+    told = [...told, { ...exchange, who }].slice(-MISSED);
+  }
+
+  /** The stack's runner, made on its first message: its nodes hear how the session was going, whoever answered. */
   function stackRunner(name: string): StackRunner {
     const made = core.stack(name, "tui", workspace.root, trace, workspace.passes);
-    for (const { who, ...exchange } of [...merged.slice(-MISSED), ...(past?.exchanges.slice(-MISSED) ?? [])]) made.note(exchange, who);
+    for (const { who, ...exchange } of [...merged.slice(-MISSED), ...told]) made.note(exchange, who);
     return made;
   }
 
@@ -1101,7 +1111,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       return sendModel(text, answering, cover, { mentions });
     }
     const answer = stackAnswer(r);
-    lastExchange = { prompt: text, answer };
+    keepTurn({ prompt: text, answer }, `the stack ${name}`);
     missed = [...missed, heardNote({ prompt: text, answer }, `the stack ${name}`)].slice(-MISSED);
   }
 
@@ -2373,6 +2383,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       trace = core.trace("tui");
       past = undefined;
       merged = [];
+      told = [];
       feed.begin(false);
       tracker?.follow(trace);
       session = core.session("tui", workspace, trace);

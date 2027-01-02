@@ -172,6 +172,8 @@ test("what one model answered outside the stack reaches every node with its next
   await runner.send("thanks");
   for (const c of calls) expect(c.request.messages.at(-1)!.content).toBe("thanks");
   expect(heardNote({ prompt: "p", answer: "y".repeat(5000) }, "the stack code").length).toBeLessThan(3200);
+  // what a long answer offers at its end is what the next message says yes to
+  expect(heardNote({ prompt: "p", answer: "y".repeat(5000) + " Shall I implement it?" })).toEndWith("Shall I implement it?");
 });
 
 test("the config's triage: its model must exist, a rename follows it and removing its location gives the triage back to the model", () => {

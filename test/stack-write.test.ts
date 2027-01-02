@@ -411,6 +411,10 @@ test("the project's files say how to check it: its lockfile, go.mod, Cargo.toml,
   expect(detectCommands(project("npm", { "package.json": scripts({ test: 'echo "Error: no test specified" && exit 1', lint: "eslint ." }), "package-lock.json": "" }), installed)).toEqual({
     run: ["npm run lint", "eslint ."], source: "package-lock.json",
   });
+  // no tests, but types: they are the check
+  expect(detectCommands(project("npm-types", { "package.json": scripts({ build: "vite build", typecheck: "tsc --noEmit" }), "package-lock.json": "" }), installed)).toEqual({
+    run: ["npm run typecheck", "tsc --noEmit"], check: "npm run typecheck", source: "package-lock.json",
+  });
   expect(detectCommands(project("pnpm", { "package.json": scripts({ test: "vitest" }), "pnpm-lock.yaml": "" }), installed)).toEqual({ run: ["pnpm run test", "vitest"], check: "pnpm run test", source: "pnpm-lock.yaml" });
   expect(detectCommands(project("go", { "go.mod": "module x" }), installed)).toMatchObject({ check: "go test ./...", source: "go.mod" });
   expect(detectCommands(project("rust", { "Cargo.toml": "" }), installed)).toMatchObject({ check: "cargo test" });
@@ -437,6 +441,10 @@ test("the project's files say how to check it: its lockfile, go.mod, Cargo.toml,
     check: "cd backend && dotnet test",
     source: "backend/Api.slnx + frontend/package-lock.json",
   });
+  // the front end has no tests and has types: both are checked
+  writeFileSync(join(mono, "frontend/package.json"), JSON.stringify({ scripts: { typecheck: "tsc --noEmit" } }));
+  expect(detectCommands(mono, installed)!.check).toBe("(cd backend && dotnet test) && (cd frontend && npm run typecheck)");
+  writeFileSync(join(mono, "frontend/package.json"), JSON.stringify({ scripts: { lint: "oxlint" } }));
   // one of them without its tool: the other still counts, and the screen says why the first does not
   expect(detectCommands(mono, (c) => (c === "dotnet" ? null : "/usr/bin/x"))).toEqual({
     run: ["npm run lint", "oxlint"], source: "backend/Api.slnx, but dotnet is not installed + frontend/package-lock.json",

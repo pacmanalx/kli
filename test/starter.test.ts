@@ -38,13 +38,17 @@ test("a llama.cpp that says in /props how many requests it answers at once gets 
   expect((c.locations.local as { providers: Record<string, { slots?: number }> }).providers.ollama!.slots).toBeUndefined();
 });
 
-test("two CLIs make the agents stack: each writes in its own copy and the strongest judges", () => {
+test("two CLIs make the agents stack: each writes in its own copy and a third model judges, when there is one", () => {
   const c = valid(found({ clis: ["claude", "agy"] }));
   expect(c.stacks!.agents!.nodes).toEqual({
     sonnet: { model: "local/claude/sonnet", tools: "write" },
     agy: { model: "local/agy", tools: "write" },
-    judge: { model: "local/claude/sonnet", role: "verify", from: ["sonnet", "agy"] },
+    judge: { model: "local/claude/opus", role: "verify", from: ["sonnet", "agy"] },
   });
+  const judge = (f: Partial<Found>) => valid(found(f)).stacks!.agents!.nodes.judge!.model;
+  expect(judge({ clis: ["agy", "opencode", "kimi"] })).toBe("local/kimi");
+  // a local model does not judge two CLIs: the stronger of them does
+  expect(judge({ clis: ["agy", "opencode"], servers: [{ name: "ollama", port: 11434, models: ["qwen3:4b"] }] })).toBe("local/agy");
 });
 
 test("Ollama alone with two models compares them; with one model there is no stack, and the config still loads", () => {

@@ -110,8 +110,8 @@ grava o `~/.kli/config.json`:
   - `review`: dois revisam a mesma coisa, cada um sozinho e sem mudar nada, e um terceiro, quando há, confere os
     achados e dá o veredito;
   - `choose`: dois respondem, e a pessoa escolhe uma na tela cheia (ou um modelo escolhe, no `kli -p`);
-  - `agents`, com dois CLIs: cada um muda o código numa cópia da pasta, um juiz compara e a pessoa aplica a que
-    escolher.
+  - `agents`, com dois CLIs: cada um muda o código numa cópia da pasta, um juiz (um terceiro modelo, quando
+    há) compara e a pessoa aplica a que escolher.
 
 Se a pessoa roda um rfentropy nesta máquina (`rfent serve`, na porta 8787), o `kli init` também o grava como fonte
 física de entropia dos runbooks (`"entropy": { "local": … }`, para o `pulse("local")`). Um rfentropy em outra máquina

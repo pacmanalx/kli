@@ -136,7 +136,9 @@ function detectIn(dir: string, at: string, which: (cmd: string) => string | null
     // each script, and the command it runs when that is one plain command
     const own = (name: string) => [script(name), scriptCommand(scripts[name]!)].filter((c): c is string => !!c);
     const run = [...new Set([...(test ? (scripts.test && test === script("test") ? own("test") : [test]) : []), ...["typecheck", "lint"].filter((s) => scripts[s]).flatMap(own)])];
-    return found(lock, tool, { run, ...(test && { check: test }) });
+    // no tests: the types still say whether a change holds together
+    const check = test ?? (scripts.typecheck ? script("typecheck") : undefined);
+    return found(lock, tool, { run, ...(check && { check }) });
   }
   if (has("go.mod")) return found("go.mod", "go", { run: ["go test", "go vet", "go build"], check: "go test ./..." });
   if (has("Cargo.toml")) return found("Cargo.toml", "cargo", { run: ["cargo test", "cargo check", "cargo build"], check: "cargo test" });
