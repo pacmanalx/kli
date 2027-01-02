@@ -348,6 +348,12 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   **Um `StackRunner` novo ouve a sessão inteira** (Kli 1.17.0): a tela guarda em `told` as últimas cinco respostas, de
   quem for (`keepTurn`), e o `stackRunner` as entrega, depois das sessões juntadas (`merged`). Toda resposta nova à
   pessoa passa pelo `keepTurn`. O `heardNote` corta no meio: o fim tem a proposta que o "pode fazer" aceita.
+- **Respostas lado a lado** (01/01/2027, Kli 1.18.0, aprovado pelo Alexandre): o `Exchange.answers` (`exchangeOf`) guarda
+  cada uma. Com ele, a triagem de uma stack com várias saídas e sem nó que grava ganha a regra "mensagem sobre essas
+  respostas é `one`" e dois turnos de exemplo; sem ele, o texto é igual ao medido em 03/11 (há teste). O `Exchange.since`
+  (`exchangeAfter`) mantém a regra enquanto quem responde é o modelo, até uma stack responder. Medido com 29
+  mensagens: Opus 17 → 29, qwen2.5:7b 16 → 21. O `heardNote` corta cada resposta à parte. Não dê a um nó a resposta do
+  outro: eles se copiariam.
 - **Forçar a stack:** `/stack again` roda na stack inteira a última mensagem que a triagem deu ao modelo; no
   `kli -p`, `--stack <nome>` pula a triagem (só a stack da configuração passa por ela).
 - **Rastro e estatísticas:** o evento `triage` (marca `stack`; `model`, `route`, `ms`, `why`, `error`, e a mensagem em
@@ -462,6 +468,7 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   ferramenta nenhuma (nem as que um CLI conta) e escrevendo por pelo menos 300 ms. Fora disso, a medida mentiria:
   apareceram 971 tok/s no Gemini (raciocínio contado), 281 no Claude Code (passos dele) e 14.875 no OpenCode (texto
   de uma vez só).
+  O `output_tokens` do `agy` já tem o raciocínio (entrada + saída = `total_tokens`): não some os `thinking_tokens`.
 - **CLIs num nó:** para ler, rodam em modo plan; para gravar, como agentes na cópia (testados em 01/11/2026: Claude
   Code, OpenCode, Kimi e Antigravity). Em 01/11 o Antigravity em modo plan terminava sem texto; em 06/11, num nó que
   lê, ele respondeu nas quatro rodadas de teste. Resposta vazia aparece como "(it answered with no text)".

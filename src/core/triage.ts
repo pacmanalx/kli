@@ -17,6 +17,21 @@ export type Route = "one" | "stack";
 export interface Exchange {
   prompt: string;
   answer: string;
+  /** Each answer and the node that gave it, when a stack gave several side by side (`answer` has them all). */
+  answers?: SideAnswer[];
+  /** One model answered, and the conversation may still be about these: the last answers side by side before it. */
+  since?: Exchange;
+}
+
+export interface SideAnswer {
+  from: string;
+  text: string;
+}
+
+/** What a stack answered: its one answer, or all of them, each under its node's name and kept apart in `answers`. */
+export function exchangeOf(prompt: string, answers: SideAnswer[]): Exchange {
+  if (answers.length < 2) return { prompt, answer: answers[0]?.text ?? "" };
+  return { prompt, answer: answers.map((a) => `[${a.from}]\n${a.text}`).join("\n\n"), answers };
 }
 
 export interface TriageResult {
@@ -39,17 +54,29 @@ const BEFORE_ANSWER = 1200;
 const ANSWER_TOKENS = 32;
 /**
  * How much of an answer the other side of the conversation hears (the stack's nodes, or the model). A longer one is cut
- * in the middle: what it offered to do, which the next message says yes to, is at its end.
+ * in the middle: what it offered to do, which the next message says yes to, is at its end. Answers side by side are cut
+ * one by one: cut as one text, the first lost its end and the second its beginning, with its name.
  */
 const HEARD_ANSWER = 3000;
+
+/** What one model answered after `last`: answers side by side stay in reach until a stack answers again. */
+export function exchangeAfter(exchange: Exchange, last?: Exchange): Exchange {
+  const since = last?.answers ? { prompt: last.prompt, answer: last.answer, answers: last.answers } : last?.since;
+  return since ? { ...exchange, since } : exchange;
+}
 
 /**
  * What the triage model reads: the rules for a stack whose work is `purpose`, examples for another purpose, a few
  * turns that show the answer (small models follow turns better than rules), then the last exchange and the message.
  * Measured on 03/11/2026, on 78 labeled messages: qwen2.5-7b got 74 of 78 messages right with this, against 61 with a
  * plain yes/no question; Gemini 3.5 Flash Lite, 76.
+ *
+ * When the last exchange had several answers side by side (`before.answers`), a rule and two turns more: a message about
+ * those answers ("which is better?", "join them") is for one model, which has them all; a node has only its own. The
+ * text is the same as before in every other case.
  */
 export function triageMessages(purpose: string, message: string, before?: Exchange): Message[] {
+  const sides = (before?.answers ?? before?.since?.answers)?.length;
   const work = purpose.trim();
   const system = [
     "You are the triage of Kli, a terminal harness that runs models. You decide who handles the person's new message: the stack or one model.",
@@ -67,6 +94,12 @@ export function triageMessages(purpose: string, message: string, before?: Exchan
     "- Before: Kli proposed two directions for the campaign. New message: the second one → stack",
     "- New message: save it to slogans.txt → one",
     "",
+    ...(sides
+      ? [
+          `The stack just gave ${sides} answers side by side, and each of its models knows only its own. So a message about those answers is "one": which is better, how they differ, join them, or go on with one of them ("I like the second, continue with it"). A new question or a new request is still "stack", and so is a follow-up that each model can do on its own answer ("shorter", "give an example").`,
+          "",
+        ]
+      : []),
     "Reply with one word: stack or one.",
   ].join("\n");
   // the turns: the "stack" one asks, in the purpose's own words, for its work
@@ -77,6 +110,12 @@ export function triageMessages(purpose: string, message: string, before?: Exchan
     ["New message: what time is it in Tokyo?", "one"],
     ["Before: Kli proposed a plan in three steps for that work.\nNew message: go ahead", "stack"],
     ["New message: run the tests", "one"],
+    ...(sides
+      ? ([
+          ["Before: Kli showed 2 answers side by side.\nNew message: which of the two is better?", "one"],
+          ["Before: Kli showed 2 answers side by side.\nNew message: make it shorter", "stack"],
+        ] as [string, Route][])
+      : []),
   ];
   return [
     { role: "system", content: system },
@@ -92,8 +131,14 @@ export function triageMessages(purpose: string, message: string, before?: Exchan
 export function triageInput(message: string, before?: Exchange): string {
   if (!before) return `New message: ${message}`;
   const prompt = before.prompt.length > BEFORE_PROMPT ? before.prompt.slice(0, BEFORE_PROMPT) + "…" : before.prompt;
+  if (before.answers) {
+    const each = Math.floor(BEFORE_ANSWER / before.answers.length);
+    const shown = before.answers.map((a, i) => `Answer ${i + 1}, from ${a.from}: ${a.text.length > each ? "…" + a.text.slice(-each) : a.text}`);
+    return `Before: the person said "${prompt}", and Kli showed ${before.answers.length} answers side by side.\n${shown.join("\n")}\nNew message: ${message}`;
+  }
   const answer = before.answer.length > BEFORE_ANSWER ? "…" + before.answer.slice(-BEFORE_ANSWER) : before.answer;
-  return `Before: the person said "${prompt}", and Kli answered: ${answer}\nNew message: ${message}`;
+  const earlier = before.since?.answers ? `Before: Kli showed ${before.since.answers.length} answers side by side to "${before.since.prompt.slice(0, BEFORE_PROMPT)}". Then the` : "Before: the";
+  return `${earlier} person said "${prompt}", and Kli answered: ${answer}\nNew message: ${message}`;
 }
 
 /**
@@ -158,5 +203,8 @@ export async function triage(router: Router, model: string, purpose: string, mes
 
 /** What one side of the conversation tells the other: `who` answered the person, and what. */
 export function heardNote(exchange: Exchange, who = "one model alone (the triage saw it was not the stack's work)"): string {
-  return `Meanwhile, ${who} answered the person.\nThe person: ${exchange.prompt}\nThe answer: ${cutMiddle(exchange.answer, HEARD_ANSWER)}`;
+  const said = exchange.answers
+    ? `It gave ${exchange.answers.length} answers, which the person saw side by side:\n${exchange.answers.map((a, i) => `── answer ${i + 1}, from ${a.from} ──\n${cutMiddle(a.text, HEARD_ANSWER)}`).join("\n\n")}`
+    : `The answer: ${cutMiddle(exchange.answer, HEARD_ANSWER)}`;
+  return `Meanwhile, ${who} answered the person.\nThe person: ${exchange.prompt}\n${said}`;
 }

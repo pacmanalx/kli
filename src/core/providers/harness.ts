@@ -86,7 +86,8 @@ const READERS: Record<"claude" | "antigravity" | "opencode" | "kimi", (event: an
         result: {
           text: r.response,
           inputTokens: u.input_tokens,
-          outputTokens: u.output_tokens !== undefined ? u.output_tokens + (u.thinking_tokens ?? 0) : undefined,
+          // the thinking is in it already: input_tokens + output_tokens is its total_tokens
+          outputTokens: u.output_tokens,
           ...(u.thinking_tokens && { thinkingTokens: u.thinking_tokens }),
           error:
             r.status && r.status !== "SUCCESS"

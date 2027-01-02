@@ -235,7 +235,10 @@ export class StackRunner {
    */
   async triage(text: string, before?: Exchange, signal?: AbortSignal): Promise<TriageResult | undefined> {
     if (!this.triages) return undefined;
-    const r = await triage(this.router, this.options.triage!()!, stackPurpose(this.stack), text, before, this.trace.tagged({ stack: this.name, node: "triage" }), signal, this.thinkers);
+    // "join them", "go on with the second": for one model, in a stack that only compares; one that writes can do it
+    const sideBySide = stackOutputs(this.stack).length > 1 && !Object.values(this.stack.nodes).some((n) => n.tools === "write");
+    const last = before && !sideBySide ? { prompt: before.prompt, answer: before.answer } : before;
+    const r = await triage(this.router, this.options.triage!()!, stackPurpose(this.stack), text, last, this.trace.tagged({ stack: this.name, node: "triage" }), signal, this.thinkers);
     this.trace.record({ type: "triage", model: r.model, route: r.route, ms: r.ms, ...(r.why && { why: r.why }), ...(r.error && { error: r.error }), ...(r.thought && { thought: true }), content: text }, { stack: this.name });
     return r;
   }

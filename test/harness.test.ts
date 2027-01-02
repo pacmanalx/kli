@@ -37,7 +37,7 @@ test("without partial messages the whole answer comes from the result; the promp
   expect(r.text).toBe("got 5 chars");
 });
 
-test("Antigravity stream-json: only agent_response deltas, thinking counted as output", async () => {
+test("Antigravity stream-json: only agent_response deltas; its output tokens have the thinking in them already", async () => {
   const r = await harness("agy", { format: "antigravity" }).chat({ messages: ask });
   expect(r).toEqual({ text: "ok", inputTokens: 6027, outputTokens: 3, thinkingTokens: 2, costUsd: undefined });
 });

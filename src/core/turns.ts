@@ -431,7 +431,11 @@ export class TurnLog {
         if (!node) break;
         node.model = e.model;
         // without the graph (before 1.8.0) every answer shows
-        if (e.content && (node.output || !t.stack!.nodes.some((n) => n.output))) t.answers = [...t.answers, { node: node.id, text: e.content }];
+        if (e.content && (node.output || !t.stack!.nodes.some((n) => n.output))) {
+          // in the order the screen shows them, not the one they ended in: "the second" is the same one later
+          const place = (id?: string) => t.stack!.nodes.findIndex((n) => n.id === id);
+          t.answers = [...t.answers, { node: node.id, text: e.content }].sort((a, b) => place(a.node) - place(b.node));
+        }
         break;
       }
       case "runbook":

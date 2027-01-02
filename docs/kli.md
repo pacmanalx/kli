@@ -996,6 +996,17 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
     dos dois agentes sabia o quê (01/01/2027). Uma resposta acima de 3 mil caracteres vai cortada no meio, não mais no
     fim, onde costuma estar a proposta que a próxima mensagem aceita. Os nós não ouvem o que um runbook devolveu, um
     `!comando` nem o que um CLI disse depois, em segundo plano: isso só o modelo ouve.
+  - **Conversar sobre respostas lado a lado é com o modelo principal** (Kli 1.18.0). Numa stack que só compara, cada
+    modelo conhece só a própria resposta: a "qual das duas é melhor?", os dois respondiam que só tinham visto uma.
+    Quando a última pergunta teve várias respostas, a triagem ganha uma regra e dois exemplos a mais: escolher,
+    comparar, juntar ou continuar com uma delas vai para o `model`, que recebe todas; uma pergunta nova, ou um pedido
+    que cada um faz na própria resposta ("mais curto"), segue na stack. A regra continua valendo depois que o `model`
+    opina ("então continue com ela"), até uma stack responder de novo. Não vale numa stack que grava nem numa que
+    dá uma resposta só, e em qualquer outro caso o texto da triagem é o de antes. Medido em 01/01/2027, numa rodada, com 29
+    mensagens escritas à mão: o Opus pelo Claude Code foi de 17 para 29 acertos; o qwen2.5:7b local, de 16 para 21.
+    Os modelos da stack não leem a resposta um do outro: passariam a se copiar, e a comparação perderia o sentido.
+  - **Cada resposta é cortada à parte** (Kli 1.18.0). O corte de 3 mil caracteres valia para as respostas juntas: a
+    primeira perdia o fim, e a segunda, o começo e o nome. Agora cada uma chega com o nome do nó, o começo e o fim.
   - **Ligada por padrão, com o modelo principal** (Kli 1.16.0). Até a 1.15.2, sem um `triage` na configuração a
     triagem ficava desligada, e a stack recebia tudo sem que a tela chamasse a atenção para isso. Agora, sem escolha,
     quem faz a triagem é o `model`, e ela o segue quando ele troca. `"triage": false` desliga. O padrão não conta como
@@ -1364,7 +1375,8 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
 - **Medidas.** Cada nó: tempo, tempo até o primeiro texto, tokens de entrada e saída, tokens por segundo, custo,
   passos e ferramentas (quantas, quais falharam); os tokens de raciocínio aparecem à parte ("510 thinking"). Tokens
   por segundo só quando dá para medir de verdade: o texto, sem o raciocínio, de um nó que respondeu num passo, sem
-  ferramenta nenhuma (nem as do CLI) e escrevendo por pelo menos 0,3 s. A stack: o tempo de parede, a soma dos nós
+  ferramenta nenhuma (nem as do CLI) e escrevendo por pelo menos 0,3 s. O `agy` já conta o raciocínio nos tokens de
+  saída; até a 1.17.1 o Kli o somava de novo, e a velocidade do Gemini aparecia acima de mil. A stack: o tempo de parede, a soma dos nós
   e quanto rodar lado a lado economizou. No `kli -p`, cada nó aparece no stderr quando termina; as respostas vão para o stdout (uma
   resposta chega enquanto é escrita; várias saem uma embaixo da outra, cada uma com o nome do nó). `--json` traz tudo.
 - **Rastro.** Um `prompt` para a stack, `stack` no começo e no fim, e cada evento de um nó leva `stack` e `node`
