@@ -55,7 +55,8 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   - **checagem:** roda onde o nó trabalhou, e conta no veredito;
   - **transparente:** "bun é uma ferramenta do kli e não do projeto" (01/11/2026). A checagem e os comandos
     liberados vêm do projeto (`src/core/project.ts`): o `.kli/write.json` dele, senão o `write` da stack, senão os
-    arquivos (lockfile, `go.mod`, `Cargo.toml`, `uv.lock`, `requirements.txt`). Nunca ponha `bun` numa stack geral.
+    arquivos (lockfile, `go.mod`, `Cargo.toml`, `uv.lock`, `requirements.txt`; um `package.json` sem testes é checado
+    pelo `typecheck`). Nunca ponha `bun` numa stack geral.
 - **Sem limite** (03/11/2026, as palavras dele: "todo modelo deve rodar sem tempos limites, até que termine ou o
   usuário interrompa com ESC"): nenhum nó tem tempo-limite nem teto de passos, pelo laço do Kli ou por um CLI. O Esc
   para todos. Não existe mais "go on": ele servia ao nó que estourava, e nada estoura. Não ponha de volta um
@@ -165,6 +166,9 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 - **Verificador como saída:** ele não manda texto para a tela e nunca é uma saída (`stackOutputs` o ignora como
   consumidor). O que ele mede vai no `NodeResult.verdict` e no evento `node` do rastro, junto com as
   `contributions` do agregador.
+
+- **O juiz não concorre** (01/01/2027, aprovado pelo Alexandre): na `review` e na `agents` que o `kli init` grava, quem julga
+  é um terceiro modelo, quando há um à altura (`arbiter`, `starter.ts`).
 
 ## 2c. Ramos que gravam (`src/core/copies.ts`)
 
@@ -341,6 +345,9 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 - **Uma conversa só.** O que o modelo respondeu fora da stack vai para os nós com `StackRunner.note` (`heardNote`):
   às sessões que existem, e às que nascerem depois (`heard`). A tela guarda o que a stack respondeu (`missed`, as
   últimas cinco) e entrega ao `session` do modelo com `Session.note` antes da próxima mensagem dele.
+  **Um `StackRunner` novo ouve a sessão inteira** (Kli 1.17.0): a tela guarda em `told` as últimas cinco respostas, de
+  quem for (`keepTurn`), e o `stackRunner` as entrega, depois das sessões juntadas (`merged`). Toda resposta nova à
+  pessoa passa pelo `keepTurn`. O `heardNote` corta no meio: o fim tem a proposta que o "pode fazer" aceita.
 - **Forçar a stack:** `/stack again` roda na stack inteira a última mensagem que a triagem deu ao modelo; no
   `kli -p`, `--stack <nome>` pula a triagem (só a stack da configuração passa por ela).
 - **Rastro e estatísticas:** o evento `triage` (marca `stack`; `model`, `route`, `ms`, `why`, `error`, e a mensagem em

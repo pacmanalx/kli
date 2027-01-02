@@ -116,7 +116,7 @@ Wrote ~/.kli/config.json
 | `compare` | o mesmo pedido a dois modelos, as respostas lado a lado |
 | `review` | dois modelos revisam a mesma coisa, cada um sozinho e sem mudar nada; um terceiro (ou o mais forte dos dois, quando não há um terceiro à altura) confere os achados e dá o veredito, com um plano quando há o que corrigir |
 | `choose` | dois modelos respondem; você escolhe uma na tela cheia, ou um modelo escolhe quando não há a quem perguntar (`kli -p`) |
-| `agents` | com dois CLIs: cada um muda o código numa cópia da pasta; um juiz compara e você aplica a que escolher |
+| `agents` | com dois CLIs: cada um muda o código numa cópia da pasta; um juiz (um terceiro modelo, quando há um à altura) compara e você aplica a que escolher |
 
 ## Stacks
 

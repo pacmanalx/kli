@@ -107,7 +107,8 @@ uma API com modelo, depois um modelo local). Com dois modelos ou mais, entram as
 `choose`, com dois modelos de servidores ou CLIs diferentes quando há, e o mais forte escolhendo e julgando. O veredito
 da `review` é de um terceiro, quando há um à altura: o Opus do Claude Code, senão outro CLI ou API; um modelo local só
 quando os dois que revisam também são locais;
-com dois CLIs, também a `agents` (cada um grava numa cópia, um juiz compara). O Claude Code sozinho já faz par: o
+com dois CLIs, também a `agents` (cada um grava numa cópia, um juiz compara). O juiz dela é escolhido como o do veredito
+da `review`: até a 1.16.0 era o mais forte dos dois que concorriam, que dava nota ao próprio trabalho. O Claude Code sozinho já faz par: o
 Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam como locais, para escolher o modelo no
 `/model`. Sem nada achado, o `kli init` não grava e diz o que instalar. O `examples/` tem configurações prontas (só
 Ollama, só CLIs, só APIs).
@@ -989,6 +990,12 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
   - **Uma conversa só.** O modelo que responde sozinho ouve, com a mensagem, o que a stack respondeu desde a última
     vez que ele falou (as últimas cinco respostas); cada nó da stack ouve, com a próxima pergunta, o que o modelo
     respondeu fora dela, inclusive um nó que ainda não tinha rodado.
+  - **Trocar de stack no meio da sessão não perde a conversa** (Kli 1.17.0). Os nós de uma stack que entra ouvem as
+    últimas cinco respostas da sessão, do modelo ou de outra stack, com quem respondeu. Até a 1.16.0, só ouviam as de uma
+    sessão retomada ou juntada: uma mudança combinada com a `review` chegava à `agents` só como "pode fazer", e nenhum
+    dos dois agentes sabia o quê (01/01/2027). Uma resposta acima de 3 mil caracteres vai cortada no meio, não mais no
+    fim, onde costuma estar a proposta que a próxima mensagem aceita. Os nós não ouvem o que um runbook devolveu, um
+    `!comando` nem o que um CLI disse depois, em segundo plano: isso só o modelo ouve.
   - **Ligada por padrão, com o modelo principal** (Kli 1.16.0). Até a 1.15.2, sem um `triage` na configuração a
     triagem ficava desligada, e a stack recebia tudo sem que a tela chamasse a atenção para isso. Agora, sem escolha,
     quem faz a triagem é o `model`, e ela o segue quando ele troca. `"triage": false` desliga. O padrão não conta como
@@ -1319,9 +1326,9 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
 
        | Arquivo | Checagem (e comandos liberados) |
        |---|---|
-       | `bun.lock` | o script `test` (`bun run test`), ou `bun test` se houver arquivos de teste; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
-       | `pnpm-lock.yaml`, `yarn.lock` | o script `test`; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
-       | `package-lock.json` (ou só `package.json`) | `npm test`, se o script não for o vazio do `npm init`; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
+       | `bun.lock` | o script `test` (`bun run test`), ou `bun test` se houver arquivos de teste, senão o `typecheck`; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
+       | `pnpm-lock.yaml`, `yarn.lock` | o script `test`, senão o `typecheck`; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
+       | `package-lock.json` (ou só `package.json`) | `npm test`, se o script não for o vazio do `npm init`, senão o `typecheck`; mais `typecheck` e `lint`; de cada script, também o comando que ele roda, se for simples |
        | `go.mod` | `go test ./...` (`go vet`, `go build`) |
        | `Cargo.toml` | `cargo test` (`cargo check`, `cargo build`) |
        | `*.sln`, `*.slnx`, `*.csproj` | `dotnet test`, se houver um projeto de testes, senão `dotnet build` (`dotnet test`, `dotnet build`) |
@@ -1332,7 +1339,8 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
        Testes Python soltos só fazem da raiz um projeto Python se ela tiver um marcador (`pyproject.toml`,
        `setup.py`, `conftest.py`…); senão contam na pasta onde estão. Sem nada na raiz, o Kli olha as pastas logo
        abaixo: um repositório com `backend/` (.NET) e `frontend/` (npm) fica com a checagem `cd backend && dotnet
-       test` e os comandos das duas ferramentas liberados.
+       test` e os comandos das duas ferramentas liberados. Se o `frontend/` tem um script `typecheck` e nenhum teste, a
+       checagem roda os dois (Kli 1.17.0): antes, uma mudança só no `frontend/` passava com os testes do `backend/`.
 
     Se a ferramenta não está instalada (um `pnpm-lock.yaml` sem `pnpm`), nada roda e a tela diz por quê. Sem nada
     declarado nem encontrado, os nós gravam sem checagem, e a tela diz isso. Embaixo de cada nó aparece de onde veio o
@@ -1524,7 +1532,7 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   comando. No `kli run`, como no `kli -p`, não há a quem perguntar: escrever pede `--permission-mode acceptEdits`, e
   um comando só roda se só lê. As exceções são o `check()`, abaixo, e o `solve()` (a sexta fatia, parte 3).
 - **`check()`** (Kli 0.11.0) roda a checagem do próprio projeto, a mesma que o nó de uma stack que grava roda na
-  pasta: o comando que o Kli acha nos arquivos (o `.kli/write.json`, o script `test` do `package.json`, o `go.mod`, o
+  pasta: o comando que o Kli acha nos arquivos (o `.kli/write.json`, o script `test` do `package.json` ou, sem ele, o `typecheck`, o `go.mod`, o
   `Cargo.toml`, um projeto .NET, os testes de Python), nunca um que veio do texto ou de um modelo. A função não tem
   argumento. Por isso ela não pede permissão, nem no `kli run`. Roda na mesma cerca daquele nó: grava só na pasta (ou
   no repositório dela), nas pastas temporárias e nos caches, não lê as chaves e não usa a rede. Espera até 10

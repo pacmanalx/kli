@@ -1,3 +1,4 @@
+import { cutMiddle } from "./jobs.ts";
 import type { Router } from "./router.ts";
 import { THINKING_ROOM } from "./runbook/ask.ts";
 import type { TraceSink } from "./trace.ts";
@@ -36,7 +37,10 @@ const BEFORE_PROMPT = 400;
 const BEFORE_ANSWER = 1200;
 /** The triage's answer is one word; a model that talks on is cut here (a CLI is not: it has no such cap). */
 const ANSWER_TOKENS = 32;
-/** How much of an answer the other side of the conversation hears (the stack's nodes, or the model). */
+/**
+ * How much of an answer the other side of the conversation hears (the stack's nodes, or the model). A longer one is cut
+ * in the middle: what it offered to do, which the next message says yes to, is at its end.
+ */
 const HEARD_ANSWER = 3000;
 
 /**
@@ -154,6 +158,5 @@ export async function triage(router: Router, model: string, purpose: string, mes
 
 /** What one side of the conversation tells the other: `who` answered the person, and what. */
 export function heardNote(exchange: Exchange, who = "one model alone (the triage saw it was not the stack's work)"): string {
-  const answer = exchange.answer.length > HEARD_ANSWER ? exchange.answer.slice(0, HEARD_ANSWER) + "…" : exchange.answer;
-  return `Meanwhile, ${who} answered the person.\nThe person: ${exchange.prompt}\nThe answer: ${answer}`;
+  return `Meanwhile, ${who} answered the person.\nThe person: ${exchange.prompt}\nThe answer: ${cutMiddle(exchange.answer, HEARD_ANSWER)}`;
 }
