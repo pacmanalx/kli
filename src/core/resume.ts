@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { laterNote, mergeNote, shellNote, withNotes } from "./notes.ts";
-import type { Exchange } from "./triage.ts";
+import { exchangeAfter, type Exchange } from "./triage.ts";
 import { listSessions, readTrace, type StoredEvent, type TraceEvent } from "./trace.ts";
 import { isWake, TurnLog, type Turn } from "./turns.ts";
 import type { Message, ToolCall } from "./types.ts";
@@ -184,7 +184,9 @@ export function pastOf(events: StoredEvent[], name = "past"): Past {
     // a wake-up's words have the notes that waited for it
     messages.push({ role: "user", content: wake ? t.prompt : withNotes(notes, t.prompt) }, ...said);
     notes = [];
-    if (!wake) exchanges.push({ prompt: t.prompt, answer, who: t.stack ? `the stack ${t.stack.name}` : t.model || "the model" });
+    const sides = t.stack && t.answers.length > 1 ? t.answers.map((a) => ({ from: a.node ?? "", text: a.text })) : undefined;
+    const exchange: Exchange = { prompt: t.prompt, answer, ...(sides && { answers: sides }) };
+    if (!wake) exchanges.push({ ...(t.stack ? exchange : exchangeAfter(exchange, exchanges.at(-1))), who: t.stack ? `the stack ${t.stack.name}` : t.model || "the model" });
   }
   return { messages, notes, turns: log.turns, exchanges, merged, tokens };
 }

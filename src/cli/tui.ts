@@ -1,4 +1,4 @@
-import { chosenTriage, duration, entropyName, entropyUrl, envFile, heardNote, mergedPast, mergeOf, MODES, pastOf, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, readTrace, rescuers, sessionSummaries, shellNote, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { chosenTriage, duration, entropyName, entropyUrl, envFile, exchangeAfter, exchangeOf, heardNote, mergedPast, mergeOf, MODES, pastOf, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, readTrace, rescuers, sessionSummaries, shellNote, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -49,10 +49,9 @@ const HINTS = "Enter send · Esc/Ctrl+C stop · ! command · @ file · /model ·
 const MISSED = 5;
 
 /** What a stack answered, as the other side of the conversation reads it: its answer, or each one side by side. */
-function stackAnswer(r: StackResult): string {
+function stackExchange(prompt: string, r: StackResult): Exchange {
   const ok = r.outputs.filter((o) => o.status === "ok" && o.text);
-  if (ok.length === 1) return ok[0]!.text;
-  return ok.map((o) => `[${o.node}]\n${o.text}`).join("\n\n") || "(no answer came)";
+  return ok.length ? exchangeOf(prompt, ok.map((o) => ({ from: o.node, text: o.text }))) : { prompt, answer: "(no answer came)" };
 }
 
 /**
@@ -916,7 +915,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       last = r;
       lastStack = undefined;
       if (text) {
-        const exchange = { prompt: text, answer: r.text };
+        const exchange = exchangeAfter({ prompt: text, answer: r.text }, lastExchange);
         const who = cover ? `the fallback ${r.ref}, as the stack gave no answer` : r.ref;
         keepTurn(exchange, who);
         triagedBy?.note(exchange);
@@ -1110,9 +1109,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entries.push({ kind: "info", text: rescueLine("stack", "cover", cover.session.model!, true) });
       return sendModel(text, answering, cover, { mentions });
     }
-    const answer = stackAnswer(r);
-    keepTurn({ prompt: text, answer }, `the stack ${name}`);
-    missed = [...missed, heardNote({ prompt: text, answer }, `the stack ${name}`)].slice(-MISSED);
+    const exchange = stackExchange(text, r);
+    keepTurn(exchange, `the stack ${name}`);
+    missed = [...missed, heardNote(exchange, `the stack ${name}`)].slice(-MISSED);
   }
 
   /** The triage reads the message before the stack: one model, or the stack. Undefined when the person stopped it. */

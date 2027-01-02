@@ -112,12 +112,17 @@ test("a stack's turn is its answers, and not what each node did", () => {
     { ...asked("compare"), stack: "duo" },
     { type: "stack", name: "duo", phase: "start", graph: [{ id: "a", model: "m", output: true }, { id: "b", model: "m", output: true }] },
     { ...asked("compare"), ...tag }, { ...request, ...tag }, { ...said("A"), ...tag },
-    node("a", "A"), node("b", "B"),
+    // b ended first: the answers still come in the order the screen had them
+    node("b", "B"), node("a", "A"),
     { type: "stack", name: "duo", phase: "end", ok: true, ms: 3 },
+    ...turn("which is better?", "b"),
   ]);
   const p = past(dir, "s");
-  expect(p.messages).toEqual([{ role: "user", content: "compare" }, { role: "assistant", content: "[a]\nA\n\n[b]\nB" }]);
+  expect(p.messages.slice(0, 2)).toEqual([{ role: "user", content: "compare" }, { role: "assistant", content: "[a]\nA\n\n[b]\nB" }]);
+  // the model's answer about them: they are still in reach of the triage
+  expect(p.exchanges[1]!.since?.answers).toHaveLength(2);
   expect(p.exchanges[0]!.who).toBe("the stack duo");
+  expect(p.exchanges[0]!.answers).toEqual([{ from: "a", text: "A" }, { from: "b", text: "B" }]);
 });
 
 test("the session goes on: the model gets what was said, and the same trace grows", async () => {

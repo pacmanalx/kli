@@ -26,7 +26,7 @@ switch (mode) {
     out({ event: "step_update", step_update: { step_type: "tool_call", text_delta: "ignored" } });
     out({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "ok" } });
     out({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "\n" } });
-    out({ event: "result", result: { status: "SUCCESS", response: "ok\n", usage: { input_tokens: 6027, output_tokens: 1, thinking_tokens: 2 } } });
+    out({ event: "result", result: { status: "SUCCESS", response: "ok\n", usage: { input_tokens: 6027, output_tokens: 3, thinking_tokens: 2, total_tokens: 6030 } } });
     break;
   case "opencode":
     out({ type: "step_start", part: { type: "step-start" } });

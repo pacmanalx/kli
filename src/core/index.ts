@@ -382,7 +382,7 @@ export { adherence, joinPrompt, nodeModel, readContributions, readVerdict, stack
 export type { GroundResult } from "./ground.ts";
 export { mergedPast, mergeOf, pastOf, sessionSummaries, type Past, type SessionSummary } from "./resume.ts";
 export { shellNote } from "./notes.ts";
-export { heardNote, readTriage, triage, triageInput, triageMessages, type Exchange, type Route, type TriageResult } from "./triage.ts";
+export { exchangeAfter, exchangeOf, heardNote, readTriage, triage, triageInput, triageMessages, type Exchange, type Route, type TriageResult } from "./triage.ts";
 export { StackRunner, WAITING, type ChoiceRequest, type NodeResult, type StackEvent, type StackOptions, type StackResult } from "./stack-run.ts";
 export type { Changes, CommandResult } from "./copies.ts";
 export { discover } from "./discover.ts";

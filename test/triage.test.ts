@@ -9,7 +9,7 @@ import { Router } from "../src/core/router.ts";
 import { StackRunner } from "../src/core/stack-run.ts";
 import { stackPurpose } from "../src/core/stack.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
-import { heardNote, readTriage, triage, triageInput, triageMessages } from "../src/core/triage.ts";
+import { exchangeAfter, exchangeOf, heardNote, readTriage, triage, triageInput, triageMessages } from "../src/core/triage.ts";
 import { ProviderError, type Config, type StackConfig } from "../src/core/types.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "kli-triage-"));
@@ -78,6 +78,48 @@ test("the triage reads the stack's purpose, turns that show the answer, and the 
   expect(input).toContain("Shall I implement slices 3 to 5?");
   expect(input.length).toBeLessThan(2000);
   expect(input.endsWith("New message: go ahead")).toBe(true);
+});
+
+test("after answers side by side, a message about them is for one model; the triage's text is the same in any other case", async () => {
+  const two = exchangeOf("name the app", [{ from: "left", text: "x".repeat(4000) + " Falta." }, { from: "right", text: "Sacola. " + "y".repeat(4000) + " Shall I go on?" }]);
+  const joined = { prompt: two.prompt, answer: two.answer };
+  // one answer is an exchange as before
+  expect(exchangeOf("p", [{ from: "a", text: "x" }])).toEqual({ prompt: "p", answer: "x" });
+  const rule = "a message about those answers is \"one\"";
+  expect(triageMessages("code", "hi", two)[0]!.content).toContain(rule);
+  expect(triageMessages("code", "hi", joined)[0]!.content).toBe(triageMessages("code", "hi")[0]!.content);
+  expect(triageMessages("code", "hi", joined)).toHaveLength(14);
+  // the end of each answer, not only of the last one
+  const input = triageInput("which is better?", two);
+  expect(input).toContain("Answer 1, from left: …");
+  expect(input).toContain("Falta.\nAnswer 2, from right: …");
+  expect(input).toEndWith("Shall I go on?\nNew message: which is better?");
+  expect(input.length).toBeLessThan(2000);
+
+  // one model said which is better: the two are still what "it" and "both" are about, until a stack answers again
+  const said = exchangeAfter({ prompt: "which is better?", answer: "The second." }, two);
+  const thanked = exchangeAfter({ prompt: "thanks", answer: "You're welcome." }, said);
+  for (const e of [said, thanked]) expect(triageMessages("code", "go on with it", e)[0]!.content).toContain(rule);
+  expect(triageInput("go on with it", said)).toStartWith('Before: Kli showed 2 answers side by side to "name the app". Then the person said "which is better?"');
+  expect(exchangeAfter({ prompt: "p", answer: "x" }, { prompt: "q", answer: "y" })).toEqual({ prompt: "p", answer: "x" });
+
+  const { router, calls } = fakes();
+  const ask = async (stack: StackConfig) => {
+    await new StackRunner(router, new Trace(dir, { user: "t", surface: "test" }), "s", stack, { triage: () => "mac/o/triage-one" }).triage("join them", two);
+    return calls.at(-1)!.request.messages[0]!.content.includes(rule);
+  };
+  const [a, b] = [{ model: "mac/o/a" }, { model: "mac/o/b" }];
+  expect(await ask({ nodes: { a, b } })).toBe(true);
+  // chosen after it: one that writes can join them in the files, and one with a single answer reviews both
+  expect(await ask({ nodes: { a: { ...a, tools: "write" }, b: { ...b, tools: "write" } } })).toBe(false);
+  expect(await ask({ nodes: { a, b, v: { ...a, role: "verdict", from: ["a", "b"] } } })).toBe(false);
+});
+
+test("answers side by side are cut one by one: each is heard with its name, its beginning and its end", () => {
+  const note = heardNote(exchangeOf("p", [{ from: "left", text: "L-start " + "x".repeat(5000) + " L-end" }, { from: "right", text: "R-start " + "y".repeat(5000) + " R-end" }]), "the stack compare");
+  for (const s of ["── answer 1, from left ──\nL-start", "L-end\n\n── answer 2, from right ──\nR-start"]) expect(note).toContain(s);
+  expect(note).toEndWith("R-end");
+  expect(note.length).toBeLessThan(6500);
 });
 
 test("the triage model answers with no tools, at temperature 0 and with no fallback; what it cannot decide goes to the stack", async () => {
