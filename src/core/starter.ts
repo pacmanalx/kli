@@ -106,9 +106,9 @@ function nodeName(ref: string, taken: Set<string>): string {
 }
 
 /**
- * Who judges the work of two (a review's verdict, the judge of the agents): not one of them, when there is another
- * that is up to it. Claude Code's strongest, else a third CLI or API; a third local model only when the two are local
- * too. Else the strongest of the two.
+ * Who judges the work of two (a review's verdict, the judge of the agents, the model that chooses): not one of them,
+ * when there is another that is up to it. Claude Code's strongest, else a third CLI or API; a third local model only
+ * when the two are local too. Else the strongest of the two.
  */
 function arbiter(found: Found, all: Candidate[], strong: Candidate, other: Candidate): string {
   if (found.clis.includes("claude")) return `${HERE}/claude/opus`;
@@ -120,7 +120,7 @@ function arbiter(found: Found, all: Candidate[], strong: Candidate, other: Candi
 /**
  * The stacks to start with, from the models found: `compare`, `review` and `choose` with two of them (from two
  * different servers or CLIs when there are), and `agents` when two CLIs can change the code side by side. The
- * strongest model chooses; a review's verdict and the agents' judge are a third one, when there is (`arbiter`).
+ * verdict, the judge and the model that chooses are a third one, when there is (`arbiter`).
  */
 export function starterStacks(found: Found): Record<string, StackConfig> {
   const all = candidates(found);
@@ -149,7 +149,7 @@ export function starterStacks(found: Found): Record<string, StackConfig> {
       nodes: {
         [a]: answer(strong.ref, { tools: "none" }),
         [b]: answer(other.ref, { tools: "none" }),
-        choice: { model: strong.ref, role: "choose", from: [a, b], by: ["person", "model"] },
+        choice: { model: arbiter(found, all, strong, other), role: "choose", from: [a, b], by: ["person", "model"] },
       },
     },
   };
