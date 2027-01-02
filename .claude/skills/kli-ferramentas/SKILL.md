@@ -300,7 +300,7 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
 - **Conferir no terminal:** toda mudança de tela é conferida num terminal de verdade (skill `kli-entrega`). O
   `scratchpad/e2e/drive2.py` usa o `pyte.HistoryScreen`, que guarda o histórico de rolagem.
 
-- **O `@` da mensagem** (Kli 1.5.0, `src/core/mentions.ts` e `src/cli/mention-menu.ts`; o que faz está no
+- **O `@` da mensagem** (Kli 1.5.0, `src/core/mentions.ts`, `src/cli/mention-menu.ts` e `mention-text.ts`; o que faz está no
   `docs/kli.md`, "Como se usa"):
   - **lê com as ferramentas do Kli** (Read, Glob `*`, `ReadMcpResourceTool`) pelo `Workspace.run`, e a permissão é a
     delas: livre na pasta, pergunta fora dela e para um recurso, recurso recusado no plan. Ler sem perguntar porque a
@@ -316,7 +316,11 @@ Ferramenta nova entra em `TOOL_SPECS` e no `run`, com resumo, teste em `test/too
   - **o menu** (`menuKey` na `tui.ts`) só abre ao digitar ou apagar, nunca por uma colagem ou pelo ↑ do histórico. A
     busca é por pedaço do caminho ou começo de palavras, não por letras soltas: com letras soltas, um `@joao` achava um
     arquivo, e o Enter o trocava. Mudou a busca? O teste dos nomes de gente em `test/mentions.test.ts` fica. Um projeto
-    com 50 mil caminhos responde em até ~60 ms por tecla.
+    com 50 mil caminhos responde em até ~60 ms por tecla;
+  - **a página do `/tracker` tem o mesmo menu** (Kli 1.19.0), no campo dela. A busca é a do terminal (`suggested` na
+    `tui.ts`, pela rota `/api/mentions`), e as teclas são o `menuDoes` do `mention-text.ts`: mudou o que uma tecla faz,
+    mude ali, nunca num lado só. A página espera a resposta do texto atual antes de um Enter ou de um Tab, e o que ela
+    escreve vai pelo `execCommand("insertText")`, para o desfazer do navegador valer.
 
 ## 8. O editor ligado (Kli 0.28.0)
 

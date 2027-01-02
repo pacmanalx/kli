@@ -4,7 +4,10 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { inside } from "../core/editor.ts";
 import type { McpServerStatus } from "../core/index.ts";
+import { complete, FOUND_MAX, keysOf, plain, type Menu, type Suggestion } from "./mention-text.ts";
 import { bold, clay, clip, dim } from "./output.ts";
+
+export * from "./mention-text.ts";
 
 /**
  * The menu of @ in the prompt, as Claude Code's: the folder's files (without the ones .gitignore leaves out), its
@@ -12,20 +15,6 @@ import { bold, clay, clip, dim } from "./output.ts";
  * is listed folder by folder, as a shell completes it. What it only does is write in the prompt: reading what was
  * mentioned is core/mentions.ts's, when the message goes.
  */
-
-/** The @ the caret is in: its span in the prompt, and what was typed after it, up to the caret. */
-export interface Typed {
-  start: number;
-  end: number;
-  query: string;
-}
-
-export interface Suggestion {
-  kind: "file" | "folder" | "resource" | "template" | "server";
-  /** What goes after the @: src/a.ts, src/, docs:docs://kli/install, docs: (the server, to see what it has). */
-  value: string;
-  detail?: string;
-}
 
 /** The resources of the MCP servers connected, as suggestions. */
 export interface Offered {
@@ -36,42 +25,9 @@ export interface Offered {
 /** The most paths kept of a folder, and how long they are looked for. */
 const PATHS_MAX = 50_000;
 const LIST_MS = 10_000;
-/** The most suggestions there are, and how many show at once. */
-const FOUND_MAX = 50;
+/** How many suggestions show at once. */
 export const MENU_ROWS = 8;
 
-const isSpace = (u: string | undefined) => u === undefined || /\s/.test(u);
-
-/** The @ the caret is in, if any: at the start of a word, or "in quotes" when the path has spaces. */
-export function mentionAt(chars: readonly string[], cursor: number): Typed | undefined {
-  let lineStart = cursor;
-  while (lineStart > 0 && chars[lineStart - 1] !== "\n") lineStart--;
-  const opens = (i: number) => chars[i] === "@" && (isSpace(chars[i - 1]) || chars[i - 1] === "(");
-  // @"a path with spaces, its quotes still open at the caret
-  for (let i = cursor - 2; i >= lineStart; i--) {
-    if (!opens(i) || chars[i + 1] !== '"') continue;
-    if (chars.slice(i + 2, cursor).includes('"')) break;
-    let end = cursor;
-    while (end < chars.length && chars[end] !== '"' && chars[end] !== "\n") end++;
-    // without a closing quote after it, what follows the caret is the sentence's
-    return { start: i, end: chars[end] === '"' ? end + 1 : cursor, query: chars.slice(i + 2, cursor).join("") };
-  }
-  let start = cursor;
-  while (start > lineStart && !isSpace(chars[start - 1])) start--;
-  if (chars[start] === "(") start++;
-  if (start >= cursor || !opens(start) || chars[start + 1] === '"') return undefined;
-  let end = cursor;
-  while (end < chars.length && !isSpace(chars[end])) end++;
-  return { start, end, query: chars.slice(start + 1, cursor).join("") };
-}
-
-/** What goes in the prompt for a suggestion: quotes when it has spaces; `open`, when the person goes on from it. */
-export function mentionText(value: string, open = false): string {
-  if (!/\s/.test(value)) return `@${value}`;
-  return open ? `@"${value}` : `@"${value}"`;
-}
-
-const plain = (s: string) => s.normalize("NFC").toLowerCase();
 const isLetter = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
 /** Whether a place in a name starts a word: after a / - _ . or a space, or at a capital after a small letter. */
@@ -257,18 +213,6 @@ async function walk(root: string): Promise<string[]> {
   return files;
 }
 
-export interface Menu {
-  typed: Typed;
-  items: Suggestion[];
-  index: number;
-}
-
-/** The suggestion the keys are on is what was typed already: Enter sends the message. */
-export const complete = (menu: Menu): boolean => {
-  const value = menu.items[menu.index]?.value;
-  return value !== undefined && plain(value) === plain(menu.typed.query);
-};
-
 /** The menu under the prompt, at most `room` rows: the suggestions around the one chosen, then the keys. */
 export function menuRows(menu: Menu, cols: number, room: number, color = true): string[] {
   const show = Math.min(menu.items.length, MENU_ROWS, Math.max(1, room - 1));
@@ -283,9 +227,7 @@ export function menuRows(menu: Menu, cols: number, room: number, color = true): 
   });
   if (room < 2) return rows;
   const more = menu.items.length - show;
-  const on = menu.items[menu.index]!;
-  const enter = complete(menu) ? `Enter sends${menu.items.length > 1 ? " · Tab goes on" : ""}` : on.kind === "folder" ? "Enter takes it · Tab looks inside" : "Enter or Tab takes it";
-  return [...rows, clip(`   ${dim(`↑/↓ choose · ${enter} · Esc closes${more ? ` · ${more}${menu.items.length >= FOUND_MAX ? "+" : ""} more` : ""}`, color)}`, cols - 1)];
+  return [...rows, clip(`   ${dim(`${keysOf(menu)}${more ? ` · ${more}${menu.items.length >= FOUND_MAX ? "+" : ""} more` : ""}`, color)}`, cols - 1)];
 }
 
 /** A path too long for its column loses its start: the end is what tells it apart. */

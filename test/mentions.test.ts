@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PromptInput } from "../src/cli/input.ts";
-import { complete, initials, mentionAt, mentionText, menuRows, offered, projectPaths, searchPaths, suggest, type Offered } from "../src/cli/mention-menu.ts";
+import { complete, initials, mentionAt, mentionText, menuDoes, menuRows, menuWith, typedIn, offered, projectPaths, searchPaths, suggest, type Offered } from "../src/cli/mention-menu.ts";
 import { McpHub, READ_RESOURCE } from "../src/core/mcp/hub.ts";
 import { McpStore } from "../src/core/mcp/store.ts";
 import { findMentions, MENTION_MAX, readMentions, withMentions, withoutAt } from "../src/core/mentions.ts";
@@ -357,4 +357,32 @@ test("the menu's rows: the one chosen marked, the list following it, and what En
   const long = menuRows({ typed: { start: 0, end: 2, query: "x" }, items: [{ kind: "file", value: `${"folder/".repeat(20)}end.ts` }], index: 0 }, 60, 3, false);
   expect(long[0]).toMatch(/… ?.*end\.ts$/);
   expect(Bun.stringWidth(long[0]!)).toBeLessThan(60);
+});
+
+test("what each key does in the menu, for the terminal and for the page", () => {
+  const menuOf = (text: string, items: Parameters<typeof menuWith>[2]) => [menuWith(undefined, typedIn([...text], text.length)!, items)!, [...text]] as const;
+  const [menu, chars] = menuOf("see @my", [{ kind: "folder", value: "my notes/" }, { kind: "file", value: "my.ts" }]);
+  expect(menuDoes(menu, "up", chars)).toEqual({ index: 1 });
+  expect(menuDoes({ ...menu, index: 1 }, "down", chars)).toEqual({ index: 0 });
+  // Enter takes a folder; Tab looks inside it, its quotes still open
+  expect(menuDoes(menu, "enter", chars)).toEqual({ write: { start: 4, end: 7, text: '@"my notes/" ', on: false } });
+  expect(menuDoes(menu, "tab", chars)).toEqual({ write: { start: 4, end: 7, text: '@"my notes/', on: true } });
+  // typed whole: Enter sends, the quotes closed first
+  const [inside, open] = menuOf('@"my notes/', [{ kind: "folder", value: "my notes/" }, { kind: "file", value: "my notes/a.md" }]);
+  expect(menuDoes(inside, "enter", open)).toEqual({ send: { start: 0, end: 11, text: '@"my notes/"', on: false } });
+  expect(menuDoes(inside, "tab", open)).toEqual({ index: 1 });
+  const [whole, text] = menuOf("@a.ts", [{ kind: "file", value: "a.ts" }]);
+  expect(menuDoes(whole, "enter", text)).toEqual({ send: undefined });
+  // a server goes on to its resources, whatever the key
+  const [server, docs] = menuOf("@do", [{ kind: "server", value: "docs:" }]);
+  expect(menuDoes(server, "enter", docs)).toEqual({ write: { start: 0, end: 3, text: "@docs:", on: true } });
+  // the one chosen stays while the text is the same, and goes back to the first when it changes
+  const files = ["a.ts", "ab.ts"].map((value) => ({ kind: "file" as const, value }));
+  const at = { typed: typedIn([..."@a"], 2)!, items: files, index: 1 };
+  expect(menuWith(at, at.typed, [{ kind: "file", value: "aa" }, ...files])!.index).toBe(2);
+  expect(menuWith(at, typedIn([..."@ab"], 3)!, files)!.index).toBe(0);
+  expect(menuWith(at, at.typed, [])).toBeUndefined();
+  // a ! or a / command has no menu
+  expect(typedIn([..."!ls @a"], 6)).toBeUndefined();
+  expect(typedIn([..."/model @a"], 9)).toBeUndefined();
 });

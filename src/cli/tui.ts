@@ -17,7 +17,7 @@ import { takeTypedAhead, TOKENS, type Tokens } from "./theme.ts";
 import { beside, blockRows, bold, changesSummary, clay, clip, dim, GUTTER, green, measures, red, rescueLine, stackFailure, stackMeasures, wrap, yellow, type Block, type Pair } from "./output.ts";
 import { markdown, type Rendered } from "./markdown.ts";
 import { editKey, PromptInput, rowText } from "./input.ts";
-import { complete, mentionAt, mentionText, menuRows, MENU_ROWS, offered, projectPaths, suggest, type Menu } from "./mention-menu.ts";
+import { menuDoes, menuRows, MENU_ROWS, menuWith, offered, projectPaths, suggest, typedIn, type Menu, type MenuKey, type Suggestion, type Written } from "./mention-menu.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
 import { agentListed, jobOverlay, type Followed } from "./job-view.ts";
 import { JobsList, type BackgroundRunbook } from "./jobs-list.ts";
@@ -78,6 +78,9 @@ interface More {
 
 /** How long the list of the folder's files serves the menu of @ before it is made again. */
 const PATHS_MS = 3000;
+
+/** The keys of the menu of @, but Esc. */
+const MENU_KEYS: Record<string, MenuKey> = { "\x1b[A": "up", "\x1bOA": "up", "\x10": "up", "\x1b[B": "down", "\x1bOB": "down", "\x0e": "down", "\r": "enter", "\t": "tab" };
 
 /** How long /entropy waits for a source's health: a look, not a seed. */
 const ENTROPY_LOOK_MS = 3000;
@@ -1934,7 +1937,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    */
   function openTracker(id?: string): void {
     try {
-      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, keys: keysFromPage, stop: stopFromPage, jobs: jobsForPage });
+      tracker ??= startTracker(trace, { version: pkg.version, root: workspace.root, live: feed, send: fromPage, keys: keysFromPage, stop: stopFromPage, jobs: jobsForPage, mentions: mentionsForPage });
     } catch (e) {
       entries.push({ kind: "error", text: `the tracker did not start: ${(e as Error).message}` });
       return;
@@ -2085,6 +2088,12 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     }
     return undefined;
   }
+
+  /** The menu of @ of the page's own prompt: the same suggestions as here; `going`: the folder's files are still being listed. */
+  const mentionsForPage: TrackerOptions["mentions"] = (query, opening) => {
+    if (opening) listPaths();
+    return { items: suggested(query), going: paths.going };
+  };
 
   /** What is in the background, for the page's window: it lists and stops also during an answer, as the view of /jobs b1. */
   const jobsForPage: TrackerOptions["jobs"] = {
@@ -2472,72 +2481,43 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   /** The last key typed or erased text: only then the menu of @ opens (never on a prompt ↑ brought back, or a paste). */
   let openable = false;
 
+  /** What to suggest after an @, here and on the /tracker page; in plan mode nothing is read from a server. */
+  const suggested = (query: string): Suggestion[] => suggest(query, workspace.root, paths.list, workspace.mode === "plan" ? { servers: [], resources: [] } : offered(workspace.mcp?.list() ?? []));
+
   /** The menu of @ for what is at the caret now: opened, narrowed or closed. */
   function lookUp(): void {
-    const first = editor.chars[0];
-    // a ! command is the shell's, and a /command has its own words
-    const typed = first === "!" || first === "/" ? undefined : mentionAt(editor.chars, editor.cursor);
+    const typed = typedIn(editor.chars, editor.cursor);
     if (typed?.start !== menuClosed) menuClosed = undefined;
     if (!typed || menuClosed !== undefined || !(menu || openable)) return void (menu = undefined);
     if (!menu) listPaths();
-    // in plan mode nothing is read from a server
-    const items = suggest(typed.query, workspace.root, paths.list, workspace.mode === "plan" ? { servers: [], resources: [] } : offered(workspace.mcp?.list() ?? []));
-    if (!items.length) return void (menu = undefined);
-    // the suggestion chosen stays chosen while the same text is there (the list of files came, a server connected)
-    const at = menu?.typed.query === typed.query ? items.findIndex((i) => i.value === menu!.items[menu!.index]?.value) : 0;
-    menu = { typed, items, index: Math.max(0, at) };
+    menu = menuWith(menu, typed, suggested(typed.query));
   }
 
   /** The keys of the menu of @: ↑/↓ choose, Enter and Tab take, Esc closes; says whether the key was the menu's. */
   function menuKey(key: string): boolean {
     if (!menu) return false;
-    const n = menu.items.length;
-    switch (key) {
-      case "\x1b[A":
-      case "\x1bOA":
-      case "\x10":
-        menu.index = (menu.index - 1 + n) % n;
-        return true;
-      case "\x1b[B":
-      case "\x1bOB":
-      case "\x0e":
-        menu.index = (menu.index + 1) % n;
-        return true;
-      case "\x1b":
-        menuClosed = menu.typed.start;
-        menu = undefined;
-        return true;
-      case "\r":
-        // typed whole already: Enter sends the message, as without the menu
-        if (complete(menu)) {
-          const { typed, items, index } = menu;
-          menu = undefined;
-          // a folder gone into with Tab still has its quotes open
-          if (editor.chars[typed.start + 1] === '"' && (typed.end === typed.start + 2 || editor.chars[typed.end - 1] !== '"')) editor.replace(typed.start, typed.end, mentionText(items[index]!.value));
-          return false;
-        }
-        take(false);
-        return true;
-      case "\t":
-        // a folder just entered: on to what it has
-        if (complete(menu) && n > 1) menu.index = (menu.index + 1) % n;
-        else take(true);
-        return true;
+    if (key === "\x1b") {
+      menuClosed = menu.typed.start;
+      menu = undefined;
+      return true;
     }
-    return false;
+    const known = MENU_KEYS[key];
+    if (!known) return false;
+    const does = menuDoes(menu, known, editor.chars);
+    if ("index" in does) menu.index = does.index;
+    else if ("write" in does) {
+      write(does.write);
+      menu = undefined;
+      openable = does.write.on;
+      lookUp();
+    } else {
+      menu = undefined;
+      if (does.send) write(does.send);
+      return false;
+    }
+    return true;
   }
-
-  /** Writes the suggestion chosen in the prompt. Tab goes into a folder; a server and an address with blanks go on too. */
-  function take(tab: boolean): void {
-    const { typed, items, index } = menu!;
-    const { kind, value } = items[index]!;
-    const on = kind === "server" || kind === "template" || (kind === "folder" && tab);
-    const space = !on && !/^\s/.test(editor.chars[typed.end] ?? "");
-    editor.replace(typed.start, typed.end, mentionText(value, on) + (space ? " " : ""));
-    menu = undefined;
-    openable = on;
-    lookUp();
-  }
+  const write = (w: Written) => editor.replace(w.start, w.end, w.text);
 
   function onKey(key: string): void {
     animator.input();

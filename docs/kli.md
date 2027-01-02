@@ -3013,8 +3013,15 @@ sessions`). Funciona também com uma resposta em andamento.
     depois do `/new`.
   - **O campo cresce com o texto** (Kli 1.11.1), até 8 linhas, como no terminal; daí em diante ele rola. Contam também
     as linhas que a largura quebra, não só as do Shift+Enter, e a altura se refaz quando a janela muda de largura.
-  - **Só no terminal, por ora:** as outras teclas do prompt de lá, que são o Shift+Tab (o modo de
-    permissão) e o menu do `@` (o `@arquivo` escrito inteiro funciona). O Ctrl+B é o botão **Send to background**.
+  - **O menu do `@`** (Kli 1.19.0) abre sobre o campo, com as mesmas sugestões e as mesmas teclas do terminal (ver "Como
+    se usa"). Até a 1.18.1, na página, só valia o `@arquivo` escrito inteiro.
+    - Quem procura é o Kli, pelo mesmo código; a página mostra a lista e escreve a escolha no campo dela. O menu é de cada
+      prompt: o que se digita no `@` de um lado não aparece no outro.
+    - Um clique pega a sugestão, e o `›` de uma pasta entra nela, como o Tab: no celular não há Tab. Um clique nunca envia.
+    - Com a lista aberta, ↑ e ↓ andam por ela, e o Esc só a fecha: a resposta em andamento segue, e o Esc seguinte a para.
+      O desfazer do navegador (⌘Z ou Ctrl+Z) tira o que o menu escreveu.
+    - Enter logo depois de digitar espera as sugestões do que está escrito, para não pegar uma de antes.
+  - **Só no terminal, por ora:** o Shift+Tab (o modo de permissão). O Ctrl+B é o botão **Send to background**.
 - **Um, outro ou os dois:** o terminal e a página são duas telas da mesma sessão. O que começa num lado pode ser parado
   ou respondido no outro, e um rascunho no prompt do terminal fica lá quando a página manda o dela. Se os dois mandam
   no mesmo instante, entra um só, e o texto recusado da página continua no campo. O terminal precisa ficar aberto.

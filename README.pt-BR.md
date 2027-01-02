@@ -28,7 +28,7 @@ conduzem a luz. O mascote é um golem de barro, feito do mesmo barro do vaso.
   modelo é acordado quando ele termina, e o prompt fica livre enquanto isso), `AGENTS.md`, `CLAUDE.md` e
   `CLAUDE.local.md`. O prompt edita como o do Claude Code: quebra e cresce até 8 linhas, Option+←/→ anda por palavra,
   Ctrl+K/U/Y cortam e colam de volta, Ctrl+_ desfaz. `@src/a.ts` põe um arquivo na mensagem (`@src/`, o que a pasta
-  tem), e um menu completa enquanto você digita. No terminal do VS Code, ele se liga ao editor, como o Claude Code: as
+  tem), e um menu completa enquanto você digita, no terminal e na página do `/tracker`. No terminal do VS Code, ele se liga ao editor, como o Claude Code: as
   edições abrem lá como diferenças para aceitar ou rejeitar, o arquivo e as linhas selecionadas vão com a mensagem, e
   os problemas do editor viram uma ferramenta.
 - **Servidores MCP.** O `mcpServers` da configuração e o `.mcp.json` da pasta, como no Claude Code: servidores que o
