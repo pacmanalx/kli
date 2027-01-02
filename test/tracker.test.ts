@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Live, type LiveJobs } from "../src/cli/tracker/live.ts";
-import { askedLines, clickKeys, columns, menuParts, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
+import { askedLines, clickKeys, columns, menuParts, nameParts, opensMenu, pieces, readInput, recall, seen, tabTitle, terminalKey, themeCookie, themeIn, THEMES } from "../src/cli/tracker/page/view.ts";
 import { clay } from "../src/cli/output.ts";
 import { formRows } from "../src/cli/form.ts";
 import { pickerRows } from "../src/cli/picker.ts";
@@ -275,7 +275,7 @@ function open(more: Partial<Parameters<typeof startTracker>[1]> = {}) {
   const sessions = mkdtempSync(join(dir, "t-"));
   const live = new Live();
   const trace = new Trace(sessions, { user: "t", surface: "test" });
-  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, keys: () => undefined, stop: () => false, jobs: { list: () => ({ list: [] }), output: () => undefined, stop: () => [], send: () => "nothing" }, ...more });
+  tracker = startTracker(trace, { version: "1", root: sessions, live, send: () => undefined, keys: () => undefined, stop: () => false, jobs: { list: () => ({ list: [] }), output: () => undefined, stop: () => [], send: () => "nothing" }, mentions: () => ({ items: [], going: false }), ...more });
   const url = tracker.url;
   const headers = { "x-kli-token": new URL(url).searchParams.get("t")!, "content-type": "application/json" };
   const call = (path: string, body?: unknown) => fetch(new URL(path, url), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
@@ -300,7 +300,7 @@ test("only the page, with its token and on this machine, reaches the session", a
   const { url, call } = open();
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:/);
   expect(await (await fetch(url)).text()).toContain('<div id="root">');
-  for (const path of ["/api/events", "/api/step?turn=1&step=s0", "/api/search?q=oi"]) expect((await fetch(new URL(path, url))).status).toBe(403);
+  for (const path of ["/api/events", "/api/step?turn=1&step=s0", "/api/search?q=oi", "/api/mentions?q=a"]) expect((await fetch(new URL(path, url))).status).toBe(403);
   for (const path of ["/api/prompt", "/api/keys", "/api/width", "/api/stop", "/api/answer"]) expect((await fetch(new URL(path, url), { method: "POST", body: "{}" })).status).toBe(403);
   const token = new URL(url).searchParams.get("t")!;
   expect((await fetch(new URL("/api/stop", url), { method: "POST", headers: { "x-kli-token": token, host: "evil.example" } })).status).toBe(403);
@@ -366,6 +366,25 @@ test("↑ and ↓ on the page go through what was sent, and what was being typed
   // one sent in the terminal meanwhile does not move it
   expect(recall([...sent, "!ls"], one.place, 1, one.text)!.text).toBe("!ls");
   expect(recall(sent, one.place, 1, "/status changed")).toEqual({ text: "draft" });
+});
+
+test("the page's @ gets Kli's suggestions as they are, and only the first ask lists the folder again", async () => {
+  const asked: [string, boolean][] = [];
+  const items = [{ kind: "folder" as const, value: "my notes/" }, { kind: "resource" as const, value: "docs:docs://a", detail: "A" }];
+  const { call } = open({ mentions: (q, opening) => (asked.push([q, opening]), { items, going: opening }) });
+  expect(await (await call("/api/mentions?q=&opening=1")).json()).toEqual({ items, going: true });
+  expect(await (await call(`/api/mentions?${new URLSearchParams({ q: "../my notes/ção&x=1" })}`)).json()).toEqual({ items, going: false });
+  expect(asked).toEqual([["", true], ["../my notes/ção&x=1", false]]);
+  for (const q of ["a\nb", "a\0", "a".repeat(5000)]) expect((await call(`/api/mentions?${new URLSearchParams({ q })}`)).status).toBe(400);
+  expect(asked).toHaveLength(2);
+});
+
+test("typing and erasing open the page's menu of @; a paste, an undo and a line break do not", () => {
+  for (const t of ["insertText", "insertCompositionText", "insertReplacementText", "deleteContentBackward", "deleteWordBackward", "deleteSoftLineBackward"]) expect([t, opensMenu(t)]).toEqual([t, true]);
+  for (const t of ["insertFromPaste", "insertFromDrop", "insertLineBreak", "historyUndo", "historyRedo", "deleteByCut", undefined]) expect([t, opensMenu(t)]).toEqual([t, false]);
+  expect(nameParts("src/cli/tui.ts")).toEqual(["src/cli/", "tui.ts"]);
+  expect(nameParts("src/cli/")).toEqual(["src/", "cli/"]);
+  expect(nameParts("a.ts")).toEqual(["", "a.ts"]);
 });
 
 test("the browser tab begins with the folder's name, and an older session says which one", () => {

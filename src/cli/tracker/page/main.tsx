@@ -3,11 +3,12 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Mark as Asked, Step, Turn } from "../../../core/turns.ts";
 import type { JobOutput, LiveAsk, LiveJob, LiveJobs, LiveState, LiveTerminal } from "../live.ts";
+import { keysOf, menuDoes, menuWith, typedIn, type Menu as Mentioning, type MenuKey, type Typed, type Written } from "../../mention-text.ts";
 import { fold, places, QUERY_MAX, QUERY_MIN, type Found, type Hit } from "../search.ts";
-import type { TrackerMessage } from "../server.ts";
+import type { Mentions, TrackerMessage } from "../server.ts";
 import { Code, Markdown } from "./markdown.tsx";
 import { Stage } from "./stage.tsx";
-import { askedLines, at, average, brief, clickKeys, color, count, folderName, jobStatus, menuParts, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
+import { askedLines, at, average, brief, clickKeys, color, count, folderName, jobStatus, menuParts, nameParts, opensMenu, paint, pieces, readInput, recall, secs, seen, short, tabTitle, terminalKey, themeCookie, themeIn, THEMES, tint, toolName, type Recall, type Sample, type Shown, type Theme } from "./view.ts";
 
 /** The tracker: the open session beside its terminal, live, and each turn to look into. */
 
@@ -1307,6 +1308,161 @@ function fit(field: HTMLTextAreaElement) {
   field.scrollTop = top;
 }
 
+/** How often a folder still being listed is asked about. */
+const LISTING_MS = 200;
+const MENTION_KEYS: Record<string, MenuKey> = { ArrowUp: "up", ArrowDown: "down", Enter: "enter", Tab: "tab" };
+
+/** What Kli suggests after an @; undefined when it does not answer. */
+async function suggestions(q: string, opening: boolean): Promise<Mentions | undefined> {
+  try {
+    const r = await fetch(`/api/mentions?${new URLSearchParams({ q, ...(opening && { opening: "1" }) })}`, { headers });
+    return r.ok ? ((await r.json()) as Mentions) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The menu of @ of the page's prompt. Kli searches; what the keys do is the terminal's code (mention-text.ts), on this
+ * field. `send` gets the message when Enter finds the mention typed whole.
+ */
+function useMentions(field: React.RefObject<HTMLTextAreaElement | null>, send: () => void) {
+  const [menu, setMenu] = useState<Mentioning>();
+  // the keys come faster than the draws: what they act on is here
+  const now = useRef<{ menu?: Mentioning; /** Closed with Esc on the @ at this place. */ closed?: number; /** What is being looked for, and its first answer. */ looking?: { typed: Typed; first: Promise<void> }; writing?: boolean }>({}).current;
+  const show = (m: Mentioning | undefined) => setMenu((now.menu = m));
+  const close = () => {
+    now.looking = undefined;
+    show(undefined);
+  };
+  const look = (opens: boolean) => {
+    const f = field.current!;
+    const typed = f.selectionStart === f.selectionEnd ? typedIn(f.value.split(""), f.selectionStart) : undefined;
+    if (typed?.start !== now.closed) now.closed = undefined;
+    if (!typed || now.closed !== undefined || !(opens || now.menu || now.looking)) return close();
+    const at = now.looking?.typed ?? now.menu?.typed;
+    if (at && at.start === typed.start && at.end === typed.end && at.query === typed.query) return;
+    let heard = () => {};
+    const mine = { typed, first: new Promise<void>((r) => (heard = r)) };
+    const opening = !now.menu && !now.looking;
+    now.looking = mine;
+    void (async () => {
+      for (let first = true; ; first = false) {
+        const got = await suggestions(typed.query, first && opening);
+        if (now.looking !== mine) break;
+        if (!got) {
+          close();
+          break;
+        }
+        show(menuWith(now.menu, typed, got.items));
+        if (!got.going) {
+          now.looking = undefined;
+          break;
+        }
+        heard();
+        await new Promise((r) => setTimeout(r, LISTING_MS));
+        if (now.looking !== mine) break;
+      }
+      heard();
+    })();
+  };
+  /** Writes in the field as typing does, so that the browser's undo takes it back. */
+  const write = (w: Written) => {
+    const f = field.current!;
+    f.focus();
+    f.setSelectionRange(w.start, w.end);
+    now.writing = true;
+    if (!document.execCommand("insertText", false, w.text)) {
+      f.setRangeText(w.text, w.start, w.end, "end");
+      f.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    now.writing = false;
+  };
+  const wrote = (w: Written) => {
+    close();
+    write(w);
+    if (w.on) look(true);
+  };
+  const act = (key: MenuKey) => {
+    const does = menuDoes(now.menu!, key, field.current!.value.split(""));
+    if ("index" in does) show({ ...now.menu!, index: does.index });
+    else if ("write" in does) wrote(does.write);
+    else {
+      close();
+      if (does.send) write(does.send);
+      send();
+    }
+  };
+  /** The suggestions shown, if any, are for what was there before the last key. */
+  const behind = () => !!now.looking && now.menu?.typed.query !== now.looking.typed.query;
+  /** The menu's keys, before the field's; says whether the key was the menu's. */
+  const key = (e: React.KeyboardEvent): boolean => {
+    if (e.nativeEvent.isComposing || e.shiftKey || e.altKey || e.metaKey) return false;
+    if (e.key === "Escape" && now.menu) {
+      now.closed = now.menu.typed.start;
+      close();
+      // it closes the list, and does not stop the answer
+      e.preventDefault();
+      e.stopPropagation();
+      return true;
+    }
+    const k = e.ctrlKey ? ({ p: "up", n: "down" } as const)[e.key as "p" | "n"] : MENTION_KEYS[e.key];
+    if (!k || !(now.menu || now.looking)) return false;
+    // typed faster than Kli answers: the key is for the suggestions of what is there now, not for the ones before
+    const waits = behind();
+    if (!waits && !now.menu) return false;
+    e.preventDefault();
+    if (!waits) act(k);
+    else
+      void (async () => {
+        for (let l = now.looking; l; l = now.looking === l ? undefined : now.looking) await l.first;
+        if (now.menu) act(k);
+        else if (k === "enter") send();
+      })();
+    return true;
+  };
+  const take = (index: number, inside: boolean) => {
+    if (behind()) return;
+    show({ ...now.menu!, index });
+    const does = menuDoes(now.menu!, inside ? "tab" : "enter", field.current!.value.split(""));
+    // a click never sends: on what is typed whole already, it only closes the list
+    if ("write" in does) wrote(does.write);
+    else close();
+  };
+  /** The field's text changed by a key, a paste, an undo. */
+  const changed = (e: Event) => void (now.writing || look(opensMenu((e as InputEvent).inputType)));
+  return { menu, key, take, changed, moved: () => void (now.writing || look(false)), close };
+}
+
+const MENTIONS = "mentions";
+
+/** The suggestions over the field: a click takes one, and › looks inside a folder, as Tab does. */
+function MentionList({ menu, onTake }: { menu: Mentioning; onTake: (index: number, inside: boolean) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // in braces: newer browsers give a promise back, which React would take for the effect's cleanup
+    box.current!.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  }, [menu]);
+  return (
+    // the field keeps the focus
+    <div className="mentions" onMouseDown={(e) => e.preventDefault()}>
+      <div className="list" ref={box} id={MENTIONS} role="listbox" aria-label="Files, folders and resources">
+        {menu.items.map((s, i) => {
+          const [folders, name] = nameParts(s.value);
+          return (
+            <div key={`${s.kind} ${s.value}`} id={`${MENTIONS}-${i}`} className={`one ${i === menu.index ? "on" : ""}`} role="option" aria-selected={i === menu.index} title={s.detail ? `${s.value}\n${s.detail}` : s.value} onClick={() => onTake(i, false)}>
+              <span className="value"><span className="folders">{folders}</span><span className="name">{name}</span></span>
+              {s.detail && <span className="about">{s.detail}</span>}
+              {s.kind === "folder" && <button className="inside" tabIndex={-1} aria-label={`Look inside ${s.value}`} onClick={(e) => (e.stopPropagation(), onTake(i, true))}>›</button>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="does">{keysOf(menu)}</div>
+    </div>
+  );
+}
+
 function Compose({ sent, busy, sendable, onNote }: { sent: string[]; busy: boolean; sendable?: string; onNote: (n: string) => void }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -1342,12 +1498,16 @@ function Compose({ sent, busy, sendable, onNote }: { sent: string[]; busy: boole
     e.preventDefault();
     const next = recall(sent, place, direction, text);
     if (!next) return;
+    mentions.close();
     setText(next.text);
     setPlace(next.place);
   };
   const [sending, setSending] = useState(false);
   const send = async () => {
+    // the field's own: what the menu of @ wrote may not have been drawn yet
+    const text = field.current!.value;
     if (busy || sending || !text.trim()) return;
+    mentions.close();
     setSending(true);
     const no = await post("/api/prompt", { text });
     setSending(false);
@@ -1359,9 +1519,22 @@ function Compose({ sent, busy, sendable, onNote }: { sent: string[]; busy: boole
       setPlace(undefined);
     }
   };
+  const mentions = useMentions(field, useSteady(() => void send()));
+  const { menu } = mentions;
+  // the caret moved with no key or click here (dragged on a phone): React does not tell
+  const moved = useSteady(mentions.moved);
+  useEffect(() => {
+    const at = () => void (document.activeElement === field.current && moved());
+    document.addEventListener("selectionchange", at);
+    return () => document.removeEventListener("selectionchange", at);
+  }, []);
   return (
     <div className="compose">
-      <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
+      {menu && <MentionList menu={menu} onTake={mentions.take} />}
+      <textarea ref={field} aria-label="Prompt" title="Goes to the same session as the terminal. Shift+Enter breaks the line; ↑ brings back what was sent." placeholder={busy ? "One turn at a time: Esc stops it" : "Ask, or / and ! commands"} value={text}
+        aria-autocomplete="list" aria-controls={menu && MENTIONS} aria-activedescendant={menu && `${MENTIONS}-${menu.index}`}
+        onChange={(e) => { setText(e.target.value); mentions.changed(e.nativeEvent); }} onSelect={mentions.moved} onBlur={mentions.close}
+        onKeyDown={(e) => { if (mentions.key(e)) return; if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send()); else arrow(e); }} />
       {busy && <ToBackground sendable={sendable} onNote={onNote} />}
       {busy ? <button className="btn" onClick={async () => { const no = await post("/api/stop"); if (no) onNote(no); }}>Stop</button> : <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send</button>}
     </div>

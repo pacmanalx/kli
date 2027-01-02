@@ -277,3 +277,14 @@ export function recall(sent: string[], from: Recall | undefined, direction: -1 |
   const draft = from ? from.draft : text;
   return at >= sent.length ? { text: draft } : { text: sent[at]!, place: { at, draft } };
 }
+
+// ---------- the menu of @ ----------
+
+/** A suggestion in two: the folders, which shorten first in a narrow list, and the name that tells it apart. */
+export function nameParts(value: string): [folders: string, name: string] {
+  const cut = value.replace(/\/$/, "").lastIndexOf("/") + 1;
+  return [value.slice(0, cut), value.slice(cut)];
+}
+
+/** Whether a change in the field opens the menu: typing and erasing do; a paste, an undo and what Kli writes do not. */
+export const opensMenu = (inputType: string | undefined): boolean => /^(?:insert(?:Composition|Replacement)?Text|deleteContent|deleteWord|deleteSoftLine|deleteHardLine)/.test(inputType ?? "");

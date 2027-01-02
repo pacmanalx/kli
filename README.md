@@ -27,7 +27,7 @@ carry the light. The mascot is a clay golem, made of the same clay as the vessel
   for accept-edits and plan mode, `!command`, Ctrl+B to background a command (the model is woken when it ends, and the
   prompt stays free meanwhile), `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md`. The prompt edits like Claude Code's:
   it wraps and grows up to 8 lines, Option+←/→ moves by word, Ctrl+K/U/Y cut and paste back, Ctrl+_ undoes.
-  `@src/a.ts` puts a file in your message (`@src/` what a folder has), completed by a menu as you type. In VS Code's
+  `@src/a.ts` puts a file in your message (`@src/` what a folder has), completed by a menu as you type, in the terminal and on the `/tracker` page. In VS Code's
   terminal it links to the editor, as Claude Code does: its edits open there as diffs to accept or reject, the file
   and the lines you selected go with your message, and the editor's problems are a tool.
 - **MCP servers.** The config's `mcpServers` and the folder's `.mcp.json`, as in Claude Code: servers Kli starts

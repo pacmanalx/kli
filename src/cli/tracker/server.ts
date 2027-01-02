@@ -5,6 +5,7 @@ import { listSessions, readTrace, TurnLog, type Answer, type Trace, type Turn } 
 import { lite } from "../../core/turns.ts";
 import type { JobOutput, Live, LiveJobs, LiveState, LiveTerminal } from "./live.ts";
 import { heardOrLate } from "../goodbye.ts";
+import type { Suggestion } from "../mention-text.ts";
 import { QUERY_MAX, QUERY_MIN, search } from "./search.ts";
 import page from "./page/index.html";
 
@@ -34,6 +35,14 @@ export interface TrackerOptions {
     /** Ctrl+B; a text says why nothing went. */
     send: () => string | undefined;
   };
+  /** What to suggest after an @ in the page's prompt; `opening`: its menu opens now, and the folder is listed again. */
+  mentions: (query: string, opening: boolean) => Mentions;
+}
+
+export interface Mentions {
+  items: Suggestion[];
+  /** The folder's files are still being listed: ask again. */
+  going: boolean;
 }
 
 export interface Tracker {
@@ -57,6 +66,8 @@ export type TrackerMessage =
 /** A key as the terminal's keys() gives it: a text typed or pasted, a control character, an escape sequence. */
 const KEY = /^(?:text:[^\x00-\x1f\x7f]+|paste:[^\x1b]+|[\x01-\x1f\x7f]|\x1b(?:\[[0-9;]*[A-Za-z~]|\r))$/;
 const KEYS_MAX = 100_000;
+/** No path is longer than this. */
+const MENTION_QUERY_MAX = 4096;
 
 /** How often the page hears of changes. */
 const FLUSH_MS = 80;
@@ -266,6 +277,13 @@ export function startTracker(first: Trace, options: TrackerOptions): Tracker {
           const id = params.get("s");
           const in_ = id ? past(id) : log;
           return in_ ? json(search(in_.turns, q)) : json({ error: `there is no session ${id}` }, 404);
+        }),
+      },
+      "/api/mentions": {
+        GET: api((_, params) => {
+          const q = params.get("q") ?? "";
+          if (q.length > MENTION_QUERY_MAX || /[\0\n]/.test(q)) return json({ error: "that is not a path" }, 400);
+          return json(options.mentions(q, params.has("opening")));
         }),
       },
       "/api/prompt": {
