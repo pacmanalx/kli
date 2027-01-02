@@ -109,7 +109,8 @@ grava o `~/.kli/config.json`:
   - `compare`: o mesmo pedido a dois modelos, as respostas lado a lado;
   - `review`: dois revisam a mesma coisa, cada um sozinho e sem mudar nada, e um terceiro, quando há, confere os
     achados e dá o veredito;
-  - `choose`: dois respondem, e a pessoa escolhe uma na tela cheia (ou um modelo escolhe, no `kli -p`);
+  - `choose`: dois respondem, e a pessoa escolhe uma na tela cheia (ou um modelo escolhe, no `kli -p`: um
+    terceiro, quando há);
   - `agents`, com dois CLIs: cada um muda o código numa cópia da pasta, um juiz (um terceiro modelo, quando
     há) compara e a pessoa aplica a que escolher.
 

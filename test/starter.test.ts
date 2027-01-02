@@ -23,7 +23,15 @@ test("Claude Code and an Ollama model: the stacks put the CLI next to the local 
   expect(c.stacks!.compare!.nodes).toEqual({ sonnet: { model: "local/claude/sonnet" }, "qwen3-4b": { model: "local/ollama/qwen3:4b" } });
   expect(c.stacks!.review!.nodes.judge).toBeUndefined();
   expect(c.stacks!.review!.nodes.verdict).toEqual({ model: "local/claude/opus", role: "verdict", from: ["sonnet", "qwen3-4b"] });
-  expect(c.stacks!.choose!.nodes.choice!.by).toEqual(["person", "model"]);
+  expect(c.stacks!.choose!.nodes.choice).toEqual({ model: "local/claude/opus", role: "choose", from: ["sonnet", "qwen3-4b"], by: ["person", "model"] });
+});
+
+test("the model that chooses is a third one, when there is one fit for it; else the stronger of the two", () => {
+  const chooser = (f: Partial<Found>) => valid(found(f)).stacks!.choose!.nodes.choice!.model;
+  const ollama = (...models: string[]) => [{ name: "ollama", port: 11434, models }];
+  expect(chooser({ clis: ["agy", "opencode", "kimi"] })).toBe("local/kimi");
+  expect(chooser({ clis: ["agy", "opencode"], servers: ollama("qwen3:4b") })).toBe("local/agy");
+  expect(chooser({ servers: [...ollama("qwen3:4b"), { name: "llama.cpp", port: 8080, models: ["gemma3:4b"] }] })).toBe("local/ollama/qwen3:4b");
 });
 
 test("an rfentropy on this machine becomes the config's physical source of entropy, pulse(\"local\"); without one, there is none", () => {

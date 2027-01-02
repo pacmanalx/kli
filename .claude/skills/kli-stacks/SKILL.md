@@ -167,8 +167,8 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   consumidor). O que ele mede vai no `NodeResult.verdict` e no evento `node` do rastro, junto com as
   `contributions` do agregador.
 
-- **O juiz não concorre** (01/01/2027, aprovado pelo Alexandre): na `review` e na `agents` que o `kli init` grava, quem julga
-  é um terceiro modelo, quando há um à altura (`arbiter`, `starter.ts`).
+- **Quem julga ou escolhe não concorre** (01/01/2027, aprovado pelo Alexandre): na `review`, na `agents` e na `choose` que
+  o `kli init` grava, é um terceiro modelo, quando há um à altura (`arbiter`, `starter.ts`).
 
 ## 2c. Ramos que gravam (`src/core/copies.ts`)
 

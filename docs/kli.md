@@ -104,14 +104,14 @@ fora), e as chaves de API já definidas (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, 
 `OPENAI_API_KEY`, no ambiente ou no `~/.kli/.env`). Grava em `$KLI_CONFIG` ou `~/.kli/config.json`, e nunca por cima
 de um arquivo que já existe. A máquina vira o local `local`; o modelo padrão é o mais forte que achou (um CLI, depois
 uma API com modelo, depois um modelo local). Com dois modelos ou mais, entram as stacks `compare`, `review` e
-`choose`, com dois modelos de servidores ou CLIs diferentes quando há, e o mais forte escolhendo e julgando. O veredito
-da `review` é de um terceiro, quando há um à altura: o Opus do Claude Code, senão outro CLI ou API; um modelo local só
-quando os dois que revisam também são locais;
-com dois CLIs, também a `agents` (cada um grava numa cópia, um juiz compara). O juiz dela é escolhido como o do veredito
-da `review`: até a 1.16.0 era o mais forte dos dois que concorriam, que dava nota ao próprio trabalho. O Claude Code sozinho já faz par: o
-Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam como locais, para escolher o modelo no
-`/model`. Sem nada achado, o `kli init` não grava e diz o que instalar. O `examples/` tem configurações prontas (só
-Ollama, só CLIs, só APIs).
+`choose`, com dois modelos de servidores ou CLIs diferentes quando há; com dois CLIs, também a `agents` (cada um grava
+numa cópia, um juiz compara). Quem dá o veredito da `review`, julga a `agents` ou escolhe na `choose` (quando não há
+pessoa a quem perguntar) é um terceiro modelo, quando há um à altura: o Opus do Claude Code, senão outro CLI ou API; um
+modelo local só quando os dois que respondem também são locais. Sem terceiro, é o mais forte dos dois. Antes era sempre
+ele, na `agents` até a 1.16.0 e na `choose` até a 1.17.0: dava nota ao próprio trabalho e podia escolher a própria
+resposta. O Claude Code sozinho já faz par: o Sonnet e o Haiku. Só a Anthropic entra com modelo: as outras APIs ficam
+como locais, para escolher o modelo no `/model`. Sem nada achado, o `kli init` não grava e diz o que instalar. O
+`examples/` tem configurações prontas (só Ollama, só CLIs, só APIs).
 
 Na sessão (tela cheia): `/model` abre os locais, e `/model mac/ollama/lfm3` troca direto (detalhes abaixo); `/stack`
 escolhe uma stack para responder no lugar do modelo (`/stack off` volta ao modelo); `/fallback` escolhe a reserva, o
