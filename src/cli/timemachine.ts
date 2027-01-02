@@ -79,7 +79,7 @@ export function timeMachineOverlay(host: TimeMachineHost): Overlay {
     label: "",
     value: s.id,
     note: [when(s.at), `${s.turns} turn${s.turns === 1 ? "" : "s"}`, s.model?.split("/").at(-1)].filter(Boolean).join(" · "),
-    search: [s.id, s.root, s.model, ...s.prompts].join("\n"),
+    search: [s.id, s.root, s.model, ...s.prompts, ...s.prompts.map(oneLine)].join("\n"),
     ...(s.id === host.current && { current: true }),
     ...(!s.prompts.length ? { problem: "its texts were not kept" } : gone.has(s.id) ? { problem: "folder gone" } : {}),
   });
@@ -93,6 +93,7 @@ export function timeMachineOverlay(host: TimeMachineHost): Overlay {
     actions: [{ key: "m", label: "merge it into this one" }, { key: "→", label: "read it in the browser" }],
     ...(warning && { message: warning }),
   };
+  const noteWidth = Math.max(0, ...picker.options.map((o) => Bun.stringWidth(o.note!)));
   /** The session whose folder is gone, told once: the next Enter goes on with it here. */
   let told: string | undefined;
   /** The session m was pressed on: a merge cannot be undone, and m may be the first letter of what is looked for. */
@@ -124,15 +125,21 @@ export function timeMachineOverlay(host: TimeMachineHost): Overlay {
   };
 
   return {
-    rows: (cols, maxRows) => {
+    rows: (cols, maxRows, page) => {
       // the words take what the other columns leave
-      const room = Math.max(20, Math.min(64, cols - (cols < 100 ? 54 : 62)));
-      for (const o of picker.options) {
+      const folders = cols < 100 ? 12 : 18;
+      // (the page is often narrow: there, just what they need; 13 are the numbers, the marks and the spaces)
+      const needed = 13 + String(picker.options.length).length + folders + Math.min(40, noteWidth);
+      const narrow = !!page && cols < 60;
+      const room = narrow ? 18 : Math.max(20, Math.min(64, cols - (page ? needed : cols < 100 ? 54 : 62)));
+      const drawn = (o: PickerOption): PickerOption => {
         const s = byId.get(o.value!)!;
-        o.label = title(s, room);
-        o.detail = fit(s.root ? basename(s.root) || s.root : "—", cols < 100 ? 12 : 18);
-      }
-      return { rows: pickerRows(picker, cols, maxRows) };
+        const folder = s.root ? basename(s.root) || s.root : "—";
+        // too narrow for a column of folders: when it was used says more, and the folder goes after it
+        if (narrow) return { ...o, label: title(s, room), note: o.note!.replace(/ · |$/, ` · ${folder}$&`) };
+        return { ...o, label: title(s, room), detail: fit(folder, folders) };
+      };
+      return { rows: pickerRows(picker, cols, maxRows, true, page, drawn) };
     },
     key: (key) => {
       if (asked) {

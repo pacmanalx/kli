@@ -364,6 +364,22 @@ test("the wait for a page: Enter goes on, Esc gives up", () => {
   expect(out).toEqual([true, false]);
 });
 
+test("the terminal and the /tracker page each scroll a long address at their own width", () => {
+  const o = arriving(pageQuestion(page(`https://example.com/${"a".repeat(700)}END`), () => {}), () => {}, (() => { let t = 0; return () => (t += SETTLE_MS); })());
+  // it fits beside the question in the terminal, not on the page: w works all the same
+  const wide = o.rows(200, 20).rows;
+  expect(plain(wide)).not.toContain("w shows the whole address");
+  expect(plain(o.rows(44, 20, true).rows)).toContain("w shows the whole address");
+  expect(o.rows(200, 20).rows).toEqual(wide);
+  o.key("text:w");
+  for (let i = 0; i < 40; i++) {
+    expect(plain(o.rows(200, 20).rows)).toContain("END");
+    o.rows(44, 20, true);
+    o.key("\x1b[B");
+  }
+  expect(plain(o.rows(44, 20, true).rows).replace(/\s/g, "")).toContain("END");
+});
+
 test("keys typed as a question arrives are not its answer; Ctrl+C stops the turn at any time", () => {
   let clock = 1000;
   const got: ElicitAnswer[] = [];

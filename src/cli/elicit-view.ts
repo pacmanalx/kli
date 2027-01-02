@@ -93,11 +93,11 @@ export function formQuestion(request: ElicitForm, done: (answer: ElicitAnswer) =
   };
 
   return {
-    rows: (cols, maxRows) => {
-      if (list) return { rows: pickerRows(list.picker, cols, maxRows) };
-      const bare = formRows({ ...form, text: [] }, cols).rows.length;
+    rows: (cols, maxRows, page) => {
+      if (list) return { rows: pickerRows(list.picker, cols, maxRows, true, page) };
+      const bare = formRows({ ...form, text: [] }, cols, true, Infinity, page).rows.length;
       const text = message(request.message, cols, Math.max(3, maxRows - bare));
-      return formRows({ ...form, text }, cols, true, maxRows);
+      return formRows({ ...form, text }, cols, true, maxRows, page);
     },
     key: (key) => {
       if (list) {
@@ -146,45 +146,51 @@ export function pageQuestion(page: ElicitPage, done: (answer: ElicitAnswer) => v
     options: [{ label: "Yes, open it", value: "yes" }, { label: "No", value: "no" }],
     index: 0,
   };
-  /** The address alone, from this row on, when it does not fit beside the question. */
-  let whole: number | undefined;
-  let last = 0;
+  /** The address alone, when it does not fit beside the question. */
+  let whole = false;
+  /** Where each screen is in it, the terminal and the /tracker page: the first row shown, the last one it can be, and whether it had to be cut. */
+  const [onTerminal, onTracker] = [{ from: 0, last: 0, cut: false }, { from: 0, last: 0, cut: false }];
+  const views = [onTerminal, onTracker];
   return {
-    rows: (cols, maxRows) => {
+    rows: (cols, maxRows, onPage) => {
       const address = addressRows(page, cols);
-      if (whole !== undefined) {
+      const view = onPage ? onTracker : onTerminal;
+      if (whole) {
         const room = Math.max(1, maxRows - 2);
-        last = Math.max(0, address.length - room);
-        whole = Math.min(whole, last);
-        const hidden = last ? ` · ${whole} above, ${last - whole} below` : "";
-        return { rows: [clip(" " + bold(`The address ${page.server} wants you to open`, true), cols), ...address.slice(whole, whole + room), clip(" " + dim(`↑/↓ scroll · Esc back${hidden}`, true), cols)] };
+        view.last = Math.max(0, address.length - room);
+        view.from = Math.min(view.from, view.last);
+        const { from, last } = view;
+        const hidden = last ? ` · ${from} above, ${last - from} below` : "";
+        return { rows: [clip(" " + bold(`The address ${page.server} wants you to open`, true), cols), ...address.slice(from, from + room), clip(" " + dim(`↑/↓ scroll · Esc back${hidden}`, true), cols)] };
       }
       const title = clip(" " + bold(`The MCP server ${page.server} asks you to open a page`, true), cols);
       const warnings = page.warnings.flatMap((w) => wrap(`! ${w}`, Math.max(10, cols - 6)).map((l) => "   " + yellow(l, true)));
-      picker.actions = undefined;
-      const choices = pickerRows(picker, cols, maxRows).length;
+      const choices = pickerRows(picker, cols, maxRows, true, onPage).length;
       // the question, the warnings and the blanks stay; then the address; the server's words get what is left
       const room = maxRows - choices - warnings.length - 3;
       const fits = address.length <= Math.max(2, room - 1);
       const shown = fits ? address : address.slice(0, Math.max(1, room - 2));
-      if (!fits) {
-        shown.push("   " + dim(`… ${address.length - shown.length} more rows · w shows the whole address`, true));
-        picker.actions = [{ key: "w", label: "whole address" }];
-      }
+      view.cut = !fits;
+      if (!fits) shown.push("   " + dim(`… ${address.length - shown.length} more rows · w shows the whole address`, true));
+      const asked: Picker = { ...picker, ...(!fits && { actions: [{ key: "w", label: "whole address" }] }) };
       const text = message(page.message, cols, Math.max(1, room - shown.length));
-      return { rows: [title, ...text, "", ...shown, ...warnings, "", ...pickerRows(picker, cols, choices)] };
+      return { rows: [title, ...text, "", ...shown, ...warnings, "", ...pickerRows(asked, cols, choices, true, onPage)] };
     },
     key: (key) => {
-      if (whole !== undefined) {
-        if (key === "\x1b" || key === "\r" || key === "text:q" || key === "text:w") whole = undefined;
-        else if (key === "\x1b[A" || key === "\x1bOA") whole = Math.max(0, whole - 1);
-        else if (key === "\x1b[B" || key === "\x1bOB") whole = Math.min(last, whole + 1);
+      if (whole) {
+        if (key === "\x1b" || key === "\r" || key === "text:q" || key === "text:w") whole = false;
+        else if (key === "\x1b[A" || key === "\x1bOA") for (const v of views) v.from = Math.max(0, v.from - 1);
+        else if (key === "\x1b[B" || key === "\x1bOB") for (const v of views) v.from = Math.min(v.last, v.from + 1);
+        return;
+      }
+      if (/^text:w$/i.test(key) && views.some((v) => v.cut)) {
+        whole = true;
+        for (const v of views) v.from = 0;
         return;
       }
       const r = pickerKey(picker, key);
       if (r === "cancel") done({ action: "cancel" });
       else if (r === "choose") done({ action: chosen(picker)?.value === "yes" ? "accept" : "decline" });
-      else if (r) whole = 0;
     },
   };
 }
@@ -198,7 +204,7 @@ export function pageWait(page: ElicitPage, done: (again: boolean) => void): Over
     index: 0,
   };
   return {
-    rows: (cols, maxRows) => ({ rows: pickerRows(picker, cols, maxRows) }),
+    rows: (cols, maxRows, onPage) => ({ rows: pickerRows(picker, cols, maxRows, true, onPage) }),
     key: (key) => {
       const r = pickerKey(picker, key);
       if (r === "cancel") done(false);
