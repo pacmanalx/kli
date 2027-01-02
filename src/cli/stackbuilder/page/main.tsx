@@ -19,7 +19,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { stackProblems } from "../../../core/stack.ts";
+import { stackProblems, stackPurpose } from "../../../core/stack.ts";
 import { CHOOSERS, GROUND_MODES, GROUND_QUERIES, MASKS, NODE_ROLES, type Chooser, type GroundMode, type GroundQuery, type Mask, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "../../../core/types.ts";
 import { addGround, addNode, blankOf, cleanStack, connect, disconnect, hasChanges, layout, outputsOf, parseRefs, removeNode, renameNode, updateNode } from "../graph.ts";
 import { goodbyeText, onGoodbye } from "./goodbye.ts";
@@ -740,8 +740,8 @@ function Builder() {
               </label>
               <label className="field">
                 <span>Purpose</span>
-                <input type="text" value={draft.stack.purpose ?? ""} placeholder="the work it takes: implementing, fixing or reviewing code" onChange={(e) => edit((s) => ({ ...s, purpose: e.target.value }))} />
-                <small>with a triage model (/triage in kli), a message that asks for something else (a question, thanks, a push) goes to the model alone; blank: the stack takes every message</small>
+                <input type="text" value={draft.stack.purpose ?? ""} placeholder={stackPurpose({ ...draft.stack, purpose: undefined })} onChange={(e) => edit((s) => ({ ...s, purpose: e.target.value }))} />
+                <small>the work it takes: a message that asks for something else (thanks, a push) goes to the model alone (/triage in kli); blank: what the nodes do says it, as above</small>
               </label>
               {Object.values(draft.stack.nodes).some((n) => n.tools === "write") && (
                 <div className="write-settings">

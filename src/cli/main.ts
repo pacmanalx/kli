@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  chosenTriage,
   collectStats,
   ConfigError,
   Core,
@@ -893,10 +894,10 @@ function loadRunbook(core: Core, file: string): { source: string; checked: Check
   return { source, checked };
 }
 
-/** Who answers a runbook's questions when its text does not say: env.model (-m, else the config's) and env.decide (the triage's model, else env.model). */
+/** Who answers a runbook's questions when its text does not say: env.model (-m, else the config's) and env.decide (the model chosen for the triage, else env.model). */
 function runbookModels(core: Core, checked: Checked, model?: string): { model: string; decide: string } {
   const m = checked.models.model ?? (model ? core.router.target(model).ref : core.defaultModel());
-  return { model: m, decide: checked.models.decide ?? core.config.triage?.model ?? m };
+  return { model: m, decide: checked.models.decide ?? chosenTriage(core.config) ?? m };
 }
 
 /** main's arguments from the command line, or the exit code after the problem was said. */
@@ -1007,7 +1008,7 @@ async function runRunbook(core: Core, args: Args): Promise<number> {
       ({ model, decide } = runbookModels(core, checked, args.model));
     } catch (e) {
       model = `(no model: ${(e as Error).message})`;
-      decide = checked.models.decide ?? core.config.triage?.model ?? model;
+      decide = checked.models.decide ?? chosenTriage(core.config) ?? model;
     }
     // check() runs where kli runs: what it finds there, said before anything runs
     const check = checked.calls.has("check") ? await projectCheck(process.cwd()).catch((e: Error) => ({ why: e.message, fence: {} })) : undefined;

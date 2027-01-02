@@ -5,7 +5,7 @@ import type { Message } from "./types.ts";
 
 /**
  * The triage before a stack (docs/kli.md, "Triagem"): a small, fast model reads the person's new message, with the
- * last exchange, and says whether it asks for the work the stack is for (its `purpose`). When it does not (a question
+ * last exchange, and says whether it asks for the work the stack is for (`stackPurpose`). When it does not (a question
  * outside that work, thanks, a quick command such as a push), one model answers it, as when no stack is chosen.
  * What it cannot decide goes to the stack: a wrong "stack" costs time; a wrong "one" would cost the comparison.
  */

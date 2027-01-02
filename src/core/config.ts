@@ -86,7 +86,7 @@ export function validateConfig(raw: unknown, source = "config"): Config {
   if (c.stacks !== undefined && (typeof c.stacks !== "object" || Array.isArray(c.stacks))) problems.push('"stacks" is an object: name → { nodes }');
   else for (const [name, stack] of Object.entries(c.stacks ?? {})) problems.push(...(NAME.test(name) ? stackProblems(name, stack) : [`stack "${name}": use letters, digits, dot, dash or underscore`]));
   if (c.stack !== undefined && !c.stacks?.[c.stack]) problems.push(`stack "${c.stack}" is not one of the stacks`);
-  if (c.triage !== undefined && (typeof c.triage !== "object" || typeof c.triage.model !== "string" || !c.triage.model)) problems.push('"triage" is { "model": "location/provider/model" }');
+  if (c.triage !== undefined && c.triage !== false && (!c.triage || typeof c.triage !== "object" || typeof c.triage.model !== "string" || !c.triage.model)) problems.push('"triage" is { "model": "location/provider/model" }, or false to turn it off');
   else if (c.triage && !problems.length)
     try {
       resolveRef(c, c.triage.model);
@@ -190,7 +190,7 @@ function follow(config: Config, from: string, to?: string): string[] {
   }
   if (config.triage) {
     const next = move(config.triage.model);
-    if (next !== config.triage.model) changed.push(next ? `triage → ${next}` : `triage model ${config.triage.model} removed: the stacks take every message`);
+    if (next !== config.triage.model) changed.push(next ? `triage → ${next}` : `triage model ${config.triage.model} removed: the model does the triage`);
     if (next) config.triage.model = next;
     else delete config.triage;
   }
@@ -306,10 +306,21 @@ export function setTrackmode(config: Config, on: boolean): Config {
   return validateConfig(next);
 }
 
-/** A copy of the config whose triage model is `ref` (written in full); none = the stacks take every message. */
-export function setTriage(config: Config, ref?: string): Config {
+/** The model the person chose for the triage, if they chose one. */
+export function chosenTriage(config: Config): string | undefined {
+  return config.triage ? config.triage.model : undefined;
+}
+
+/** The model that does the triage: the one chosen for it, else the config's `model`; undefined when it is off. */
+export function triageModel(config: Config): string | undefined {
+  return config.triage === false ? undefined : (chosenTriage(config) ?? config.model);
+}
+
+/** A copy of the config whose triage model is `ref` (written in full); false = off, the stacks take every message; none = `model` does it. */
+export function setTriage(config: Config, ref?: string | false): Config {
   const next = structuredClone(config);
-  if (ref) next.triage = { ...next.triage, model: resolveRef(next, ref).ref };
+  if (ref === false) next.triage = false;
+  else if (ref) next.triage = { model: resolveRef(next, ref).ref };
   else delete next.triage;
   return validateConfig(next);
 }

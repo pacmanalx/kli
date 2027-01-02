@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { KLI_DIR, loadConfig, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTrackmode, setTriage } from "./config.ts";
+import { KLI_DIR, loadConfig, putSource, putStack, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTrackmode, setTriage, triageModel } from "./config.ts";
 import { serverSlots } from "./discover.ts";
 import { explainFailure, fallbackOf, rescueTrace, type Failure, type Fallback } from "./fallback.ts";
 import { connection, connectionNow, isMachine, resolveRef, type Target } from "./locations.ts";
@@ -199,10 +199,15 @@ export class Core {
     this.change((c) => setStack(c, name));
   }
 
-  /** Makes `ref` the triage model, in the config file; none = the stacks take every message. */
-  setTriage(ref?: string): string | undefined {
+  /** Makes `ref` the triage model, in the config file; false = off, the stacks take every message; none = the config's model does it. */
+  setTriage(ref?: string | false): string | undefined {
     this.change((c) => setTriage(c, ref));
-    return this.config.triage?.model;
+    return this.triageModel;
+  }
+
+  /** The model that does the triage: the one chosen for it, else the config's model; undefined when it is off. */
+  get triageModel(): string | undefined {
+    return triageModel(this.config);
   }
 
   /** Makes the /tracker page open with each session, or no more, in the config file. */
@@ -310,7 +315,7 @@ export class Core {
       const names = Object.keys(this.config.stacks ?? {});
       throw new ConfigError(`stack "${name}" is not one of the stacks${names.length ? ` (${names.join(", ")})` : " (there are none yet)"}`);
     }
-    return new StackRunner(this.router, trace, name, stack, { instructions: this.config.instructions, root, passes, sources: this.config.sources, triage: () => this.config.triage?.model });
+    return new StackRunner(this.router, trace, name, stack, { instructions: this.config.instructions, root, passes, sources: this.config.sources, triage: () => this.triageModel });
   }
 
   /** A stack that is not saved yet (the builder's Test): its shape must be right; its models are checked as it runs. */
@@ -347,7 +352,7 @@ function resolveProvider(config: Config, location: string, provider?: string): T
   return { ref: `${location}/${name}`, location, provider: name, model: "", label: `${location}/${name}` };
 }
 
-export { entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, mcpServerProblems, putLocation, putMcpServer, putProvider, putSource, putStack, removeLocation, removeMcpServer, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
+export { chosenTriage, entropyName, entropyUrl, findConfig, KLI_DIR, loadConfig, mcpServerProblems, putLocation, putMcpServer, putProvider, putSource, putStack, removeLocation, removeMcpServer, removeProvider, removeSource, removeStack, saveConfig, setEntropy, setFallback, setModel, setStack, setTriage, validateConfig } from "./config.ts";
 export {
   contentsText,
   expand,
@@ -373,7 +378,7 @@ export { PROTOCOL as MCP_PROTOCOL } from "./mcp/client.ts";
 export { cascade, coverRunbookMessage, EXPLAIN_SYSTEM, explainFailure, explainMessages, fallbackOf, rescueTrace, rescuers, type Failure, type Fallback } from "./fallback.ts";
 export { HERE, lookAround, starterConfig, STARTER_APIS, type Found } from "./starter.ts";
 export type { Excerpt } from "./sources/index.ts";
-export { adherence, joinPrompt, nodeModel, readContributions, readVerdict, stackOrder, stackOutputs, stackProblems, writesInFolder, type Grounding, type Mark, type Verdict } from "./stack.ts";
+export { adherence, joinPrompt, nodeModel, readContributions, readVerdict, stackOrder, stackOutputs, stackProblems, stackPurpose, writesInFolder, type Grounding, type Mark, type Verdict } from "./stack.ts";
 export type { GroundResult } from "./ground.ts";
 export { mergedPast, mergeOf, pastOf, sessionSummaries, type Past, type SessionSummary } from "./resume.ts";
 export { shellNote } from "./notes.ts";

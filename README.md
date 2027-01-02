@@ -171,8 +171,10 @@ More:
   clone on macOS, a reflink where Linux has one), run the project's check there, and you apply the changes you
   choose. Their commands run in a fence (`sandbox-exec` on macOS, `bwrap` on Linux): they write only in the copy and
   reach no network but this machine's.
-- **Triage:** with `"triage": { "model": … }` and a stack's `purpose`, a small model reads each message first and
-  sends what is not the stack's work ("thanks", "push it") to the model alone.
+- **Triage:** with any stack on, a model reads each message first and sends what is not the stack's work
+  ("thanks", "push it") to the model alone, so the stack can stay on. What its nodes do says its work (changing files,
+  reviewing, answering), or you write it in `purpose`. The one that reads is your `model`, unless `"triage": { "model": … }` names another (a
+  small one is faster); `"triage": false` turns it off.
 - **`/stackbuilder`:** a page served by Kli on `127.0.0.1` (React Flow) to draw the graph, test it with a prompt and
   save it to the config. The config stays the truth.
 - **No clock:** no node has a time or step limit. Esc stops them all.
@@ -240,7 +242,7 @@ by line
 | `?("…")` anywhere else | a text | `env.model` |
 | `!("…")` | a task: the model works in the folder with the tools (Kli's loop, or a CLI as an agent), and its last message is the value | `env.model` |
 
-`env.decide` is the triage's model when there is one (a small model already chosen to answer with one word), and
+`env.decide` is the model you chose for the triage, if any (a small one that answers with one word), and
 `env.model` otherwise; a runbook can set both (`env.decide = "local/ollama/qwen3:14b";`). A text
 alone in a condition is a question, and alone on a line a task: `if ("does $doc have a broken link?")`, `"fix the
 broken links in $doc";`. A question can carry examples (`ex("ECONNRESET while downloading bun", "instavel")`), ask
@@ -399,7 +401,7 @@ servers by itself, here or over SSH.
 | `/model [name]` | choose the model, or add, edit and delete sources |
 | `/stack [name]` | a stack answers instead of the model (`/stack off`) |
 | `/stack again` | the last message the triage gave to the model alone runs on the whole stack |
-| `/triage [name]` | the small model that reads each message before a stack with a purpose |
+| `/triage [name]` | the model that reads each message before a stack: yours, unless you choose another (`/triage default` goes back to it, `/triage off`) |
 | `/fallback [name]` | what answers when the model, a stack or a runbook fails (`/fallback effort on` does the work, `off` explains it; `/fallback off`) |
 | `/entropy [url]` | where a runbook's `pulse()` takes a seed: NIST's beacon, this machine's generator and the rfentropy APIs you point at, with their health (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [name]` | the runbooks of `runbooks/` and `~/.kli/runbooks/`; with a name (and `name=value…`), runs one; `--dry` lists where it asks a model |

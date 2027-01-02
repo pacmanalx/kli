@@ -520,7 +520,7 @@ export function configModels(config: Config): string[] {
     }
   }
   if (config.model) out.add(config.model);
-  if (config.triage?.model) out.add(config.triage.model);
+  if (config.triage) out.add(config.triage.model);
   return [...out];
 }
 

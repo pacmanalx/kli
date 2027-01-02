@@ -173,8 +173,10 @@ Mais:
   clone do APFS no macOS, um reflink onde o Linux tiver), rodam ali a checagem do projeto, e você aplica as mudanças
   que escolher. Os comandos deles rodam numa cerca (`sandbox-exec` no macOS, `bwrap` no Linux): gravam só na cópia e
   não alcançam rede nenhuma além da desta máquina.
-- **Triagem:** com `"triage": { "model": … }` e o `purpose` de uma stack, um modelo pequeno lê cada mensagem antes e
-  manda o que não é o trabalho da stack ("obrigado", "ok para push") para o modelo sozinho.
+- **Triagem:** com qualquer stack ligada, um modelo lê cada mensagem antes e manda o que não é o trabalho dela
+  ("obrigado", "ok para push") para o modelo sozinho, e a stack pode ficar ligada. O trabalho vem do que os nós fazem
+  (mudar arquivos, revisar, responder), ou você o escreve em `purpose`. Quem lê é o seu `model`, a menos que `"triage": { "model": … }`
+  diga outro (um pequeno é mais rápido); `"triage": false` desliga.
 - **`/stackbuilder`:** uma página servida pelo Kli em `127.0.0.1` (React Flow) para desenhar o grafo, testar com um
   pedido e salvar na configuração. A configuração continua sendo a verdade.
 - **Sem relógio:** nenhum nó tem limite de tempo ou de passos. O Esc para todos.
@@ -243,7 +245,7 @@ by line
 | `?("…")` em qualquer outro lugar | um texto | `env.model` |
 | `!("…")` | uma tarefa: o modelo trabalha na pasta com as ferramentas (o laço do Kli, ou um CLI como agente), e a última mensagem dele é o valor | `env.model` |
 
-O `env.decide` é o modelo da triagem, quando há uma (um modelo pequeno já escolhido para responder com uma palavra),
+O `env.decide` é o modelo que você escolheu para a triagem, se escolheu (um pequeno, que responde com uma palavra),
 e o `env.model` quando não há; um runbook pode definir os dois (`env.decide = "local/ollama/qwen3:14b";`). Um texto
 sozinho numa condição é uma pergunta, e sozinho numa linha uma tarefa: `if ("$doc tem algum link quebrado?")`,
 `"corrija os links quebrados de $doc";`. Uma pergunta pode levar exemplos (`ex("ECONNRESET ao baixar o bun",
@@ -405,7 +407,7 @@ sozinho os CLIs e os servidores dela, aqui ou por SSH.
 | `/model [nome]` | escolhe o modelo, ou inclui, edita e exclui fontes |
 | `/stack [nome]` | uma stack responde no lugar do modelo (`/stack off`) |
 | `/stack again` | a última mensagem que a triagem deu só ao modelo roda na stack inteira |
-| `/triage [nome]` | o modelo pequeno que lê cada mensagem antes de uma stack com finalidade |
+| `/triage [nome]` | o modelo que lê cada mensagem antes de uma stack: o seu, a menos que você escolha outro (`/triage default` volta a ele, `/triage off` desliga) |
 | `/fallback [nome]` | o que responde quando o modelo, uma stack ou um runbook falha (`/fallback effort on` faz o trabalho, `off` explica; `/fallback off`) |
 | `/entropy [url]` | de onde o `pulse()` de um runbook tira a semente: o farol do NIST, o gerador desta máquina e as APIs de rfentropy que você aponta, com a saúde de cada uma (`/entropy lab http://gpubox:8787`; `/entropy lab off`) |
 | `/runbook [nome]` | os runbooks de `runbooks/` e de `~/.kli/runbooks/`; com um nome (e `nome=valor…`), roda um; o `--dry` lista onde ele pergunta a um modelo |
