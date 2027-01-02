@@ -324,9 +324,9 @@ export const SOURCE_TYPES = ["files"] as const;
 export interface StackConfig {
   description?: string;
   /**
-   * The work the stack is for, in words ("implementing, fixing or reviewing the project's code"). With it and the
-   * config's `triage`, a message that asks for something else (a question, thanks, a quick command) goes to one model;
-   * without it, the stack takes every message.
+   * The work the stack is for, in words ("implementing, fixing or reviewing the project's code"). With the
+   * config's `triage` (on unless it is false), a message that asks for something else (thanks, a quick command) goes to
+   * one model. Left out, the graph's shape says the work (`stackPurpose`).
    */
   purpose?: string;
   nodes: Record<string, StackNode>;
@@ -375,10 +375,11 @@ export interface Config {
   /** The stack that answers; none = the model does. */
   stack?: string;
   /**
-   * Before a stack with a `purpose` runs, this small, fast model reads the message and says whether it asks for the
+   * Before a stack runs, this model reads the message and says whether it asks for the
    * stack's work; if not, the model answers it alone. Its answer that cannot be read, or its failure, lets the stack run.
+   * Left out, `model` does it; false = no triage, and the stacks take every message.
    */
-  triage?: { model: string };
+  triage?: { model: string } | false;
   /** Data sources the grounding nodes of any stack search: declared once (data, not inference). */
   sources?: Record<string, SourceConfig>;
   /**

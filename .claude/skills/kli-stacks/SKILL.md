@@ -20,8 +20,10 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
   pipeline da stack"; "deixe a escolha desse modelo configurável". Antes da stack, um modelo pequeno decide se a
   mensagem é o trabalho dela ou vai para o `model` sozinho (seção 2e). O modelo é da pessoa (`/triage`), e um modelo
   de decisão só entra treinado. Na configuração dele, a triagem ficou num modelo local pequeno, e a finalidade só nas
-  stacks de um tipo de trabalho (código, personagens, texto). As stacks de comparação ficam sem finalidade e recebem
-  tudo: comparar em qualquer mensagem é o trabalho delas.
+  stacks de um tipo de trabalho (código, personagens, texto). **Em toda stack desde
+  01/01/2027** ("o comportamento de triagem deve ser default quando se liga qualquer tipo de stack senão tenho que ficar
+  lembrando de ligar e desligar stack durante os turnos"): isso substitui a regra de 03/11, em que as stacks de
+  comparação, sem finalidade, recebiam tudo.
 - **Montar o grafo:** pelo `/stackbuilder`, uma página web em React com React Flow (skill `kli-stack`), "como
   quisermos". A configuração continua sendo a verdade, e a página só desenha o que está nela.
 - **Escolha numa etapa:** uma etapa pode escolher entre respostas de três jeitos: por um modelo, pela pessoa, ou por
@@ -320,7 +322,14 @@ em dois e dar **duas saídas**, para comparar modelos e as ferramentas que o Kli
 
 - **A pergunta é relativa à stack, nunca "é simples?".** A stack declara `purpose` (o trabalho para o qual existe), e
   a triagem pergunta se a mensagem pede esse trabalho: numa stack de personagens, "quem é brás cubas" é o trabalho
-  dela. Sem `purpose`, ou sem `triage.model` na configuração, a stack recebe tudo (`StackRunner.triages`).
+  dela. Sem `purpose`, o `stackPurpose` (`stack.ts`) a tira da forma do grafo: grava, revisa (`verdict`) ou responde. Só o
+  `"triage": false` faz a stack receber tudo (`StackRunner.triages`). As três frases foram medidas (01/01/2027, 35
+  mensagens: Opus 35, qwen2.5:7b 31); não mude sem medir de novo.
+- **Ligada por padrão, com o modelo principal** (Kli 1.16.0, 01/01/2027, as palavras do Alexandre: "pode configurar o
+  modelo principal como default na triagem a menos que a gente especifique outro ... default é ligado"). Use
+  `triageModel(config)` (`core.triageModel`) para quem faz a triagem e `chosenTriage(config)` para quem a pessoa
+  escolheu: o `env.decide` de um runbook só olha o escolhido, senão o `-m` deixaria de valer nas decisões. `/triage
+  default` apaga a escolha, `/triage off` grava `false`. Ao tirar o local do modelo escolhido, volta ao padrão.
 - **Duas rotas, `one` e `stack`.** Separar "ferramenta" de "pergunta" não é da triagem: quem responde sozinho (o
   `model`, com o `Workspace` e a permissão da tela, na pasta da pessoa) decide se usa ferramenta, como o Claude Code.
   Com três rotas, os modelos pequenos chamaram "implemente a fatia 2" de ação curta.

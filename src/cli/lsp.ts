@@ -7,6 +7,7 @@ import { existsSync, readFileSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  chosenTriage,
   analyze,
   complete,
   configModels,
@@ -278,7 +279,7 @@ export function langContext(core: Core | undefined, dir: string, read: RunbookLo
   return {
     resolve,
     options: { ...options, runbook: read },
-    defaults: { model, decide: core.config.triage?.model ?? model },
+    defaults: { model, decide: chosenTriage(core.config) ?? model },
     models: configModels(core.config),
     skills: skillsIn(skillFolders(dir)),
   };

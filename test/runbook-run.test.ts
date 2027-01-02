@@ -257,6 +257,7 @@ test("a model seen thinking in this run gets room from the start in its next sho
 test("who answers: env.decide, else the triage's model, else env.model; a ?name{ } its own; a fallback is env's or the config's", async () => {
   const answered = (source: string, config?: Partial<Config>) => run(source, (m) => (m === "t" || m === "small" || m === "x" ? "yes" : `${m} wrote`), { config }).then((x) => x.calls.map((c) => c.model));
   expect(await answered(`text main() { bool a = ?("a?"); return ?("b"); }`, { triage: { model: "laptop/o/t" } })).toEqual(["t", "big"]);
+  expect(await answered(`text main() { bool a = ?("a?"); return ?("b"); }`, { triage: false })).toEqual(["big", "big"]);
   expect(await answered(`model forte = "laptop/o/x"; text main() { env.decide = "laptop/o/small"; bool a = ?("a?"); bool b = ?forte("b?"); env.model = "laptop/o/m"; return ?("c"); }`)).toEqual(["small", "x", "m"]);
   const r = await run(`text main() { env.decide = "laptop/o/down"; bool a = ?("a?"); return "$a"; }`, () => "yes", { config: { fallback: { models: ["laptop/o/small"] } } });
   expect(r.calls.map((c) => c.model)).toEqual(["down", "small"]);

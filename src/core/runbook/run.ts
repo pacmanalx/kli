@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { KLI_DIR } from "../config.ts";
+import { chosenTriage, KLI_DIR } from "../config.ts";
 import { claimCopies, Copy, removeLeftovers, repoOf, runIn, Snapshots, type Changes, type Repo } from "../copies.ts";
 import { patchDiff } from "../diff.ts";
 import { Fence } from "../fence.ts";
@@ -1520,10 +1520,10 @@ export class RunbookRunner {
     }
   }
 
-  /** env.decide: what main gave it, else the triage's model (already chosen to decide a word), else env.model. */
+  /** env.decide: what main gave it, else the model chosen for the triage (already trusted to decide a word), else env.model. */
   private decider(at: Span): string {
     if (this.env.decide) return this.env.decide;
-    const triage = this.o.config.triage?.model;
+    const triage = chosenTriage(this.o.config);
     return triage ? this.ref(triage, at) : this.model(at);
   }
 

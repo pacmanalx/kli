@@ -1,11 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeLocation, setTriage, validateConfig } from "../src/core/config.ts";
+import { chosenTriage, loadConfig, removeLocation, setTriage, triageModel, validateConfig } from "../src/core/config.ts";
+import { Core } from "../src/core/index.ts";
 import type { ChatRequest, Provider } from "../src/core/providers/provider.ts";
 import { Router } from "../src/core/router.ts";
 import { StackRunner } from "../src/core/stack-run.ts";
+import { stackPurpose } from "../src/core/stack.ts";
 import { readTrace, Trace } from "../src/core/trace.ts";
 import { heardNote, readTriage, triage, triageInput, triageMessages } from "../src/core/triage.ts";
 import { ProviderError, type Config, type StackConfig } from "../src/core/types.ts";
@@ -128,8 +130,8 @@ test("Esc stops the triage: it throws instead of sending the message anywhere", 
   expect(performance.now() - started).toBeLessThan(3000);
 });
 
-test("a stack triages only with the config's triage model and its own purpose; the decision goes to the trace", async () => {
-  const { router } = fakes();
+test("every stack triages while there is a triage model, with a purpose or not; the decision goes to the trace", async () => {
+  const { router, calls } = fakes();
   const trace = new Trace(dir, { user: "t", surface: "test" });
   let model: string | undefined = "mac/o/triage-one";
   const runner = new StackRunner(router, trace, "code", coding, { triage: () => model });
@@ -140,9 +142,11 @@ test("a stack triages only with the config's triage model and its own purpose; t
   expect(runner.triages).toBe(false);
   expect(await runner.triage("ok para push")).toBeUndefined();
   const noPurpose = new StackRunner(router, trace, "any", { nodes: coding.nodes }, { triage: () => "mac/o/triage-one" });
-  expect(noPurpose.triages).toBe(false);
+  expect(noPurpose.triages).toBe(true);
+  expect(await noPurpose.triage("thanks")).toMatchObject({ route: "one" });
+  expect(calls.at(-1)!.request.messages[0]!.content).toContain(`The stack is for: ${stackPurpose({ nodes: coding.nodes })}`);
   const events = readTrace(dir, trace.id);
-  const decided = events.filter((e) => e.type === "triage");
+  const decided = events.filter((e) => e.type === "triage" && e.stack === "code");
   expect(decided).toHaveLength(1);
   expect(decided[0]).toMatchObject({ type: "triage", stack: "code", model: "mac/o/triage-one", route: "one", content: "ok para push" });
   // the triage's own request and answer carry the stack's tags, so the stats count them for the model, not as a question
@@ -170,29 +174,72 @@ test("what one model answered outside the stack reaches every node with its next
   expect(heardNote({ prompt: "p", answer: "y".repeat(5000) }, "the stack code").length).toBeLessThan(3200);
 });
 
-test("the config's triage: its model must exist, a rename follows it and removing its location turns it off", () => {
+test("the config's triage: its model must exist, a rename follows it and removing its location gives the triage back to the model", () => {
   const config = validateConfig({ ...base, triage: { model: "mac/o/small" }, stacks: { code: coding }, stack: "code" });
-  expect(config.triage?.model).toBe("mac/o/small");
+  expect(chosenTriage(config)).toBe("mac/o/small");
   expect(() => validateConfig({ ...base, triage: { model: "nowhere/x" } })).toThrow('triage model "nowhere/x"');
   expect(() => validateConfig({ ...base, triage: "mac/o/small" })).toThrow('"triage" is { "model": "location/provider/model" }');
   expect(() => validateConfig({ ...base, stacks: { code: { ...coding, purpose: " " } } })).toThrow('"purpose" is the work the stack is for');
   expect(setTriage(config, "mac/o/other").triage).toEqual({ model: "mac/o/other" });
   expect(setTriage(config).triage).toBeUndefined();
+  expect(setTriage(config, false).triage).toBe(false);
+  expect(() => validateConfig({ ...base, triage: null })).toThrow('"triage" is');
+  expect(() => validateConfig({ ...base, triage: true })).toThrow('"triage" is');
   const two: Config = { ...config, locations: { ...config.locations, gpu: { type: "machine", providers: { o: { type: "server", port: 2, model: "s" } } } }, triage: { model: "gpu/o/s" } };
   const { config: without, changed } = removeLocation(validateConfig(two), "gpu");
   expect(without.triage).toBeUndefined();
-  expect(changed.join(" ")).toContain("triage model gpu/o/s removed");
+  expect(changed.join(" ")).toContain("triage model gpu/o/s removed: the model does the triage");
+  expect(triageModel(without)).toBe("mac/o/a");
+  // off stays off when a location goes away
+  expect(removeLocation(validateConfig({ ...two, triage: false }), "gpu").config.triage).toBe(false);
+});
+
+test("the triage is on with the config's model, unless another is chosen for it or it is off", async () => {
+  expect(triageModel(validateConfig(base))).toBe("mac/o/a");
+  // the default is not a choice: a runbook's env.decide follows env.model, not it
+  expect(chosenTriage(base)).toBeUndefined();
+  expect(triageModel({ ...base, triage: { model: "mac/o/small" } })).toBe("mac/o/small");
+  expect(triageModel({ ...base, triage: false })).toBeUndefined();
+  expect(triageModel({ locations: base.locations })).toBeUndefined();
+
+  const file = join(dir, "config.json");
+  writeFileSync(file, JSON.stringify({ ...base, sessions: { dir }, stacks: { code: coding, any: { nodes: coding.nodes } } }));
+  const core = new Core(loadConfig(file), file);
+  const runner = core.stack("code");
+  expect(runner.triages).toBe(true);
+  // a stack that says no purpose is triaged too
+  expect(core.stack("any").triages).toBe(true);
+  // off is kept in the file, and the runner reads it at the next message
+  expect(core.setTriage(false)).toBeUndefined();
+  expect(JSON.parse(readFileSync(file, "utf8")).triage).toBe(false);
+  expect(runner.triages).toBe(false);
+  expect(core.setTriage("mac/o/small")).toBe("mac/o/small");
+  // back to the default: it follows the model
+  expect(core.setTriage()).toBe("mac/o/a");
+  expect("triage" in JSON.parse(readFileSync(file, "utf8"))).toBe(false);
+  core.setDefaultModel("mac/o/b");
+  expect(core.triageModel).toBe("mac/o/b");
 });
 
 test("warming the triage calls its model once, in the background, decides nothing and leaves no trace", async () => {
   const { router, calls } = fakes();
   const trace = new Trace(dir, { user: "t", surface: "test" });
   new StackRunner(router, trace, "code", coding, { triage: () => "mac/o/triage-stack" }).warmTriage();
-  // no purpose, or no model: nothing is called
-  new StackRunner(router, trace, "any", { nodes: coding.nodes }, { triage: () => "mac/o/triage-stack" }).warmTriage();
+  // off: nothing is called
   new StackRunner(router, trace, "code", coding, { triage: () => undefined }).warmTriage();
   await Bun.sleep(50);
   expect(calls.map((c) => c.model)).toEqual(["triage-stack"]);
   // a Kli that opens and closes leaves no empty session behind
   expect(readTrace(dir, trace.id)).toEqual([]);
+});
+
+test("a stack's work: its own purpose, else what its nodes do", () => {
+  const a = { model: "mac/o/a" };
+  const b = { model: "mac/o/b" };
+  expect(stackPurpose({ ...coding, purpose: " writing letters " })).toBe("writing letters");
+  expect(stackPurpose({ nodes: { a, b } })).toStartWith("answering a question or writing something");
+  expect(stackPurpose({ nodes: { a, b, c: { ...a, role: "choose", from: ["a", "b"] } } })).toStartWith("answering a question");
+  expect(stackPurpose({ nodes: { a, b, v: { ...a, role: "verdict", from: ["a", "b"] } } })).toStartWith("reviewing something that exists");
+  // a graph that writes changes files, whoever judges it
+  expect(stackPurpose({ nodes: { a: { ...a, tools: "write" }, b: { ...b, tools: "write" }, j: { ...a, role: "verify", from: ["a", "b"] } } })).toStartWith("changing the files");
 });

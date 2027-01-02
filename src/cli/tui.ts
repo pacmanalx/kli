@@ -1,4 +1,4 @@
-import { duration, entropyName, entropyUrl, envFile, heardNote, mergedPast, mergeOf, MODES, pastOf, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, readTrace, rescuers, sessionSummaries, shellNote, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
+import { chosenTriage, duration, entropyName, entropyUrl, envFile, heardNote, mergedPast, mergeOf, MODES, pastOf, physicalHealth, plainText, promptArguments, promptUsage, ProviderError, readMentions, readTrace, rescuers, sessionSummaries, shellNote, stackOutputs, Workspace, type Answer, type Core, type ElicitAnswer, type McpPromptCommand, type Mentioned, type Failure, type DiffLine, type Exchange, type Route, type RoutedResponse, type StackConfig, type StackOptions, type StackResult, type StackRunner, type TraceEvent } from "../core/index.ts";
 import { checkRunbook, isRunbookFile, listRunbooks, looksLikeRunbook, mainArguments, parseRunbook, readTape, runbookChecks, RunbookError, RunbookRunner, SEED_FORMAT, seedOf, solverFence, type Checked, type RunbookResult, type Tape, type Value } from "../core/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -91,7 +91,7 @@ const SESSION_HELP: readonly Block[] = [
       ["/model [name]", "location → provider → model: choose one, or add, edit and delete them (/model mac/ollama/lfm3 switches)"],
       ["/stack [name]", "a stack answers instead of the model: several models at once, joined or side by side (/stack off: the model again)"],
       ["/stack again", "the last message the triage gave to the model alone runs on the whole stack"],
-      ["/triage [name]", "the small model that reads each message before a stack with a purpose: the stack's work, or the model alone (/triage off)"],
+      ["/triage [name]", "the model that reads each message before the stack that answers: the stack's work, or the model alone (yours, unless you choose another: a small one is faster · /triage default · /triage off)"],
       ["/fallback [name]", "what answers when the model, a stack or a runbook fails (/fallback a b: in order · /fallback effort on: it does the work · off: it explains what failed · /fallback off)"],
       ["/entropy [url]", "where a runbook's pulse() takes a seed: NIST's beacon, this machine's generator, and the rfentropy APIs you point at (/entropy http://gpubox:8787 · /entropy lab http://… · /entropy lab off)"],
       ["/runbook [name]", "the runbooks (runbooks/ here, ~/.kli/runbooks); /runbook <name> [name=value…] runs one, --dry lists where it asks a model"],
@@ -1691,7 +1691,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (dry) {
       const model = checked.models.model ?? current() ?? "(no model)";
       const solve = checked.calls.has("solve") ? { solvers: core.config.solvers ?? {}, fence: solverFence() } : undefined;
-      const decide = checked.models.decide ?? core.config.triage?.model ?? model;
+      const decide = checked.models.decide ?? chosenTriage(core.config) ?? model;
       entries.push({ kind: "info", text: "", draw: drawnOnce((width) => dryRun(checked, shown, { model, decide }, false, undefined, undefined, undefined, undefined, solve, width).split("\n")) });
       return schedule();
     }
@@ -1798,6 +1798,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
         session.model = undefined;
         entries.push({ kind: "info", text: `now using ${describe(next)} · the default from now on` });
         if (stackName) entries.push({ kind: "info", text: `the stack ${stackName} still answers · /stack off lets the model answer` });
+        // the triage follows the model when none was chosen for it
+        if (!chosenTriage(core.config)) warmTriage();
       } catch (e) {
         session.use(next);
         entries.push({ kind: "info", text: `now using ${describe(next)} in this session (not saved as the default: ${(e as Error).message})` });
@@ -2142,10 +2144,9 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
 
   /** What the triage does now, for /status and /triage. */
   function triageLine(): string {
-    const model = core.config.triage?.model;
-    if (!model) return "off · the stack takes every message (/triage chooses a model)";
-    const purpose = stackName ? core.config.stacks?.[stackName]?.purpose : undefined;
-    return `${describe(model)} · ${!stackName ? "reads the messages when a stack with a purpose answers" : purpose ? `reads each message before ${stackName}` : `off for ${stackName}: it has no "purpose", so it takes every message`}`;
+    const model = core.triageModel;
+    if (!model) return core.config.triage === false ? "off · the stack takes every message (/triage default turns it on)" : "no model yet · the stack takes every message (/model chooses one)";
+    return `${describe(model)}${chosenTriage(core.config) ? "" : " (the default: your model)"} · ${stackName ? `reads each message before ${stackName}` : "reads the messages when a stack answers"}`;
   }
 
   /** What the fallback does now, for /status and /fallback. */
@@ -2298,11 +2299,11 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     });
   }
 
-  /** Makes `ref` the triage model (none = off), saved in the config like /model does. */
-  function chooseTriage(ref?: string): void {
+  /** Makes `ref` the triage model (false = off, none = the default: the config's model), saved in the config like /model does. */
+  function chooseTriage(ref?: string | false): void {
     try {
       const now = core.setTriage(ref);
-      entries.push({ kind: "info", text: now ? `triage: ${describe(now)} reads each message before a stack with a purpose · saved in the config` : "triage off: the stacks take every message · saved in the config" });
+      entries.push({ kind: "info", text: now ? `triage: ${describe(now)}${ref ? "" : " (the default: your model)"} reads each message before a stack · saved in the config` : ref === false ? "triage off: the stacks take every message · saved in the config" : "triage on, with your model: there is none yet (/model chooses one) · saved in the config" });
       warmTriage();
     } catch (e) {
       entries.push({ kind: "error", text: `triage: ${(e as Error).message}` });
@@ -2322,7 +2323,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     openBrowser({
       core,
       title: "Triage",
-      current: () => core.config.triage?.model,
+      current: () => core.triageModel,
       choose: chooseTriage,
       moved: () => {},
       push: (o) => overlays.push(o),
@@ -2362,7 +2363,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
       entropyCommand(line.split(/\s+/).slice(1).filter(Boolean));
     } else if (name === "/triage") {
       const wanted = line.split(/\s+/)[1];
-      if (wanted === "off" || wanted === "none") chooseTriage(undefined);
+      if (wanted === "off" || wanted === "none") chooseTriage(false);
+      else if (wanted === "on" || wanted === "default") chooseTriage(undefined);
       else if (wanted) chooseTriage(wanted);
       else openTriage();
     } else if (name === "/new" || name === "/clear") {

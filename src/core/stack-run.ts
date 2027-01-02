@@ -9,7 +9,7 @@ import type { Router } from "./router.ts";
 import { Session, type ToolEvent } from "./session.ts";
 import { parseCommand } from "./shell.ts";
 import { heardNote, triage, type Exchange, type TriageResult } from "./triage.ts";
-import { aggregatePrompt, carriesText, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, REVIEW_NOTE, reviewers, stackOrder, stackOutputs, verdictPrompt, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
+import { aggregatePrompt, carriesText, choosePrompt, contributionsCut, joinPrompt, LETTERS, nodeModel, readChoice, readContributions, readVerdict, REVIEW_NOTE, reviewers, stackOrder, stackOutputs, stackPurpose, verdictPrompt, verifyPrompt, withChanges, withCheck, writesInFolder, type Answer, type Grounding, type Verdict } from "./stack.ts";
 import { Workspace, type Passage } from "./tools.ts";
 import type { GraphNode, NodeStatus, TaggedTrace } from "./trace.ts";
 import { ProviderError, type Chooser, type NodeRole, type SourceConfig, type StackConfig, type StackNode } from "./types.ts";
@@ -204,7 +204,7 @@ export class StackRunner {
       passes?: Passage[];
       /** The config's data sources, for the grounding nodes. */
       sources?: Record<string, SourceConfig>;
-      /** The config's triage model, read at each message (the person can change it): with the stack's `purpose`, it says which messages the stack takes. */
+      /** The model that does the triage (undefined when it is off), read at each message (the person can change it): with the stack's work (`stackPurpose`), it says which messages the stack takes. */
       triage?: () => string | undefined;
     } = {},
   ) {
@@ -224,9 +224,9 @@ export class StackRunner {
   /** The triage models seen thinking before they answer: their next triages go with room to think at once. */
   private readonly thinkers = new Set<string>();
 
-  /** Whether a triage reads each message before the stack runs: the config names its model, and the stack its purpose. */
+  /** Whether a triage reads each message before the stack runs: in every stack, unless it is off in the config. */
   get triages(): boolean {
-    return !!this.options.triage?.() && !!this.stack.purpose?.trim();
+    return !!this.options.triage?.();
   }
 
   /**
@@ -235,7 +235,7 @@ export class StackRunner {
    */
   async triage(text: string, before?: Exchange, signal?: AbortSignal): Promise<TriageResult | undefined> {
     if (!this.triages) return undefined;
-    const r = await triage(this.router, this.options.triage!()!, this.stack.purpose!, text, before, this.trace.tagged({ stack: this.name, node: "triage" }), signal, this.thinkers);
+    const r = await triage(this.router, this.options.triage!()!, stackPurpose(this.stack), text, before, this.trace.tagged({ stack: this.name, node: "triage" }), signal, this.thinkers);
     this.trace.record({ type: "triage", model: r.model, route: r.route, ms: r.ms, ...(r.why && { why: r.why }), ...(r.error && { error: r.error }), ...(r.thought && { thought: true }), content: text }, { stack: this.name });
     return r;
   }
@@ -249,7 +249,7 @@ export class StackRunner {
   warmTriage(): void {
     const quiet = { id: this.trace.id, file: this.trace.file, record: () => {} };
     // a model that thinks shows it here, and the person's first message already goes with room to think
-    if (this.triages) void triage(this.router, this.options.triage!()!, this.stack.purpose!, "hi", undefined, quiet, undefined, this.thinkers).catch(() => {});
+    if (this.triages) void triage(this.router, this.options.triage!()!, stackPurpose(this.stack), "hi", undefined, quiet, undefined, this.thinkers).catch(() => {});
   }
 
   /** The person was answered outside the stack (the triage sent the message to one model; `who`: by whom, when it was not that): the nodes hear of it. */

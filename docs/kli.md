@@ -962,12 +962,12 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
   como um modelo que saiu) e a opção **none**, que devolve a resposta ao modelo; a escolha fica gravada, como no
   `/model`. `/stack <nome>` e `/stack off` trocam direto. `kli --stack <nome>` usa uma stack uma vez só, e `-m` usa
   um modelo uma vez só (também ao abrir a tela cheia). O `/stackbuilder` abre uma página para montar o grafo (abaixo).
-- **A triagem (`triage` e `purpose`).** Um "ok para push" não precisa de dois agentes e um juiz. Quando a stack diz
-  para que serve (`"purpose"`) e a configuração tem um modelo de triagem (`"triage": { "model": … }`), esse modelo,
-  pequeno e rápido, lê a mensagem nova (com a última troca, cortada) antes de a stack rodar e responde uma palavra:
+- **A triagem (`triage` e `purpose`).** Um "ok para push" não precisa de dois agentes e um juiz. Com
+  qualquer stack ligada, um modelo lê a mensagem nova (com a última troca, cortada) antes de a stack rodar e responde uma palavra:
   `stack`, quando a mensagem pede o trabalho para o qual a stack existe, ou `one`, quando pede outra coisa (uma
   pergunta fora desse trabalho, um obrigado, um comando rápido como um push). Com `one`, responde o `model`, na
-  pasta e com a permissão da tela, como sem stack: ele mesmo decide se usa ferramenta (como no Claude Code).
+  pasta e com a permissão da tela, como sem stack: ele mesmo decide se usa ferramenta (como no Claude Code). Quem lê é o `model` da configuração, ou
+  outro que a pessoa escolha em `"triage": { "model": … }`, como um pequeno e mais rápido.
 
   ```json
   "triage": { "model": "gpubox/llama.cpp/qwen2.5-7b" },
@@ -975,16 +975,29 @@ lado a lado**, para comparar modelos e as ferramentas que eles chamam.
   ```
 
   - **"Simples" depende da stack.** Numa stack de personagens, "quem é brás cubas" é o trabalho dela; numa de código,
-    não. Por isso a pergunta é relativa à finalidade de cada stack, e não "é simples?". Stack sem `purpose` recebe
-    tudo, como antes. A pergunta também não separa "ferramenta" de "pergunta": quem responde sozinho já decide isso.
+    não. Por isso a pergunta é relativa à finalidade de cada stack, e não "é simples?". A pergunta também não separa "ferramenta" de "pergunta": quem responde sozinho já decide isso.
+  - **Vale em toda stack, e ela pode ficar ligada** (Kli 1.16.0). Até a 1.15.2, uma stack sem `purpose` recebia tudo, e
+    a pessoa precisava ligar e desligar a stack entre um turno e outro. Agora, sem `purpose`, a forma do grafo diz o
+    trabalho (`stackPurpose`): um nó que grava, mudar os arquivos do projeto; um `verdict`, revisar algo que existe; o
+    resto (comparar, escolher, agregar), responder uma pergunta ou escrever algo. O `purpose` escrito vem na frente, e
+    serve para uma stack de um assunto só (personagens, cartas). Medido em 01/01/2027, numa rodada, com 35 mensagens
+    escritas à mão para as três formas: o Opus pelo Claude Code acertou as 35, em 1,8 s; o qwen2.5:7b local, 31, e os
+    quatro erros tiraram da stack um trabalho dela. Quem quer a stack em toda mensagem usa `/triage off`.
   - **Erra para o lado caro.** Falha do modelo, resposta sem a palavra ou dúvida: a stack roda, e a tela diz por quê.
     Um `stack` errado custa tempo; um `one` errado custaria a comparação. Para esse caso, `/stack again` roda na
     stack inteira a última mensagem que a triagem deu ao modelo.
   - **Uma conversa só.** O modelo que responde sozinho ouve, com a mensagem, o que a stack respondeu desde a última
     vez que ele falou (as últimas cinco respostas); cada nó da stack ouve, com a próxima pergunta, o que o modelo
     respondeu fora dela, inclusive um nó que ainda não tinha rodado.
+  - **Ligada por padrão, com o modelo principal** (Kli 1.16.0). Até a 1.15.2, sem um `triage` na configuração a
+    triagem ficava desligada, e a stack recebia tudo sem que a tela chamasse a atenção para isso. Agora, sem escolha,
+    quem faz a triagem é o `model`, e ela o segue quando ele troca. `"triage": false` desliga. O padrão não conta como
+    escolha: o `env.decide` de um runbook só usa o modelo escolhido para a triagem, e sem ele segue o `env.model`.
+    Numa amostra pequena (01/01/2027, 12 mensagens escritas à mão), o Opus pelo Claude Code acertou 10, com mediana de
+    2,1 s, e os dois erros foram para a stack, o lado caro; o qwen2.5:7b local acertou 9, em 0,1 s, e dois dos três
+    erros tiraram da stack um trabalho dela. Nas medições maiores, abaixo, um modelo pequeno basta e é mais rápido.
   - **O modelo é escolha da pessoa.** `/triage` abre os modelos, como o `/model`; `/triage <nome>` troca, `/triage
-    off` desliga, e a escolha fica gravada. A finalidade de cada stack se escreve no `/stackbuilder` (campo
+    default` volta ao modelo principal, `/triage off` desliga, e a escolha fica gravada. A finalidade de cada stack se escreve no `/stackbuilder` (campo
     **Purpose**) ou na configuração. A triagem roda sem ferramentas, com temperatura 0 e sem reserva (outro modelo
     no lugar decidiria diferente); um CLI roda isolado, fora da pasta.
   - **Aquecida ao abrir.** A tela cheia faz uma chamada curta ao modelo de triagem em segundo plano quando abre, ao
@@ -1470,7 +1483,7 @@ kli run examples/hello.runbook quem=Ana --permission-mode acceptEdits
   `while` e ao lado de `and`/`or`/`not`; um dos `case` num `switch`; um número numa variável `int` ou `num` (e ao lado
   de um número: `?("quantos?") > 3`); um texto no resto.
 - **Quem responde:** o sim ou não, a opção e o número vão para o `env.decide`; o texto, para o `env.model`. O
-  `env.decide` padrão é o modelo da triagem, que já foi escolhido para decidir uma palavra; sem triagem, é o
+  `env.decide` padrão é o modelo escolhido para a triagem (`/triage`), para decidir uma palavra; sem essa escolha, é o
   `env.model`, que por padrão é o `-m` ou o modelo da configuração. `?forte("…")` pergunta ao modelo de uma variável
   `model forte = "local/provedor/modelo";`.
 - **O pedido é o que foi medido** em 29/11/2026, com 50 modelos: uma linha de sistema em inglês ("You are one step of

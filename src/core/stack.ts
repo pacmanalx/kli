@@ -128,6 +128,20 @@ export function writeProblems(where: string, write: StackConfig["write"]): strin
  */
 export const writesInFolder = (stack: StackConfig) => Object.values(stack.nodes).filter((n) => n.tools === "write").length === 1;
 
+/**
+ * The work the stack is for, which the triage reads: its own `purpose`, else what its shape says it does. So every stack
+ * can stay on through a whole conversation, and no one has to write a purpose for that (Alexandre, 01/01/2027).
+ * The words were measured with the triage's text (docs/kli.md, "A triagem"): do not change them without measuring.
+ */
+export function stackPurpose(stack: StackConfig): string {
+  const own = stack.purpose?.trim();
+  if (own) return own;
+  const nodes = Object.values(stack.nodes);
+  if (nodes.some((n) => n.tools === "write")) return "changing the files of the project: implementing, fixing, refactoring, testing, writing or editing code and documents";
+  if (nodes.some((n) => n.role === "verdict")) return "reviewing something that exists: code, a change, a document, a plan";
+  return "answering a question or writing something: explaining, analyzing, comparing, advising, planning, writing a text or code";
+}
+
 /** The nodes in an order where each comes after the ones it gets from (in the config's order otherwise). */
 export function stackOrder(stack: StackConfig): string[] {
   const order: string[] = [];

@@ -120,7 +120,7 @@ Sem dependência nova: o parser é escrito à mão (skill `kli-stack`). O núcle
   `not` pedem sim ou não; um `switch`, um dos `case` (palavras ou textos, nunca números); uma variável `int` ou `num`,
   um número, com a faixa; ao lado de um número numa comparação, um número; uma `list<T>` ou um `struct`, JSON dessa
   forma (uma `list` sem `<T>` é de textos); o resto, texto.
-- **Quem responde:** sim ou não, opção e número → `env.decide` (padrão: o modelo da triagem, senão o `env.model`);
+- **Quem responde:** sim ou não, opção e número → `env.decide` (padrão: o modelo escolhido para a triagem, `chosenTriage`, senão o `env.model`);
   texto e JSON → `env.model` (padrão: o `-m`, senão o modelo da configuração); `?nome{ }` → a variável `model nome`,
   que pode ser uma stack (`stack("x")`, valor `stack:x`).
 - **O pedido foi medido** (29/11/2026, 50 modelos): a linha de sistema em inglês (`SYSTEM`), os valores em `<var>`, a
