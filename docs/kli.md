@@ -2993,8 +2993,13 @@ sessions`). Funciona também com uma resposta em andamento.
   - **O que o Kli responde** (`/status`, `/help`, `/stats`, um erro) aparece acima do prompt, na largura da página, até
     o próximo prompt ou o ✕.
   - **Os menus, os formulários e as perguntas** (`/model`, `/stack`, `/mcp`, `/jobs b1`, a escolha numa stack, um
-    servidor MCP) aparecem como estão no terminal, abertos de um lado ou do outro, e aceitam o teclado, o clique numa
-    opção e os botões ↑ ↓ Tab Enter Esc.
+    servidor MCP) aparecem nos dois lados, abertos de um ou do outro, e aceitam o teclado, o clique numa opção e os
+    botões ↑ ↓ Tab Enter Esc.
+  - **Cada lado desenha o menu na própria largura** (Kli 1.18.1). Até a 1.18.0 a página recebia as linhas do terminal, e
+    a lista do `/timemachine` perdia à direita o modelo, os turnos e a data, sem aviso. Agora, na página, uma opção que
+    não cabe termina em `…`, e a marcada mostra embaixo dela, depois de um `⎿`, o que ficou cortado. Os avisos, as teclas e
+    os botões quebram em linhas. Numa página estreita (menos de 60 caracteres), a data do `/timemachine` vem antes da
+    pasta. O terminal não muda com a página aberta: numa lista que rola, cada lado guarda o próprio lugar.
   - **A lista acompanha a opção marcada** (Kli 1.15.2): a caixa da página é mais baixa que o terminal, e rola sozinha até
     a opção ou o campo em que o menu está. O título, o filtro, as mensagens e as teclas ficam à vista em volta das
     opções, quando há altura para isso. Até a 1.15.1, ao descer, a marcada sumia embaixo, e com ela a pergunta do `m`

@@ -19,7 +19,7 @@ import { markdown, type Rendered } from "./markdown.ts";
 import { editKey, PromptInput, rowText } from "./input.ts";
 import { complete, mentionAt, mentionText, menuRows, MENU_ROWS, offered, projectPaths, suggest, type Menu } from "./mention-menu.ts";
 import { pickerOverlay, type Overlay } from "./overlay.ts";
-import { agentListed, jobView, jobViewKey, jobViewRows, type Followed } from "./job-view.ts";
+import { agentListed, jobOverlay, type Followed } from "./job-view.ts";
 import { JobsList, type BackgroundRunbook } from "./jobs-list.ts";
 import { chosen, type Picker, type PickerOption } from "./picker.ts";
 import { folderOverlay, folderPath, folderProblem, sameFolder, shownFolder } from "./folder.ts";
@@ -335,7 +335,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
   let paths: { list?: string[]; at: number; going: boolean } = { at: 0, going: false };
   /** Pickers and forms over the input line; the last one gets the keys. */
   let overlays: Overlay[] = [];
-  /** The one on screen, as it was drawn: the /tracker page shows the same rows. */
+  /** The one on screen, drawn at the /tracker page's width. */
   let menuShown: LiveTerminal["menu"];
   /** The permissions among them: the page has its own card for those. */
   const permissions = new WeakSet<Overlay>();
@@ -631,7 +631,7 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
     if (overlay) {
       const room = rows - top.length - 4;
       const drawn = overlay.rows(cols, room);
-      if (!permissions.has(overlay)) menuShown = { rows: drawn.rows, ...(drawn.cursor && { cursor: drawn.cursor }) };
+      if (tracker && !permissions.has(overlay)) menuShown = overlay.rows(feed.cols, room, true);
       const cut = Math.max(0, drawn.rows.length - room);
       bottom = drawn.rows.slice(cut).map((r, i, all) => (i === all.length - 1 ? clip(r, cols - 1) : r));
       bottomCursor = drawn.cursor && drawn.cursor[0] >= cut ? [drawn.cursor[0] - cut, drawn.cursor[1] + 1] : undefined;
@@ -1571,14 +1571,8 @@ export async function fullscreen(core: Core, model?: string, tokens: Tokens = TO
    * model hears does not change: an end while it is open wakes the model when the view closes.
    */
   function follow(job: Followed): void {
-    const view = jobView(job);
     const wasRunning = job.running;
-    const overlay: Overlay = {
-      rows: (cols, maxRows) => ({ rows: jobViewRows(view, cols, maxRows, Date.now()) }),
-      key: (key) => {
-        if (jobViewKey(view, key) === "close") close();
-      },
-    };
+    const overlay = jobOverlay(job, () => close());
     const close = () => {
       clearInterval(refresh);
       overlays = overlays.filter((o) => o !== overlay);

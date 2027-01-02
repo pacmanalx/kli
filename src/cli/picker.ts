@@ -105,13 +105,17 @@ export function pickerKey(picker: Picker, key: string): "choose" | "cancel" | { 
   }
 }
 
-/** The picker's rows, at most `maxRows` (the options scroll to keep the highlighted one in view). */
-export function pickerRows(picker: Picker, cols: number, maxRows: number, color = true): string[] {
-  const options = visible(picker);
+/**
+ * The picker's rows, at most `maxRows` (the options scroll to keep the highlighted one in view). `whole`, for the
+ * /tracker page, whose box scrolls: the texts wrap instead of being cut, and what was cut of the highlighted option
+ * goes under it. `drawn`: an option as it shows at this width, when the caller fits its columns.
+ */
+export function pickerRows(picker: Picker, cols: number, maxRows: number, color = true, whole = false, drawn = (o: PickerOption) => o): string[] {
+  const options = visible(picker).map(drawn);
   const filtering = picker.filter !== undefined;
   // a long message (what to do when ssh fails) is wrapped, not cut
   const m = picker.message;
-  const message = m ? wrap(`${{ ok: "✓", error: "✕", busy: "◐" }[m.kind]} ${m.text}`, Math.max(10, cols - 4)).slice(0, 4) : [];
+  const message = m ? wrap(`${{ ok: "✓", error: "✕", busy: "◐" }[m.kind]} ${m.text}`, Math.max(10, cols - 4)).slice(0, whole ? undefined : 4) : [];
   // title, subtitle, the filter, blanks around the options, message, hint
   const chrome = (picker.subtitle ? 5 : 4) + (filtering ? 1 : 0) + message.length;
   const room = Math.min(options.length, Math.max(1, maxRows - chrome));
@@ -120,8 +124,9 @@ export function pickerRows(picker: Picker, cols: number, maxRows: number, color 
   const labelW = Math.max(0, ...options.map((o) => width(o.label)));
   const detailW = Math.min(28, Math.max(0, ...options.map((o) => width(o.detail ?? ""))));
 
-  const rows = [clip(" " + bold(picker.title, color), cols)];
-  if (picker.subtitle) rows.push(clip(" " + dim(picker.subtitle, color), cols));
+  const text = (s: string, paint: typeof dim) => (whole ? wrap(s, cols - 2) : [s]).map((l) => clip(" " + paint(l, color), cols));
+  const rows = text(picker.title, bold);
+  if (picker.subtitle) rows.push(...text(picker.subtitle, dim));
   if (filtering) rows.push(clip(` ${dim("filter", color)} ${picker.filter}${clay("▏", color)}`, cols));
   rows.push("");
   if (!options.length && filtering) {
@@ -134,13 +139,14 @@ export function pickerRows(picker: Picker, cols: number, maxRows: number, color 
     const label = pad(o.label, labelW);
     const ink = (x: string) => (o.disabled ? dim(x, color) : x);
     const tail = [o.note ? dim(o.note, color) : "", o.problem && !o.disabled ? red(`✕ ${o.problem}`, color) : ""].filter(Boolean).join("  ");
-    rows.push(
-      clip(
-        ` ${on ? clay("❯", color) : " "} ${dim(`${String(i + 1).padStart(digits)}.`, color && !on)} ${on ? clay(bold(label, color), color) : ink(label)}` +
-          ` ${o.current ? green("✔", color) : " "}  ${ink(pad(o.detail ?? "", detailW))}  ${tail}`.trimEnd(),
-        cols,
-      ),
-    );
+    const row =
+      ` ${on ? clay("❯", color) : " "} ${dim(`${String(i + 1).padStart(digits)}.`, color && !on)} ${on ? clay(bold(label, color), color) : ink(label)}` +
+      ` ${o.current ? green("✔", color) : " "}  ${ink(pad(o.detail ?? "", detailW))}  ${tail}`.trimEnd();
+    rows.push(clip(row, cols));
+    if (!whole || !on || width(row) <= cols) continue;
+    const under = digits + 5;
+    const rest = [under + width(o.label) >= cols && o.label, o.detail, o.note, o.problem && !o.disabled && `✕ ${o.problem}`].filter(Boolean).join(" · ");
+    if (rest) rows.push(...wrap(rest, cols - under - 3).map((l, j) => `${" ".repeat(under)}${dim(`${j ? " " : "⎿"} ${l}`, color)}`));
   }
   rows.push("");
   if (m) for (const [i, line] of message.entries()) rows.push(clip(" " + { ok: green, error: red, busy: yellow }[m.kind]((i ? "  " : "") + line, color), cols));
@@ -148,6 +154,6 @@ export function pickerRows(picker: Picker, cols: number, maxRows: number, color 
   const actions = (picker.actions ?? []).map((a) => ` · ${a.key} ${a.label}`).join("");
   const jump = !filtering && options.length > 1 ? ` · 1-${Math.min(9, options.length)} jump` : "";
   const typing = filtering ? " · type to filter" : "";
-  rows.push(clip(" " + dim(`↑/↓ choose · Enter select${jump}${typing}${actions} · Esc back${hidden}`, color), cols));
+  rows.push(...text(`↑/↓ choose · Enter select${jump}${typing}${actions} · Esc back${hidden}`, dim));
   return rows;
 }

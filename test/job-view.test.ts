@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentListed, jobView, jobViewKey, jobViewRows, type Followed } from "../src/cli/job-view.ts";
+import { agentListed, jobOverlay, jobView, jobViewKey, jobViewRows, type Followed } from "../src/cli/job-view.ts";
 
 /** A job whose output and state the test changes. */
 function fake(text = "", running = true): Followed & { text: string; ended: boolean; stops: number } {
@@ -190,4 +190,23 @@ test("/jobs a1 shows what was asked under the title, and what the agent said as 
   const narrow = shown(jobViewRows(jobView(agent), 40, 30, 0, false));
   expect(narrow).toContain("- For the parser rewrite: decide");
   for (const r of narrow) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(34);
+});
+test("the terminal and the /tracker page each scroll the output at their own width, and k stops it once", () => {
+  let stops = 0;
+  const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1} ${"word ".repeat(20)}`).join("\n");
+  const o = jobOverlay({ ...fake(text), stop: () => void stops++ }, () => {});
+  const draw = () => [o.rows(150, 20), o.rows(44, 20, true)].map((d) => d.rows.map((r) => Bun.stripANSI(r)).join("\n")) as [string, string];
+  const alone = jobOverlay(fake(text), () => {});
+  for (const key of ["", "\x1b[H", "\x1b[B", "\x1b[6~", "\x1b[A", "\x1b[F"]) {
+    if (key) for (const x of [o, alone]) x.key(key);
+    const [terminal, page] = draw();
+    // the terminal is the same as with no page open
+    expect(terminal).toBe(alone.rows(150, 20).rows.map((r) => Bun.stripANSI(r)).join("\n"));
+    if (key === "\x1b[H") for (const side of [terminal, page]) expect(side).toContain("line 1 ");
+    if (key === "\x1b[F") for (const side of [terminal, page]) expect(side).toContain("word");
+    if (key === "\x1b[F") expect(page).toContain("30 lines\n");
+  }
+  o.key("text:k");
+  expect(stops).toBe(1);
+  for (const side of draw()) expect(side).toContain("stopping…");
 });

@@ -224,6 +224,25 @@ test("the rows fit the width, with long prompts and wide letters", () => {
   for (const cols of [60, 80, 120, 200]) for (const row of list.rows(cols)) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(cols);
 });
 
+test("drawn for a narrower page, the one marked says it all, and what the filter finds stays the same", () => {
+  const sessions = [one("x", { prompts: ["fix the login page\nand the logout one, with its tests and the docs"], turns: 12, at: Date.now() }), one("y", { at: Date.now() })];
+  const overlay = timeMachineOverlay({ sessions, current: "now", here: base, go() {}, merge: () => undefined, read() {}, close() {} });
+  const plain = (cols: number, page?: boolean) => overlay.rows(cols, 30, page).rows.map((r) => Bun.stripANSI(r));
+  const before = plain(160);
+  for (const cols of [160, 76, 44]) {
+    const rows = plain(cols, true);
+    for (const r of rows) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(cols);
+    const text = rows.join(" ").replace(/\s+/g, " ");
+    for (const part of [when(Date.now()), "site", "12 turns", "qwen3"]) expect(text).toContain(part);
+  }
+  // at a phone's width, when each one was used still shows
+  expect(plain(44, true).find((r) => r.includes("about y"))).toContain("today");
+  expect(plain(160)).toEqual(before);
+  // what was typed is found whatever the width cuts
+  overlay.key("text:page and the logout one, with its tests and the docs");
+  for (const rows of [plain(44, true), plain(160)]) expect(rows.join("\n")).toContain("1. fix the login");
+});
+
 test("when it was last used, short", () => {
   expect(when(new Date(2027, 0, 1, 9, 5).getTime(), now)).toBe("today 09:05");
   expect(when(new Date(2026, 11, 31, 23, 59).getTime(), now)).toBe("yesterday 23:59");

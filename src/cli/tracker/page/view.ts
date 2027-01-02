@@ -205,6 +205,8 @@ export interface MenuParts {
   to: number;
   /** The row the menu is at: the option or the field marked with ❯, or the button in focus. */
   at?: number;
+  /** The row after it, and after what goes on under it. */
+  end?: number;
   /** Changes when the menu goes to another place, and not when only its texts change. */
   place: string;
 }
@@ -214,9 +216,14 @@ export function menuParts(rows: string[]): MenuParts {
   const options = optionsIn(rows);
   const on = options.find((o) => o.on);
   const from = options[0]?.i ?? 0;
-  const to = options.length ? options.at(-1)!.i + 1 : rows.length;
+  // what did not fit of an option goes on under it, as far as the blank after the last one
+  const under = (i: number) => {
+    while (i + 1 < rows.length && /^ +\S/.test(plain(rows[i + 1]!)) && !options.some((o) => o.i === i + 1)) i++;
+    return i + 1;
+  };
+  const to = options.length ? under(options.at(-1)!.i) : rows.length;
   const marked = on?.i ?? rows.findIndex((r) => plain(r).startsWith(" ❯ ") || pieces(r).some((p) => p.bold && /^\[ .* \]$/.test(p.text)));
-  return { from, to, ...(marked >= 0 && { at: marked }), place: [from, to, rows.length, marked, on?.n].join() };
+  return { from, to, ...(marked >= 0 && { at: marked, end: on ? under(marked) : marked + 1 }), place: [from, to, rows.length, marked, on?.n].join() };
 }
 
 /** The keys that choose the option in the row clicked, from the one marked with ❯; undefined when it is not an option. */

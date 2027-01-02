@@ -127,7 +127,7 @@ export function folderOverlay(host: FolderHost): Overlay {
   fill([]);
   go(at);
   return {
-    rows: (cols, maxRows) => ({ rows: pickerRows(picker, cols, maxRows) }),
+    rows: (cols, maxRows, page) => ({ rows: pickerRows(picker, cols, maxRows, true, page) }),
     key: (key) => {
       if (key === "\x1b[C" || key === "\x1bOC") {
         const path = target();

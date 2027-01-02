@@ -39,7 +39,7 @@ export interface LiveState {
   tools: LiveTool[];
 }
 
-/** What the terminal shows besides the turns, in its own rows (colors and all): the page draws them as they are. */
+/** What the terminal shows besides the turns, in rows drawn for the page's width (colors and all): the page shows them as they are. */
 export interface LiveTerminal {
   /** What Kli said to the last / or ! command; the id changes with each command. */
   said?: { id: number; rows: string[] };
@@ -98,7 +98,7 @@ export class Live {
   terminal: LiveTerminal = {};
   /** What the person sent, here or on the page, / and ! commands too, the oldest first: what ↑ brings back. */
   readonly sent: string[] = [];
-  /** How many characters wide the page is: what Kli says is drawn for it (the last page that said so, of several). */
+  /** How many characters wide the page is: what Kli says and its menus are drawn for it (the last page that said so, of several). */
   cols = 88;
   onCols?: () => void;
   onChange?: () => void;

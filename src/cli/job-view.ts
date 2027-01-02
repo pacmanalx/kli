@@ -1,5 +1,6 @@
 import { markdown, markdownLines } from "./markdown.ts";
 import { bold, clay, clip, dim, GUTTER, green, red, wrap, yellow } from "./output.ts";
+import type { Overlay } from "./overlay.ts";
 
 /**
  * /jobs b1: a job in the background followed live, in the place of the prompt, as Claude Code's /tasks shows a task.
@@ -157,6 +158,21 @@ export function jobViewKey(view: JobView, key: string): "close" | undefined {
     case "text:Q":
       return "close";
   }
+}
+
+/** The view in the place of the prompt. The /tracker page has its own place in the output: at another width, other lines fit. */
+export function jobOverlay(job: Followed, close: () => void): Overlay {
+  const view = jobView(job);
+  const onPage = jobView(job);
+  return {
+    rows: (cols, maxRows, page) => ({ rows: jobViewRows(page ? onPage : view, cols, maxRows, Date.now()) }),
+    key: (key) => {
+      if (jobViewKey(view, key) === "close") return close();
+      // the job is stopped once
+      onPage.stopping = view.stopping;
+      jobViewKey(onPage, key);
+    },
+  };
 }
 
 /** The output in lines; markdown in rows already wrapped to the width, with its marks drawn (bold, lists, tables). */

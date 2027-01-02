@@ -7,6 +7,7 @@ import { askedLines, clickKeys, columns, menuParts, pieces, readInput, recall, s
 import { clay } from "../src/cli/output.ts";
 import { formRows } from "../src/cli/form.ts";
 import { pickerRows } from "../src/cli/picker.ts";
+import { pickerOverlay } from "../src/cli/overlay.ts";
 import { paint, TOKENS } from "../src/cli/theme.ts";
 import { fold, search } from "../src/cli/tracker/search.ts";
 import { startTracker, type Tracker, type TrackerMessage } from "../src/cli/tracker/server.ts";
@@ -450,6 +451,45 @@ test("the page knows where a menu is, to keep it in view, and what goes around i
   const button = formRows({ ...form, index: 2 }, 80).rows;
   expect(menuParts(button).at).toBe(button.findIndex((r) => r.includes("[ Save ]")));
   expect(menuParts(["only text"]).at).toBeUndefined();
+});
+
+test("a menu drawn narrower for the page cuts nothing of the option marked, and the terminal's rows stay the same", () => {
+  const options = ["a", "b", "c"].map((v) => ({ label: `model ${v}`, value: v, detail: "on the server gpubox", note: "32k of context and tools", problem: "the key is missing" }));
+  let got = "";
+  const picker = { title: "Model", options, index: 1, message: { kind: "error" as const, text: "what went wrong, ".repeat(20) } };
+  const o = pickerOverlay(picker, (r) => (got = String(r)));
+  const text = (rows: string[]) => rows.map((r) => Bun.stripANSI(r));
+  const before = o.rows(160, 30).rows;
+  const { rows } = o.rows(44, 30, true);
+  expect(o.rows(160, 30).rows).toEqual(before);
+  for (const r of rows) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(44);
+  const { from, to, at, end } = menuParts(rows);
+  const marked = text(rows.slice(at, end)).join(" ").replace(/\s+/g, " ");
+  expect(marked).toContain("⎿ on the server gpubox · 32k of context and tools · ✕ the key is missing");
+  // the others say they go on, and a click still finds them around what is under the one marked
+  expect(text(rows)[from]).toEndWith("…");
+  expect(clickKeys(rows, to - 1)).toEqual(["\x1b[B", "\r"]);
+  expect(clickKeys(rows, at! + 1)).toBeUndefined();
+  // with the last one marked, what is under it is still of the options
+  const last = pickerRows({ ...picker, index: 2 }, 44, 30, true, true);
+  expect(menuParts(last)).toMatchObject({ to: menuParts(last).end! });
+  const all = text(rows.slice(to)).join(" ").replace(/\s+/g, " ");
+  expect(all.match(/what went wrong/g)).toHaveLength(20);
+  expect(all).toContain("Esc back");
+  // as wide as the terminal, and with room for it all, both are the same
+  expect(o.rows(300, 30, true).rows).toEqual(o.rows(300, 30).rows);
+  expect(got).toBe("");
+});
+
+test("a form drawn for the page keeps its buttons, its message and the caret within the width", () => {
+  const form = { title: "F", fields: [{ key: "a", label: "Address", type: "text" as const, value: "x".repeat(70) }], buttons: ["Save and test", "Save", "Delete", "Cancel"], index: 0, cursor: 70, message: { kind: "error" as const, text: "the server did not answer in ten seconds: is it on, and is the port right?" } };
+  const { rows, cursor } = formRows(form, 44, true, Infinity, true);
+  for (const r of rows) expect(Bun.stringWidth(r)).toBeLessThanOrEqual(44);
+  const all = rows.map((r) => Bun.stripANSI(r)).join(" ").replace(/\s+/g, " ");
+  for (const b of form.buttons) expect(all).toContain(`[ ${b} ]`);
+  expect(all).toContain("is the port right?");
+  expect(cursor![1]).toBeLessThan(44);
+  expect(Bun.stripANSI(rows[cursor![0]]!)).toContain("Address");
 });
 
 test("a permission is answered once, by the page or the terminal, whichever comes first", async () => {

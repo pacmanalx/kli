@@ -1139,7 +1139,7 @@ function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
   }, []);
   // the terminal's window is taller than this box: what the menu is at is brought into view here too
   const box = useRef<HTMLDivElement>(null);
-  const { from, to, at, place } = menuParts(menu.rows);
+  const { from, to, at, end, place } = menuParts(menu.rows);
   const options = menu.rows.slice(from, to);
   useLayoutEffect(() => {
     const b = box.current!;
@@ -1150,7 +1150,7 @@ function Menu({ menu }: { menu: NonNullable<LiveTerminal["menu"]> }) {
     b.classList.toggle("held", held);
     if (at === undefined) return;
     const top = at * row - (held ? head : 0);
-    const bottom = (at + 1) * row + (held ? foot : 0) - b.clientHeight;
+    const bottom = end! * row + (held ? foot : 0) - b.clientHeight;
     if (b.scrollTop > top) b.scrollTop = top;
     else if (b.scrollTop < bottom) b.scrollTop = bottom;
   }, [place]);

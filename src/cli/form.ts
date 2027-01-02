@@ -141,14 +141,16 @@ export function formKey(form: Form, key: string): FormAction {
 
 /**
  * The form's rows, and where the caret goes (row and column, both from 0) when a text field has focus. With `maxRows`,
- * a form too tall for it scrolls its fields, so the one with focus and the buttons stay in view.
+ * a form too tall for it scrolls its fields, so the one with focus and the buttons stay in view. `whole`, for the
+ * /tracker page: the texts and the buttons wrap instead of being cut.
  */
-export function formRows(form: Form, cols: number, color = true, maxRows = Infinity): { rows: string[]; cursor?: [number, number] } {
+export function formRows(form: Form, cols: number, color = true, maxRows = Infinity, whole = false): { rows: string[]; cursor?: [number, number] } {
   const labelW = Math.max(0, ...form.fields.map((f) => width(f.label)));
   const valueCol = 3 + labelW + 2; // " ❯ " + label + two spaces
   const room = Math.max(10, cols - valueCol - 1);
-  const head = [clip(" " + bold(form.title, color), cols)];
-  if (form.subtitle) head.push(clip(" " + dim(form.subtitle, color), cols));
+  const text = (s: string, paint: typeof dim) => (whole ? wrap(s, cols - 2) : [s]).map((l) => clip(" " + paint(l, color), cols));
+  const head = text(form.title, bold);
+  if (form.subtitle) head.push(...text(form.subtitle, dim));
   head.push(...(form.text ?? []), "");
   // the fields, and which of their rows are of the one with focus (past them all, with a button in focus)
   const rows: string[] = [];
@@ -205,12 +207,20 @@ export function formRows(form: Form, cols: number, color = true, maxRows = Infin
     const on = form.index === form.fields.length + j;
     return on ? clay(bold(`[ ${b} ]`, color), color) : dim(`[ ${b} ]`, color);
   });
-  tail.push("   " + buttons.join("  "), "");
+  let line = "  ";
+  for (const b of buttons) {
+    if (whole && line.trim() && width(line) + 2 + width(b) > cols) {
+      tail.push(line);
+      line = "  ";
+    }
+    line += (line.trim() ? "  " : " ") + b;
+  }
+  tail.push(line, "");
   const m = form.message;
   if (m) {
     const paint = { busy: yellow, ok: green, error: red, info: dim }[m.kind];
     const icon = { busy: "◐", ok: "✓", error: "✕", info: "·" }[m.kind];
-    tail.push(clip(" " + paint(`${icon} ${m.text}`, color), cols));
+    tail.push(...text(`${icon} ${m.text}`, paint));
   }
   const f = form.fields[form.index];
   const keys =
@@ -229,7 +239,7 @@ export function formRows(form: Form, cols: number, color = true, maxRows = Infin
   const shown = rows.slice(start, start + space);
   const below = rows.length - start - shown.length;
   const hidden = start || below ? ` · ${[start && `${start} above`, below && `${below} below`].filter(Boolean).join(", ")}` : "";
-  tail.push(clip(" " + dim(`${form.fields.length ? "↑/↓ field · " : ""}${keys} · Esc cancel${hidden}`, color), cols));
+  tail.push(...text(`${form.fields.length ? "↑/↓ field · " : ""}${keys} · Esc cancel${hidden}`, dim));
   const caret = cursor as [number, number] | undefined;
   return { rows: [...head, ...shown, ...tail], cursor: caret && [head.length + caret[0] - start, caret[1]] };
 }
